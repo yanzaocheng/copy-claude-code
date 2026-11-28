@@ -1,12 +1,15 @@
 // The transcript model that the local web console's live view uses (applyEvent, hydrate, transcriptItems,
 // snapshotItems): a conversation as a list of items — user messages, assistant text, thinking, tool calls, other
-// terminal output — that events update; the page, web/js/transcript.js, carries a copy of the reducer. (Until
+// terminal output — that events update; the reducer is web/js/transcript-model.js, which the page loads too. (Until
 // 2026-11-26 this file also held the session's connection to the gateway's session relay, by account: the paired
 // computers of relay.js and devices.js took its place.)
 
 import { toolHeader, renderToolResult, bashModeLines } from './ui/render.js';
 import { c } from './ui/ansi.js';
 import { shownQuotes } from './ui/editor.js';
+import { applyEvent, hydrate } from './web/js/transcript-model.js';
+
+export { applyEvent, hydrate }; // (the reducer: one copy, which the page loads too)
 
 export const REMOTE_WIDTH = 100; // columns that tool headers and results are laid out for on the page
 const SEED_ITEMS = 500;
@@ -14,76 +17,7 @@ const SNAPSHOT_ITEMS = 400; // sent in a snapshot
 const SNAPSHOT_BYTES = 1_500_000; // ... at most: the gateway takes 2 MB a POST
 const ITEM_CHARS = 60_000; // a longer text or output is cut down in a snapshot
 
-// ---------------------------------------------------------------- the transcript model (shared with the page)
-
-// state = {items, open, tools}: `open` is the text or thinking item being streamed, `tools` the running tool items by id.
-// Returns the item the event changed (null when none). Self-contained: its source is sent to the page as it is.
-export function applyEvent(state, ev) {
-  const items = state.items;
-  const push = (item) => { items.push(item); return item; };
-  switch (ev.t) {
-    case 'user': return push({ k: 'user', text: ev.text });
-    case 'image': return push({ k: 'image', n: ev.n }); // (the local web console's: the gateway's page is not sent these)
-    case 'output': {
-      const last = items[items.length - 1];
-      if (last && last.k === 'output') { last.lines.push(...ev.lines); return last; }
-      return push({ k: 'output', lines: ev.lines.slice() });
-    }
-    case 'start':
-      if (state.open) state.open.open = false;
-      state.open = push({ k: ev.kind === 'thinking' ? 'thinking' : 'text', text: '', open: true });
-      return state.open;
-    case 'delta':
-      if (!state.open) state.open = push({ k: ev.kind === 'thinking' ? 'thinking' : 'text', text: '', open: true });
-      state.open.text += ev.text;
-      return state.open;
-    case 'stop': {
-      const it = state.open;
-      if (!it) return null;
-      it.open = false;
-      state.open = null;
-      return it;
-    }
-    case 'tool': {
-      const it = push({ k: 'tool', id: ev.id, head: ev.head, status: 'running', progress: '', sub: [], subCount: 0, lines: [] });
-      state.tools[ev.id] = it;
-      return it;
-    }
-    case 'progress': {
-      const it = state.tools[ev.id];
-      if (!it || it.status !== 'running') return null;
-      it.progress = ev.text;
-      return it;
-    }
-    case 'sub': {
-      const it = state.tools[ev.id];
-      if (!it || it.status !== 'running') return null;
-      it.sub.push(ev.head);
-      if (it.sub.length > 3) it.sub.shift();
-      it.subCount++;
-      return it;
-    }
-    case 'done': {
-      const it = state.tools[ev.id] || push({ k: 'tool', id: ev.id, sub: [], subCount: 0 });
-      it.head = ev.head ?? it.head;
-      it.status = ev.status;
-      it.lines = ev.lines || [];
-      it.progress = '';
-      delete state.tools[ev.id];
-      return it;
-    }
-    default: return null;
-  }
-}
-
-export function hydrate(items) {
-  const state = { items, open: null, tools: {} };
-  for (const it of items) {
-    if (it.open) state.open = it;
-    if (it.k === 'tool' && it.status === 'running') state.tools[it.id] = it;
-  }
-  return state;
-}
+// ---------------------------------------------------------------- the transcript model
 
 // What a user message of the conversation looks like on the page: without the notes for the model, a quote as its
 // first lines (see Editor.insertQuote).

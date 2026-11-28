@@ -1,51 +1,11 @@
-// The transcript model of a live session: a copy of the reducer in src/remote.js (applyEvent), and how its items are
-// drawn.
+// How the items of a live session's transcript are drawn; the model itself (applyEvent, hydrate) is transcript-model.js.
 
 import { esc, api, toast, fail, writeClipboard } from "./util.js";
 import { ansi, ansiLines, plain, md } from "./markdown.js";
 import { folded } from "./images.js";
 import { truncated } from "./dialogs.js";
 
-export function applyEvent(state, ev) {
-  const items = state.items;
-  const push = (item) => { items.push(item); return item; };
-  switch (ev.t) {
-    case "user": return push({ k: "user", text: ev.text });
-    case "image": return push({ k: "image", n: ev.n });
-    case "output": {
-      const last = items[items.length - 1];
-      if (last && last.k === "output") { last.lines.push(...(ev.lines || [])); return last; }
-      return push({ k: "output", lines: (ev.lines || []).slice() });
-    }
-    case "start":
-      if (state.open) state.open.open = false;
-      state.open = push({ k: ev.kind === "thinking" ? "thinking" : "text", text: "", open: true });
-      return state.open;
-    case "delta":
-      if (!state.open) state.open = push({ k: ev.kind === "thinking" ? "thinking" : "text", text: "", open: true });
-      state.open.text += String(ev.text || "");
-      return state.open;
-    case "stop": { const it = state.open; if (!it) return null; it.open = false; state.open = null; return it; }
-    case "tool": { const it = push({ k: "tool", id: ev.id, head: ev.head, status: "running", progress: "", sub: [], subCount: 0, lines: [] }); state.tools[ev.id] = it; return it; }
-    case "progress": { const it = state.tools[ev.id]; if (!it || it.status !== "running") return null; it.progress = ev.text; return it; }
-    case "sub": { const it = state.tools[ev.id]; if (!it || it.status !== "running") return null; it.sub.push(ev.head); if (it.sub.length > 3) it.sub.shift(); it.subCount++; return it; }
-    case "done": {
-      const it = state.tools[ev.id] || push({ k: "tool", id: ev.id, sub: [], subCount: 0 });
-      it.head = ev.head ?? it.head; it.status = ev.status; it.lines = ev.lines || []; it.progress = "";
-      delete state.tools[ev.id];
-      return it;
-    }
-    default: return null;
-  }
-}
-export function hydrate(items) {
-  const state = { items, open: null, tools: {} };
-  for (const it of items) {
-    if (it.open) state.open = it;
-    if (it.k === "tool" && it.status === "running") state.tools[it.id] = it;
-  }
-  return state;
-}
+export { applyEvent, hydrate } from "./transcript-model.js";
 
 const trimBlank = (lines) => {
   const out = Array.isArray(lines) ? lines.slice() : [];

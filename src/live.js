@@ -1,5 +1,5 @@
-// The live view of a session for the local web console (claude-pro web, see web/server.js): the same transcript
-// model as the gateway's page (applyEvent in remote.js), served by the session's own peer server on 127.0.0.1
+// The live view of a session for the local web console (claude-pro web, see web/server.js): the transcript model
+// the page reduces too (web/js/transcript-model.js), served by the session's own peer server on 127.0.0.1
 // (see PeerNode) as a stream of server-sent events. Nothing is kept while nobody watches: the first viewer gets a
 // snapshot built from the conversation, and the events after it.
 
