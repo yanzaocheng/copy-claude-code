@@ -17,7 +17,7 @@ import {
   normalizeBaseUrl, validBaseUrl,
 } from '../providers/providers.js';
 import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../providers/gateway.js';
-import { checkForUpdate, installUpdate } from '../updater.js';
+import { checkForUpdate, installUpdate, installTiming } from '../updater.js';
 import { loadAgents, loadSkills } from '../core/agents.js';
 import { webModelChoices, effortChoices as sessionEfforts, refreshModelLists } from '../ui/commands.js';
 import { setArchived, archivedSessions, projectDir, sessionOpenIn } from '../core/session.js';
@@ -620,12 +620,38 @@ let host = null;
 export function useHost(h) { host = h; }
 
 let updateCache, updateCheck, updateTask;
+// The update under way, for the page's progress bar: its `stage` is prepare and install (installUpdate reports them,
+// with the requests npm made, `fetched`, and the package of the last, `detail`), then, once the new version is on
+// disk, wait (for sessions that are not idle: `waitingFor`), check (the new code's self-check) and restart (the hand-
+// over to a new console, which this process does not see the end of). Times go out as how long ago (`elapsed`,
+// `stageElapsed`): the page's clock may be another computer's. `expect`: how long the last install took ({ms, fetches}).
+function setUpdateStage(stage) {
+  if (updateTask && updateTask.stage !== stage) Object.assign(updateTask, { stage, stageAt: Date.now() });
+}
+function updateTaskView() {
+  if (updateTask.status === 'restarting' && host) {
+    const blockers = host.pendingUpdate()?.blockers || [];
+    setUpdateStage(host.restarting ? 'restart' : host.checking ? 'check' : blockers.length ? 'wait' : 'check');
+    updateTask.waitingFor = updateTask.stage === 'wait' ? blockers.map((b) => b.title) : [];
+  }
+  const { startedAt, stageAt, ...view } = updateTask;
+  const now = Date.now();
+  return { ...view, elapsed: now - startedAt, stageElapsed: now - stageAt, runningVersion: VERSION };
+}
+// What npm said when it failed, in one line: its error code, or else its first error line.
+function npmFailure(output) {
+  const lines = String(output || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const code = lines.find((l) => /^npm (ERR!|error) code /.test(l));
+  const first = lines.find((l) => /^npm (ERR!|error) /.test(l));
+  return (code || first || lines.at(-1) || '').replace(/^npm ERR! /, 'npm error ').slice(0, 200);
+}
+
 async function webUpdateStatus({ fresh = false } = {}) {
   if (updateTask?.status === 'restarting' && host?.source && host.failed === host.source.key) {
     updateCache = { result: { status: 'installed', version: updateTask.version, error: '新版未能通过启动检查，控制台仍在运行旧版' }, until: Date.now() + 60_000 };
     updateTask = null;
   }
-  if (updateTask) return { ...updateTask, runningVersion: VERSION };
+  if (updateTask) return updateTaskView();
   if (fresh || !updateCache || Date.now() >= updateCache.until) {
     updateCheck ||= checkForUpdate()
       .catch(() => ({ status: 'error', error: '暂时无法连接 npm 检查更新' }))
@@ -633,7 +659,8 @@ async function webUpdateStatus({ fresh = false } = {}) {
       .finally(() => { updateCheck = null; });
     await updateCheck;
   }
-  return { ...(updateTask || updateCache.result), runningVersion: VERSION };
+  if (updateTask) return updateTaskView();
+  return { ...updateCache.result, runningVersion: VERSION };
 }
 
 async function startWebUpdate(expectedVersion) {
@@ -643,8 +670,9 @@ async function startWebUpdate(expectedVersion) {
   if (info.status !== 'available' && info.status !== 'installed') return info;
   if (info.version !== expectedVersion) throw httpError(409, '可用版本已变化，请重新检查更新');
   if (!host) throw httpError(503, '控制台还在启动，请稍后再试');
+  const now = Date.now();
   if (info.status === 'installed') {
-    updateTask = { status: 'restarting', version: info.version };
+    updateTask = { status: 'restarting', version: info.version, installs: false, stage: 'check', startedAt: now, stageAt: now };
     host.requestHandover();
     return webUpdateStatus();
   }
@@ -654,17 +682,23 @@ async function startWebUpdate(expectedVersion) {
     throw httpError(409, '还有会话正在工作，请等会话空闲后再更新');
   }
   const version = info.version;
-  updateTask = { status: 'updating', version };
+  updateTask = { status: 'updating', version, installs: true, stage: 'prepare', startedAt: now, stageAt: now, fetched: 0, detail: '', expect: installTiming() };
+  const onProgress = (p) => {
+    if (updateTask?.status !== 'updating' || updateTask.version !== version) return;
+    setUpdateStage(p.stage);
+    if (Number.isInteger(p.fetched)) updateTask.fetched = p.fetched;
+    if (p.detail) updateTask.detail = String(p.detail).slice(0, 120);
+  };
   void (async () => {
     let r;
-    try { r = await installUpdate(version); } catch (e) { host.log(e, 'update'); }
+    try { r = await installUpdate(version, { onProgress }); } catch (e) { host.log(e, 'update'); }
     if (r?.status === 'updated' || r?.status === 'installed') {
-      updateTask = { status: 'restarting', version: r.version };
+      updateTask = { ...updateTask, status: 'restarting', version: r.version, detail: '' };
       host.endUpdate(true);
     } else {
       if (r?.error) host.log(r.error, 'update');
       const error = r?.status === 'locked' ? '另一个会话正在安装更新，请稍后重试' : 'npm 安装失败，可重试，或在终端运行 /update 查看详情';
-      updateCache = { result: { status: 'available', version, error }, until: Date.now() + 60_000 };
+      updateCache = { result: { status: 'available', version, error, errorDetail: r?.status === 'failed' ? npmFailure(r.error) : '' }, until: Date.now() + 60_000 };
       updateTask = null;
       host.endUpdate(false);
     }

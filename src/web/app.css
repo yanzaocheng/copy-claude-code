@@ -68,6 +68,25 @@ h3 { font-size: 14px; margin: 0 0 6px; font-weight: 650; }
 .brand-update:disabled { opacity: .65; cursor: wait; }
 /* (an update to offer: the decorative tag makes room for its arrow) */
 .brand:has(.brand-update:not(.hidden)) .brand-tag { display: none; }
+/* the progress of an update, under the version (update.js) */
+.update-card { margin: -8px 0 12px; padding: 9px 10px 10px 12px; border: 1px solid var(--accent-line); border-radius: 11px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 12.5px; }
+.update-card.done { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.update-card.failed { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.uc-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.uc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.uc-time { color: var(--faint); font-variant-numeric: tabular-nums; }
+.uc-close { width: 22px; height: 22px; margin: -2px -4px -2px 0; font-size: 12px; }
+.uc-bar { position: relative; height: 6px; margin: 7px 0 7px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.uc-fill { height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width .3s linear; }
+.update-card.done .uc-fill { background: var(--ok); }
+.update-card.failed .uc-fill { background: var(--danger); }
+.uc-bar.working::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .38), transparent); transform: translateX(-100%); animation: uc-shine 1.5s ease-in-out infinite; }
+@keyframes uc-shine { to { transform: translateX(100%); } }
+.uc-step { color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.update-card.failed .uc-step { color: var(--danger); }
+.uc-detail { margin-top: 2px; color: var(--faint); font-family: var(--mono); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.uc-detail:empty { display: none; }
+.uc-actions { display: flex; gap: 6px; margin-top: 8px; }
 .side-new { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface); color: var(--text); font-weight: 600; font-size: 14px; box-shadow: var(--shadow-sm); margin-bottom: 8px; transition: border-color .15s, box-shadow .15s; }
 .side-new svg { color: var(--accent); }
 .side-new:hover { text-decoration: none; border-color: var(--accent-line); box-shadow: var(--shadow); }

@@ -9,11 +9,19 @@ import https from 'node:https';
 import { spawn } from './utils/proc.js';
 import { CONFIG_DIR, INSTALL_DIR, VERSION } from './config.js';
 import { killTree, processAlive as alive, npmInvocation } from './utils/shell.js';
+import { readJson, writeJson } from './utils/jsonfile.js';
 
 // The name on npm (scoped: npm refused plain `claude-pro` as too close to another package's name).
 const PACKAGE_NAME = JSON.parse(fs.readFileSync(path.join(INSTALL_DIR, 'package.json'), 'utf8')).name;
 const LOCK_FILE = path.join(CONFIG_DIR, 'update.lock');
 const LOCK_STALE_MS = 15 * 60_000;
+// How long the last install took and how many requests npm made for it: what the web console's progress bar
+// expects of the next one. {ms, fetches}
+const TIMING_FILE = path.join(CONFIG_DIR, 'cache', 'update-timing.json');
+export function installTiming() {
+  const t = readJson(TIMING_FILE);
+  return { ms: Number.isFinite(t?.ms) && t.ms > 0 ? t.ms : null, fetches: Number.isInteger(t?.fetches) && t.fetches > 0 ? t.fetches : null };
+}
 
 // The node_modules directory a package is installed in: one level up, or two for a scoped (@scope/name) package.
 function modulesDir(dir = INSTALL_DIR) {
@@ -85,12 +93,20 @@ function latestVersion({ timeoutMs = 10_000 } = {}) {
 
 // The npm of the node running this (npmInvocation): the npm on PATH can belong to another Node, whose global
 // directory is not this one's (install() then refuses), and the portable Node of the install scripts is not on PATH.
-function runNpm(args, { timeoutMs = 300_000 } = {}) {
+// `onLine(line)`: each line of its output as it comes.
+function runNpm(args, { timeoutMs = 300_000, onLine = null } = {}) {
   return new Promise((resolve) => {
     const npm = npmInvocation(args);
     const child = spawn(npm.file, npm.args, { shell: npm.shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
-    const take = (d) => { out = (out + d).slice(-200_000); };
+    let partial = '';
+    const take = (d) => {
+      out = (out + d).slice(-200_000);
+      if (!onLine) return;
+      const lines = (partial + d).split(/\r?\n/);
+      partial = lines.pop();
+      for (const line of lines) if (line.trim()) { try { onLine(line); } catch { /* only a report */ } }
+    };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
     // (through cmd.exe, child.kill() would end only cmd.exe: npm kept the pipes open, 'close' never came and the
@@ -115,25 +131,52 @@ export async function checkForUpdate() {
 
 // Install `version` with npm. Resolves with {status: 'updated'|'installed'|'locked'|'failed', version, error}:
 // 'locked' while another session of the machine is installing.
-export async function installUpdate(version) {
+// `onProgress({stage, fetched, detail})`: 'prepare' (npm finds where it installs), then 'install', with each request npm
+// makes (`fetched` so far, `detail` the package it was for), for the web console's progress bar.
+export async function installUpdate(version, { onProgress = null } = {}) {
   if (!/^\d+\.\d+\.\d+$/.test(String(version))) return { status: 'failed', error: 'invalid npm version' };
   if (!takeLock()) return { status: 'locked', version };
   try {
     if (!isNewer(version, installedVersion())) return { status: 'installed', version: installedVersion() };
-    return await install(version);
+    return await install(version, onProgress);
   } finally {
     releaseLock();
   }
 }
 
-async function install(latest) {
+// The package an npm request line is for: `npm http fetch GET 200 https://registry.npmjs.org/@xterm%2fheadless 12ms`
+// (its metadata) or `…/@yanzc/claude-pro/-/claude-pro-0.24.0.tgz` (its files). Null for another line.
+export function fetchedPackage(line) {
+  const url = /\bhttp fetch \w+ \d+ (\S+)/.exec(line)?.[1];
+  if (!url) return null;
+  let p;
+  try { p = decodeURIComponent(new URL(url).pathname.slice(1)); } catch { return null; }
+  const tarball = p.indexOf('/-/');
+  return (tarball >= 0 ? p.slice(0, tarball) : p) || null;
+}
+
+async function install(latest, onProgress) {
+  const report = (p) => { try { onProgress?.(p); } catch { /* only a report */ } };
+  report({ stage: 'prepare' });
   // Only a global install is updated by `npm i -g`: one in a project's node_modules belongs to that project.
   const root = await runNpm(['root', '-g'], { timeoutMs: 30_000 });
   if (!root.ok || path.resolve(root.output.split(/\r?\n/).pop()) !== path.resolve(modulesDir())) {
     return { status: 'failed', version: latest, error: `this copy (${INSTALL_DIR}) is not the global npm install; update it with npm yourself` };
   }
-  // --prefer-online: not npm's own cache of the package's versions, which may not know this one yet
-  const r = await runNpm(['install', '-g', '--prefer-online', `${PACKAGE_NAME}@${latest}`]);
-  if (!r.ok) return { status: 'failed', version: latest, error: r.output.split('\n').slice(-5).join('\n') };
+  report({ stage: 'install', fetched: 0 });
+  const started = Date.now();
+  let fetched = 0;
+  const onLine = onProgress ? (line) => {
+    const pkg = fetchedPackage(line);
+    if (pkg) report({ stage: 'install', fetched: ++fetched, detail: pkg });
+  } : null;
+  // --prefer-online: not npm's own cache of the package's versions, which may not know this one yet. With a progress
+  // report also --loglevel http: npm then says each request it makes (it shows no progress of its own off a terminal).
+  const r = await runNpm(['install', '-g', '--prefer-online', ...(onProgress ? ['--loglevel', 'http'] : []), `${PACKAGE_NAME}@${latest}`], { onLine });
+  if (!r.ok) {
+    const lines = r.output.split(/\r?\n/).filter((l) => !fetchedPackage(l));
+    return { status: 'failed', version: latest, error: lines.slice(-5).join('\n') };
+  }
+  if (onProgress && fetched) { try { writeJson(TIMING_FILE, { ms: Date.now() - started, fetches: fetched, at: Date.now() }); } catch { /* the next bar guesses */ } }
   return { status: 'updated', version: latest };
 }

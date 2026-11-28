@@ -5,7 +5,7 @@ import { esc, main, api, toast, fail, $ } from "./util.js";
 import { modal } from "./dialogs.js";
 import { view, route } from "./router.js";
 import { loadWorkspace, wireSidebar } from "./workspace.js";
-import { scheduleUpdateCheck } from "./update.js";
+import { scheduleUpdateCheck, updateCardShowsReload } from "./update.js";
 import "./dock.js";
 
 const theme = localStorage.getItem("cpTheme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -84,6 +84,7 @@ function noteServerCode(p) {
   if (!p?.code) return;
   pageCode ??= p.code;
   if (p.code === pageCode || toldReload) return;
+  if (updateCardShowsReload()) return; // (the update's card under the version says it, with the same button)
   toldReload = true;
   const el = document.createElement("div");
   el.className = "reload-note"; // (not .toast: toast() reuses and removes that one)
