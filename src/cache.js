@@ -150,7 +150,7 @@ export class CacheStats {
   }
 
   // What the session file keeps of the cache, so that a restarted (or quickly resumed) conversation knows what the
-  // cache holds and until when (the refresh of keepalive.js needs it); null when nothing is warm.
+  // cache holds and until when; null when nothing is warm.
   snapshot(now = Date.now()) {
     return this.isWarm(now) ? { expected: this.expected, expiresAt: this.expiresAt, ttl: this.ttl, prev: this.prev } : null;
   }

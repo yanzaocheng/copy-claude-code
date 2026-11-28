@@ -515,7 +515,6 @@ export class App {
     }
     clearTimeout(this.adoptTimer);
     if (this.host && owner) closeBrowserSession(owner);
-    runtime?.agent?.keepAlive?.stop();
     runtime?.tasks?.killAll();
     runtime?.mcp?.close();
     runtime?.releaseSession?.();
@@ -1144,10 +1143,10 @@ export class App {
     // Continue behind the system prompt the conversation had (and its cache), not a freshly built one.
     this.store.systemPrompt = loaded.systemPrompt;
     this.runtime.resumeSystemPrompt(loaded.systemPrompt, loaded.promptCode);
-    // Its cache still warm (a restart, a quick resume): it goes on being refreshed while idle (keepalive.js).
+    // Its cache still warm (a restart, a quick resume): known as such, for the footer's clock and /cost.
     // (in the web console a conversation is taken up as soon as it is opened: one only looked at costs nothing, no
-    // cache refreshes and no title request, until it is used)
-    this.agent.restoreCacheState(loaded.cacheState, { keepWarm: this.inUse() });
+    // title request, until it is used)
+    this.agent.restoreCacheState(loaded.cacheState);
     if (!this.topic && this.inUse()) this.refreshTopic(this.latestPrompt()); // a session from before topics were kept
     this.liveFeed.resync();
     if (quiet) return;

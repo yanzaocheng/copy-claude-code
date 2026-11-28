@@ -491,8 +491,7 @@ export class SessionStore {
   setCost(usd) { this.append({ type: 'meta', cost: usd, at: Date.now() }); }
   // Until when the conversation's prompt cache lasts (ms since epoch; 0: cold), for the footer's clock of a
   // resumed conversation (see CacheStats.clock), and what the cache holds (Agent.cacheState; null: nothing warm),
-  // so that a restarted conversation goes on refreshing it (keepalive.js). Written after each of its requests and
-  // compactions.
+  // so that a restarted conversation knows it is warm. Written after each of its requests and compactions.
   setCacheUntil(until, state = null) {
     const json = JSON.stringify(state);
     const clock = until != null && until !== this.cacheUntil;

@@ -91,7 +91,6 @@ export const KNOWN_KEYS = {
   CLAUDE_PRO_MACHINE_NAME: 'This computer\'s name for sessions on your other computers (@公司 ...; default: the host name)',
   CLAUDE_PRO_ATTACH: 'Set to 1 (experimental) to run terminal sessions inside the web console\'s process, the window attached to it as with tmux: one process for all sessions, and an update or a change of the source restarts that one process (the windows attach again) instead of each session',
 
-  CLAUDE_PRO_CACHE_KEEPALIVE_HOURS: 'Claude models with the 1-hour TTL: while you are away, refresh the conversation\'s prompt cache shortly before it runs out (a read costs 1/40 of a rewrite), for a pause of up to this many hours (default 8; 0 turns it off)',
   CLAUDE_PRO_BROWSER: 'The browser the Browser tool drives: auto (default: the first of Edge, Chrome, Brave, Chromium whose remote debugging is turned on, at edge://inspect/#remote-debugging and the like), edge, chrome, brave, chromium, own (claude-pro\'s own Chrome profile, nothing to allow), a DevTools address (ws://…, http://host:port, a port), or off (no Browser tool)',
   CLAUDE_PRO_PYTHON: 'The Python interpreter the REPL tool runs (default: python on Windows, python3 elsewhere, from PATH)',
   CLAUDE_PRO_VERIFY_COMMAND: 'Command run after the agent edits files (e.g. "npm test"); failures are sent back to fix',
@@ -547,11 +546,6 @@ export class Config {
   // Clearing old tool results after a long pause (see Agent.clearAfterIdle): the gateway prompt cache has
   // expired by then, so retaining old tool payloads would only make the next request larger.
   get clearAfterIdle() { return true; }
-  // How long a pause the conversation's prompt cache is kept warm for (hours; 0: not at all), see keepalive.js.
-  get cacheKeepAliveHours() {
-    const v = Number(String(this.env.CLAUDE_PRO_CACHE_KEEPALIVE_HOURS ?? '').trim() || NaN);
-    return Number.isFinite(v) && v >= 0 ? v : 8;
-  }
   // How deep sub-agents may nest: the main agent is depth 0; an agent below this depth gets the Task tool.
   get maxSubagentDepth() { return 2; }
 
