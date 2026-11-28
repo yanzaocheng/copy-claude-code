@@ -152,6 +152,12 @@ flowchart TB
 - 文件树和 CodeMirror 6 编辑器：后端是 `web/files.js`。读写保留原编码和换行，删除只移进回收站。
 - 源代码管理：后端是 `web/git.js`。每个操作是一条不经 shell 的 git 命令；查询带 `GIT_OPTIONAL_LOCKS=0`，不抢 agent 的索引锁。
 - xterm.js 终端：后端是 `web/pty.js` → `web/pty-host.js`。
+- 浏览器（编辑区的一个标签，`web/js/dock-browser.js`）：实时显示 claude-pro 自己的浏览器，后端是 `web/browser-view.js`。
+  - 画面是页面自己的帧（`Page.startScreencast`），画在 canvas 上：网页脚本不在控制台页面里运行（iframe、webview 会给网页一条通向控制台的路，Cursor 的 EMBRACE 漏洞就是这样）。
+  - 一次显示一个页面：agent 最近选中的标签页（`session.js` 的 `announceOwnTab`）、刚打开的标签页，或用户在面板里选的。只在有面板显示时出帧，按最大的那个面板的尺寸，帧间隔至少 `frameMs`；跟不上的面板（远程访问）只拿最新的一帧，不排队。
+  - 输入（鼠标、滚轮、按键、粘贴、输入法提交的文字）是按顺序批量 POST 的 DevTools 输入事件；输入法在页面这边的隐藏文本框里合成。
+  - 控制台进程设 `ownBrowserOptions.panel`：它的会话在调用不指定浏览器时用 claude-pro 自己的浏览器；控制台启动的这个浏览器窗口放在屏幕外（实测：屏幕外的窗口照常按屏幕刷新率出帧，最小化的不出），面板菜单可以把它挪到桌面上。
+  - agent 开始在这个浏览器里工作时（会话状态里的 `browser`），实时页面自动打开面板显示它，每个会话一次。
 - CodeMirror 和 xterm.js 由 `scripts/build-vendor.mjs` 打包到 `web/vendor/`，不要手改。
 
 ### 3.4 会话之间的消息与配对的电脑
@@ -381,7 +387,7 @@ flowchart TD
 - **Browser**：经 DevTools 操作用户自己的 Edge/Chrome，或 claude-pro 自己的浏览器。
   - 连接由 `browser/broker.js` 替所有会话保持，每个浏览器只需点一次"允许"。
   - 标签页 ID 是 `t` 加 targetId 的前缀，重连、重启后不变。
-  - `/tabs` 让用户挑一个标签页交给模型。
+  - 在网页控制台里，调用不指定浏览器时用 claude-pro 自己的浏览器，控制台右侧面板实时显示它，用户可以在里面操作（3.3）。
 - **MCP**（`core/mcp.js`）：支持 stdio 和 streamable HTTP 两种 server，配置来自 `.mcp.json` 或 settings 的 `mcpServers`。
 - **Hooks**（`core/hooks.js`）：settings 里的 command hooks。事件 JSON 经 stdin 和 `CLAUDE_PRO_HOOK_INPUT` 传入。退出码 0 表示通过，stdout 作为额外上下文；2 表示阻断，stderr 返回给模型；其他非零只警告。
 - **Skills 与自定义 Agent**（`core/agents.js`）：从 `.claude/agents`、`.claude/skills`、`.claude-pro/skills` 和用户级目录加载。

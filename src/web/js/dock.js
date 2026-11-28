@@ -10,6 +10,7 @@
 
 import { api, $, $$ } from "./util.js";
 import { workbench } from "./dock-workbench.js";
+import { GLOBE_ICON } from "./dock-browser.js";
 import { workspaceKey } from "./dock-util.js";
 
 const mobile = matchMedia("(max-width: 860px)");
@@ -35,7 +36,7 @@ export const DOCK_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="
 export const dockButton = () => `<button type="button" class="icon-btn dock-toggle" data-dock-toggle title="文件与终端（Ctrl+P 文件，Ctrl+\` 终端）" aria-label="文件与终端" aria-pressed="${state.open && Boolean(state.space)}">${DOCK_ICON}</button>`;
 
 root.innerHTML = `<div class="dock-resize" title="拖动调整宽度"></div>
-  <div class="dock-head"><span class="dock-title"></span><button type="button" class="icon-btn" data-h="tree" title="显示 / 隐藏文件列表" aria-label="文件列表">${TREE_ICON}</button><button type="button" class="icon-btn" data-h="panel" title="显示 / 隐藏终端（Ctrl+\`）" aria-label="终端">${PANEL_ICON}</button><button type="button" class="icon-btn" data-h="close" title="收起面板" aria-label="收起面板">${CLOSE}</button></div>
+  <div class="dock-head"><span class="dock-title"></span><button type="button" class="icon-btn" data-h="browser" title="claude-pro 的浏览器" aria-label="浏览器">${GLOBE_ICON}</button><button type="button" class="icon-btn" data-h="tree" title="显示 / 隐藏文件列表" aria-label="文件列表">${TREE_ICON}</button><button type="button" class="icon-btn" data-h="panel" title="显示 / 隐藏终端（Ctrl+\`）" aria-label="终端">${PANEL_ICON}</button><button type="button" class="icon-btn" data-h="close" title="收起面板" aria-label="收起面板">${CLOSE}</button></div>
   <div class="dock-body"></div>`;
 const body = $(".dock-body", root);
 
@@ -99,6 +100,7 @@ $(".dock-head", root).addEventListener("click", (e) => {
   if (h === "close") toggleDock(false);
   else if (h === "tree") wb?.toggleTree();
   else if (h === "panel") wb?.togglePanel();
+  else if (h === "browser") wb?.openBrowser();
 });
 document.addEventListener("click", (e) => { if (e.target.closest("[data-dock-toggle]")) toggleDock(); });
 
@@ -156,7 +158,7 @@ export function setDockWorkspace(cwd) {
   paintHead();
 }
 
-export function toggleDock(open = !(state.open && state.space)) {
+export function toggleDock(open = !(state.open && state.space), { focus = true } = {}) {
   if (open && !state.space) return;
   state.open = open;
   if (!mobile.matches) store.set("cpDockOpen", open ? "1" : null);
@@ -164,7 +166,21 @@ export function toggleDock(open = !(state.open && state.space)) {
   const wb = state.space?.wb;
   if (!wb) return;
   wb.setShown(open);
-  if (open) wb.focus();
+  if (open && focus) wb.focus();
+}
+
+// The browser shown in the panel. `auto` (an agent began to work in claude-pro's own browser, see page-live.js): once
+// per session (`key`) while the page is open, the cursor left where it was, and not on a phone (no room beside it).
+const autoShown = new Set();
+export function showBrowser({ auto = false, key = "" } = {}) {
+  const s = state.space;
+  if (!s) return;
+  if (auto) {
+    if (mobile.matches || autoShown.has(key)) return;
+    autoShown.add(key);
+  }
+  if (!state.open) toggleDock(true, { focus: !auto });
+  s.wb.openBrowser({ focus: !auto });
 }
 
 function ready() {

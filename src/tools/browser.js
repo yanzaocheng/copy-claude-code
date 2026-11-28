@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { browserSessionFor, BrowserError, CdpError, refId, safeUrl } from '../browser/session.js';
+import { browserSessionFor, BrowserError, CdpError, refId, safeUrl, ownBrowserOptions, announceOwnTab } from '../browser/session.js';
 import { snapshotLines, renderLines, diffLines, renderDiff, findLines } from '../browser/snapshot.js';
 import { CONFIG_DIR } from '../config.js';
 import { resolvePath } from '../utils/paths.js';
@@ -274,10 +274,16 @@ async function run(input, ctx) {
   if (steps.length === 1 && steps[0].action === 'disconnect' && !s.connected) return { content: 'Not connected to a browser.' };
   const out = [];
   try {
+    // (in the web console a call that names no browser gets claude-pro's own, which its 浏览器 panel shows)
+    const panel = ownBrowserOptions.panel;
     const target = await s.connect(input.browser || steps.find((x) => x.browser)?.browser, ctx.config?.env, (b) => {
       ctx.onProgress?.(`Waiting for the user to allow remote debugging in ${b.label} ("Allow remote debugging?" → Allow)…`);
-    });
-    if (target) out.push(`Connected to ${target.label}${target.others?.length ? ` (${target.others.join(', ')} allow${target.others.length === 1 ? 's' : ''} it too: pass browser to use ${target.others.length === 1 ? 'it' : 'one of them'})` : ''}.`);
+    }, { defaultOwn: panel });
+    if (target) {
+      const seen = panel && target.own ? ': the user sees it in the 浏览器 panel of the web console and can act in it (log in, solve a check); for a site that needs their own login, they log in there once, or you pass browser: "edge" or "chrome" for theirs' : '';
+      out.push(`Connected to ${target.label}${seen}${target.others?.length ? ` (${target.others.join(', ')} allow${target.others.length === 1 ? 's' : ''} it too: pass browser to use ${target.others.length === 1 ? 'it' : 'one of them'})` : ''}.`);
+    }
+    announceOwnTab(s);
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     return { isError: true, content: `Cannot use the browser: ${e.message}` };
@@ -316,6 +322,7 @@ async function run(input, ctx) {
     }
   }
   if (tab && !tab.dialog) await s.release(tab);
+  announceOwnTab(s);
   const text = [...s.takeNotes(), ...out].join('\n');
   const last = out.find((l) => /failed:/.test(l)) || out[out.length - 1] || '';
   return {

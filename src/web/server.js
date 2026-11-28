@@ -61,7 +61,7 @@ const PUBLIC_ASSETS = new Set(['/favicon.svg', '/manifest.webmanifest', '/icon-1
 // What the code of the console is: the version, and in a source checkout the times of its files, so that a server
 // started by older code gives way to the new one.
 export function codeStamp() {
-  const files = ['server.js', 'api.js', 'data.js', 'files.js', 'git.js', 'pty.js', 'remote-access.js', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'logo.svg', 'manifest.webmanifest'].map((f) => path.join(HERE, f));
+  const files = ['server.js', 'api.js', 'data.js', 'files.js', 'git.js', 'pty.js', 'browser-view.js', 'remote-access.js', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'logo.svg', 'manifest.webmanifest'].map((f) => path.join(HERE, f));
   files.push(path.join(HERE, '..', 'remote', 'live.js'), path.join(HERE, '..', 'remote', 'remote.js'), path.join(HERE, '..', 'core', 'session.js'), path.join(HERE, '..', 'config.js'), path.join(HERE, '..', 'updater.js'));
   const times = files.map((f) => { try { return Math.round(fs.statSync(f).mtimeMs); } catch { return 0; } });
   return `${VERSION}:${crypto.createHash('sha1').update(times.join(',')).digest('hex').slice(0, 10)}`;
@@ -130,6 +130,8 @@ async function serve() {
   const data = await import('./data.js');
   const ra = await import('./remote-access.js');
   const { SessionHost } = await import('./host.js');
+  // the sessions here use claude-pro's own browser, which the 浏览器 panel shows, and start it off the screen
+  (await import('../browser/session.js')).ownBrowserOptions.panel = true;
   // the 后台会话 run here: a crash in one of them must not end the others (nor the console)
   let host = null;
   process.on('uncaughtException', (e) => host?.unexpected(e, 'uncaught exception'));
@@ -383,6 +385,13 @@ async function serve() {
         return;
       }
 
+      // the 浏览器 panel: what claude-pro's own browser shows, as it changes (browser-view.js)
+      if (url.pathname === '/api/browser/events' && req.method === 'GET') {
+        const bv = await import('./browser-view.js');
+        streams++;
+        res.once('close', () => { streams--; lastActivity = Date.now(); });
+        return bv.openView(res, { w: url.searchParams.get('w'), h: url.searchParams.get('h') });
+      }
       // a terminal of the page's panel: its screen, then its output, from the terminal host (pty.js)
       const termEvents = /^\/api\/terminals\/([0-9a-f]{12})\/events$/.exec(url.pathname);
       if (termEvents && req.method === 'GET') {

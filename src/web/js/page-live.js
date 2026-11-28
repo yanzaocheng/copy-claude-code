@@ -9,7 +9,7 @@ import { ws, loadWorkspace, archive, putAway } from "./workspace.js";
 import { composer, quoteSelection, popMenu, modelMenuItems } from "./composer.js";
 import { pendingFirstSends, browseProjectDirectories } from "./page-new.js";
 import { mobileLayout } from "./main.js";
-import { setDockWorkspace, dockButton } from "./dock.js";
+import { setDockWorkspace, dockButton, showBrowser } from "./dock.js";
 import { findInConversation, FIND_ICON, takePendingFind } from "./find.js";
 
 // Where each conversation was being read, so that it opens there again (the user's request, 2026-11-28: switching
@@ -215,6 +215,8 @@ export function liveView(peerId) {
     status = next || {};
     statusAt = Date.now();
     if (status.cwd) setDockWorkspace(status.cwd);
+    // the agent works in claude-pro's own browser: the panel shows it, once per session (dock.js)
+    if (status.browser?.own && status.browser.tab) showBrowser({ auto: true, key: peerId });
     $("#ltitle", el).textContent = status.title || status.name || "claude-pro";
     const sub = `@${esc(status.name || "")}${status.cwd ? ` · ${pathButton(status.cwd)}` : ""}${status.hidden ? "" : " · 在终端窗口里运行"}`;
     if (sub !== subShown) { $("#lsub", el).innerHTML = sub; subShown = sub; }
