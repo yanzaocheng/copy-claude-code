@@ -3,7 +3,7 @@
 // App.prototype.
 
 import { glyphs, c } from './ansi.js';
-import { moveSession } from '../session.js';
+import { moveSession } from '../core/session.js';
 import { INSTALL_DIR, VERSION, APP_NAME } from '../config.js';
 import { RESTART_WINDOW_MS, MAX_RESTARTS, writeRestartState, RESTART_EXIT_CODE, restartNote, canRestart, watchSource, reloadTiming, runSelfCheck } from '../restart.js';
 import { listBackgroundShells, adoptBackgroundShells } from '../tools/bash.js';

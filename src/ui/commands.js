@@ -2,27 +2,27 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { c, glyphs, padEnd, truncate } from './ui/ansi.js';
-import { SelectDialog, TextInputDialog } from './ui/dialogs.js';
-import { renderTodos, resultLines, formatTokens, formatDuration } from './ui/render.js';
-import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, applyRememberedChoices, pickedModels, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CONFIG_DIR } from './config.js';
-import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayModels, loadGatewayModels, cachedGatewayModel, gatewayEfforts, formatUsd } from './gateway.js';
-import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from './providers.js';
-import { SessionStore, openElsewhere } from './session.js';
-import { memoryFiles, listAutoMemories } from './context.js';
-import { INIT_PROMPT } from './prompts.js';
-import { renderSkill, syncDecisionAgents } from './agents.js';
-import { listBackgroundShells } from './tools/bash.js';
-import { estimateTokens } from './agent.js';
-import { quickQuery, cacheRefusals, defaultEffort, effortToSend, CLAUDE_EFFORTS } from './api.js';
-import { hasRipgrep } from './utils/shell.js';
-import { displayPath, normalizeDir, resolvePath } from './utils/paths.js';
-import { cleanName, machineName } from './peers.js';
-import { deviceIdentity, readPaired, removePaired, setPairedMode } from './devices.js';
-import { hostPairing, joinPairing, parseCode, formatCode } from './pairing.js';
-import { RelayClient } from './relay.js';
-import { rewind, promptAt } from './checkpoints.js';
-import { runSelfCheck } from './restart.js';
+import { c, glyphs, padEnd, truncate } from './ansi.js';
+import { SelectDialog, TextInputDialog } from './dialogs.js';
+import { renderTodos, resultLines, formatTokens, formatDuration } from './render.js';
+import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, applyRememberedChoices, pickedModels, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CONFIG_DIR } from '../config.js';
+import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayModels, loadGatewayModels, cachedGatewayModel, gatewayEfforts, formatUsd } from '../providers/gateway.js';
+import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from '../providers/providers.js';
+import { SessionStore, openElsewhere } from '../core/session.js';
+import { memoryFiles, listAutoMemories } from '../core/context.js';
+import { INIT_PROMPT } from '../core/prompts.js';
+import { renderSkill, syncDecisionAgents } from '../core/agents.js';
+import { listBackgroundShells } from '../tools/bash.js';
+import { estimateTokens } from '../core/agent.js';
+import { quickQuery, cacheRefusals, defaultEffort, effortToSend, CLAUDE_EFFORTS } from '../providers/api.js';
+import { hasRipgrep } from '../utils/shell.js';
+import { displayPath, normalizeDir, resolvePath } from '../utils/paths.js';
+import { cleanName, machineName } from '../remote/peers.js';
+import { deviceIdentity, readPaired, removePaired, setPairedMode } from '../remote/devices.js';
+import { hostPairing, joinPairing, parseCode, formatCode } from '../remote/pairing.js';
+import { RelayClient } from '../remote/relay.js';
+import { rewind, promptAt } from '../core/checkpoints.js';
+import { runSelfCheck } from '../restart.js';
 
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const isGpt = (modelId) => /^gpt-/i.test(modelId);
@@ -961,7 +961,7 @@ export function buildCommands(app) {
     description: 'Open the web console in your browser; /web remote on reaches it from your phone at <prefix>.7bit.fun with a password',
     async run(args) {
       const [what = '', action = ''] = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      const web = await import('./web/server.js');
+      const web = await import('../web/server.js');
       if (what === 'remote') return remoteAccess(web, action);
       if (what) { out(c.red('/web, or /web remote [on|off|password|logout]')); return; }
       out(c.dim('Starting the web console…'));
@@ -1012,7 +1012,7 @@ export function buildCommands(app) {
   }
 
   async function remoteAccess(web, action) {
-    const ra = await import('./web/remote-access.js');
+    const ra = await import('../web/remote-access.js');
     const cfg = app.runtime.config;
     if (action === 'off') {
       ra.setEnabled(false);

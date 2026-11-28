@@ -6,17 +6,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { c, stripAnsi } from './ansi.js';
 import { renderToolResult, modelInfo } from './render.js';
-import { defaultEffort } from '../api.js';
+import { defaultEffort } from '../providers/api.js';
 import { CONFIG_DIR } from '../config.js';
-import { webModelChoices, effortChoices } from '../commands.js';
+import { webModelChoices, effortChoices } from './commands.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
-import { formatClock } from '../ratelimit.js';
-import { estimateTokens } from '../agent.js';
+import { formatClock } from '../providers/ratelimit.js';
+import { estimateTokens } from '../core/agent.js';
 import { imageSize } from '../utils/images.js';
-import { machineName } from '../peers.js';
-import { REMOTE_WIDTH } from '../remote.js';
-import { RelayClient, onlineEnabled, newSessionId } from '../relay.js';
-import { pairedIds, pairedDevice, unseal, takeMessage, removePaired, notePairedSeen } from '../devices.js';
+import { machineName } from '../remote/peers.js';
+import { REMOTE_WIDTH } from '../remote/remote.js';
+import { RelayClient, onlineEnabled, newSessionId } from '../remote/relay.js';
+import { pairedIds, pairedDevice, unseal, takeMessage, removePaired, notePairedSeen } from '../remote/devices.js';
 
 // What the page may not send (see App.remoteSend): ending or restarting the session, or updating claude-pro (which
 // restarts it), with or without arguments. The gateway uses the same pattern.

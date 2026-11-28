@@ -3,14 +3,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { streamMessage, contextTokens, isAbort } from './api.js';
-import { loadGatewayModels } from './gateway.js';
+import { streamMessage, contextTokens, isAbort } from '../providers/api.js';
+import { loadGatewayModels } from '../providers/gateway.js';
 import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, SUMMARY_SYSTEM } from './compaction.js';
 import { toolResultsDir } from './session.js';
 import { rebuildFileState } from './filestate.js';
 import { CacheStats, TTL_MS } from './cache.js';
-import { resolvePath } from './utils/paths.js';
-import { fitImagesIn, lightenImagesIn } from './utils/images.js';
+import { resolvePath } from '../utils/paths.js';
+import { fitImagesIn, lightenImagesIn } from '../utils/images.js';
 import { latestWorkState, workStateFromText } from './work-state.js';
 
 export const INTERRUPT_MESSAGE = '[Request interrupted by user]';

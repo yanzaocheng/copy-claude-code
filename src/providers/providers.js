@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeJson } from './utils/jsonfile.js';
+import { writeJson } from '../utils/jsonfile.js';
 
 export const GATEWAY_PROVIDER = '7bit';
 

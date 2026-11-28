@@ -15,16 +15,16 @@ import {
   PRESETS, GATEWAY_PROVIDER, readConnections, saveConnection, removeConnection, providerInfo, connectedProviders,
   listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels, cleanProviderId, nextInstanceId,
   normalizeBaseUrl, validBaseUrl,
-} from '../providers.js';
-import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../gateway.js';
+} from '../providers/providers.js';
+import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../providers/gateway.js';
 import { checkForUpdate, installUpdate } from '../updater.js';
-import { loadAgents, loadSkills } from '../agents.js';
-import { webModelChoices, effortChoices as sessionEfforts, refreshModelLists } from '../commands.js';
-import { setArchived, archivedSessions, projectDir, sessionOpenIn } from '../session.js';
-import { deviceIdentity, readPaired, pairedIds, removePaired, setPairedMode, MODES } from '../devices.js';
-import { RelayClient } from '../relay.js';
-import { hostPairing, joinPairing, parseCode } from '../pairing.js';
-import { machineName } from '../peers.js';
+import { loadAgents, loadSkills } from '../core/agents.js';
+import { webModelChoices, effortChoices as sessionEfforts, refreshModelLists } from '../ui/commands.js';
+import { setArchived, archivedSessions, projectDir, sessionOpenIn } from '../core/session.js';
+import { deviceIdentity, readPaired, pairedIds, removePaired, setPairedMode, MODES } from '../remote/devices.js';
+import { RelayClient } from '../remote/relay.js';
+import { hostPairing, joinPairing, parseCode } from '../remote/pairing.js';
+import { machineName } from '../remote/peers.js';
 import {
   listAllSessions, sessionDetail, sessionImage, sessionToolOutput, sessionMarkdown, renameSession, trashSession, listTrash, restoreSession,
   purgeTrash, runningSessions, findPeerById, peerRequest, usageReport, dirSize, projectsRoot, httpError, builtinTools, searchSessionContent, forkSession,

@@ -2,20 +2,20 @@
 
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { loadConfig, applyRememberedChoices, SOURCE_CHECKOUT } from './config.js';
+import { loadConfig, applyRememberedChoices, SOURCE_CHECKOUT } from '../config.js';
 import { CheckpointStore } from './checkpoints.js';
 import { loadAgents, loadSkills } from './agents.js';
-import { buildTools, toolsForSubagent } from './tools/index.js';
-import { findShell, pruneStaleShellFiles } from './utils/shell.js';
+import { buildTools, toolsForSubagent } from '../tools/index.js';
+import { findShell, pruneStaleShellFiles } from '../utils/shell.js';
 import { mainSystemPrompt, subagentSystemPrompt, PROMPT_CODE_VERSION } from './prompts.js';
 import { Agent } from './agent.js';
-import { isAbort } from './api.js';
+import { isAbort } from '../providers/api.js';
 import { McpManager } from './mcp.js';
 import { HookRunner } from './hooks.js';
 import { BackgroundTasks, taskNotification } from './tasks.js';
 import { autoMemoryDir, claimSession, sweepOldData, compactSessions, projectDir } from './session.js';
 import { loadAutoMemoryIndex, takeEnvSnapshot, takeEnvSnapshotAsync, localDate } from './context.js';
-import { canRestart } from './restart.js';
+import { canRestart } from '../restart.js';
 import { RuntimeTrace } from './trace.js';
 
 export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {

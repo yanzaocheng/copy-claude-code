@@ -8,8 +8,8 @@
 // let through, unless the hook says "onFailure": "block" (as in Claude Code): then they block like exit code 2.
 // <system-reminder> tags in a hook's output are escaped, so that it cannot pass itself off as the harness.
 
-import { childEnv, spawnShell, killTree, findShell, watchShell } from './utils/shell.js';
-import { stripAnsi } from './ui/ansi.js';
+import { childEnv, spawnShell, killTree, findShell, watchShell } from '../utils/shell.js';
+import { stripAnsi } from '../ui/ansi.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 

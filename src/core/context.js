@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { run, runText } from './utils/shell.js';
-import { CONFIG_DIR } from './config.js';
+import { run, runText } from '../utils/shell.js';
+import { CONFIG_DIR } from '../config.js';
 
 // The git facts of the system prompt, or null outside a git repository. Four commands give them all (status -b
 // names the branch too); seven ran one after another before, about 55 ms each on Windows, blocking the program for

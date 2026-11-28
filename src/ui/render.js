@@ -2,7 +2,7 @@
 
 import { c, colorEnabled, stringWidth, truncate, padEnd, wordWrap, wrapLine } from './ansi.js';
 import { displayPath } from '../utils/paths.js';
-import { effortSupported, effortToSend } from '../api.js';
+import { effortSupported, effortToSend } from '../providers/api.js';
 
 // A model id as people say it: claude-sonnet-5-5 -> sonnet-5-5, claude-haiku-4-5-20251001 -> haiku-4-5.
 // (every model with its provider in front: 7bit/opus-5-5, deepseek/deepseek-v4-pro)

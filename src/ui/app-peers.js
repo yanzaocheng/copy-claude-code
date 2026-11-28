@@ -7,8 +7,8 @@ import { c, wordWrap } from './ansi.js';
 import { SelectDialog } from './dialogs.js';
 import { renderMarkdown } from './markdown.js';
 import { displayPath } from '../utils/paths.js';
-import { peersEnabled, PeerNode, cleanName, resolvePeer, machineName, peerMessagePrompt, findPeer } from '../peers.js';
-import { pairedDevice } from '../devices.js';
+import { peersEnabled, PeerNode, cleanName, resolvePeer, machineName, peerMessagePrompt, findPeer } from '../remote/peers.js';
+import { pairedDevice } from '../remote/devices.js';
 
 const PEER_AUTH_TIMEOUT_MS = 10 * 60_000; // a task from another computer that nobody allowed in this time is declined
 const SENT_KEPT_MS = 24 * 3600_000; // how long an answer from another computer is waited for

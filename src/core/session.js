@@ -7,11 +7,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { CONFIG_DIR } from './config.js';
+import { CONFIG_DIR } from '../config.js';
 import { PROMPT_CODE_VERSION } from './prompts.js';
-import { processAlive } from './utils/shell.js';
-import { writeJson } from './utils/jsonfile.js';
-import { listPeers } from './peers.js';
+import { processAlive } from '../utils/shell.js';
+import { writeJson } from '../utils/jsonfile.js';
+import { listPeers } from '../remote/peers.js';
 
 // The directory of a project's state (conversations, memory, checkpoints, traces): its path with every character
 // but a-z, A-Z and 0-9 made '-', as Claude Code names it. A path with characters beyond ASCII in it also gets a hash

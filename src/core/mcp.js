@@ -3,9 +3,9 @@
 //   { "mcpServers": { "name": { "command": "npx", "args": [...], "env": {...} },
 //                     "remote": { "type": "http", "url": "https://...", "headers": {...} } } }
 
-import { spawn, onPath } from './utils/proc.js';
-import { VERSION } from './config.js';
-import { childEnv, killTree, killTreeSync } from './utils/shell.js';
+import { spawn, onPath } from '../utils/proc.js';
+import { VERSION } from '../config.js';
+import { childEnv, killTree, killTreeSync } from '../utils/shell.js';
 
 const PROTOCOL_VERSION = '2025-06-18';
 const isWin = process.platform === 'win32';

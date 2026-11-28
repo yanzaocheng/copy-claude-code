@@ -19,9 +19,9 @@ import { CONFIG_DIR, INSTALL_DIR, VERSION, APP_NAME } from '../config.js';
 import { readJson, writeJson } from '../utils/jsonfile.js';
 import { runSelfCheck, watchSource, reloadTiming, RESTART_EXIT_CODE, MAX_RESTARTS, RESTART_WINDOW_MS } from '../restart.js';
 import { installedByNpm, installedVersion, isNewer } from '../updater.js';
-import { listPeers } from '../peers.js';
-import { REMOTE_WIDTH } from '../remote.js';
-import { sweepShells } from '../shells.js';
+import { listPeers } from '../remote/peers.js';
+import { REMOTE_WIDTH } from '../remote/remote.js';
+import { sweepShells } from '../core/shells.js';
 
 export const rosterFile = () => path.join(CONFIG_DIR, 'web-running.json');
 export const handoffFile = () => path.join(CONFIG_DIR, 'web-handoff.json');

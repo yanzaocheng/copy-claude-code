@@ -4,10 +4,10 @@
 // 2026-11-26 this file also held the session's connection to the gateway's session relay, by account: the paired
 // computers of relay.js and devices.js took its place.)
 
-import { toolHeader, renderToolResult, bashModeLines } from './ui/render.js';
-import { c } from './ui/ansi.js';
-import { shownQuotes } from './ui/editor.js';
-import { applyEvent, hydrate } from './web/js/transcript-model.js';
+import { toolHeader, renderToolResult, bashModeLines } from '../ui/render.js';
+import { c } from '../ui/ansi.js';
+import { shownQuotes } from '../ui/editor.js';
+import { applyEvent, hydrate } from '../web/js/transcript-model.js';
 
 export { applyEvent, hydrate }; // (the reducer: one copy, which the page loads too)
 

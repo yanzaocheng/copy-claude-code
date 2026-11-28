@@ -18,7 +18,7 @@ import { spawn } from '../utils/proc.js';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, VERSION, readGatewayLogin } from '../config.js';
 import { writeJson } from '../utils/jsonfile.js';
-import { machineName } from '../peers.js';
+import { machineName } from '../remote/peers.js';
 import { autostartStatus, setAutostart } from './autostart.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +62,7 @@ const PUBLIC_ASSETS = new Set(['/favicon.svg', '/manifest.webmanifest', '/icon-1
 // started by older code gives way to the new one.
 export function codeStamp() {
   const files = ['server.js', 'api.js', 'data.js', 'files.js', 'git.js', 'pty.js', 'remote-access.js', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'logo.svg', 'manifest.webmanifest'].map((f) => path.join(HERE, f));
-  files.push(path.join(HERE, '..', 'live.js'), path.join(HERE, '..', 'remote.js'), path.join(HERE, '..', 'session.js'), path.join(HERE, '..', 'config.js'), path.join(HERE, '..', 'updater.js'));
+  files.push(path.join(HERE, '..', 'remote', 'live.js'), path.join(HERE, '..', 'remote', 'remote.js'), path.join(HERE, '..', 'core', 'session.js'), path.join(HERE, '..', 'config.js'), path.join(HERE, '..', 'updater.js'));
   const times = files.map((f) => { try { return Math.round(fs.statSync(f).mtimeMs); } catch { return 0; } });
   return `${VERSION}:${crypto.createHash('sha1').update(times.join(',')).digest('hex').slice(0, 10)}`;
 }

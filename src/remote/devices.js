@@ -13,8 +13,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { CONFIG_DIR } from './config.js';
-import { writeJson } from './utils/jsonfile.js';
+import { CONFIG_DIR } from '../config.js';
+import { writeJson } from '../utils/jsonfile.js';
 
 const identityFile = () => path.join(CONFIG_DIR, 'device.json');
 const extraKeyFile = () => path.join(CONFIG_DIR, 'device-x25519.json'); // (the X25519 key of an identity made before it had one)

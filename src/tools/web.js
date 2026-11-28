@@ -2,8 +2,8 @@
 // and WebSearch (the models' own search through the gateway, see searchWithModel; scraping DuckDuckGo or Bing only
 // as the last resort).
 
-import { quickQuery, streamMessage, modelRoute } from '../api.js';
-import { localDate } from '../context.js';
+import { quickQuery, streamMessage, modelRoute } from '../providers/api.js';
+import { localDate } from '../core/context.js';
 import { renderPage, CHECK_TITLE } from '../browser/render.js';
 import { safeUrl } from '../browser/session.js';
 

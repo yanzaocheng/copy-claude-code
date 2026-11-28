@@ -10,9 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { CONFIG_DIR } from './config.js';
-import { processAlive as alive } from './utils/shell.js';
-import { writeFileAtomic } from './utils/jsonfile.js';
+import { CONFIG_DIR } from '../config.js';
+import { processAlive as alive } from '../utils/shell.js';
+import { writeFileAtomic } from '../utils/jsonfile.js';
 
 export const PEERS_DIR = path.join(CONFIG_DIR, 'peers');
 const MAX_BODY = 2_000_000;

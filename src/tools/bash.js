@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { childEnv, findShell, killTree, spawnShell, watchShell } from '../utils/shell.js';
 import { stripAnsi } from '../ui/ansi.js';
-import { toolResultsDir } from '../session.js';
-import { startShell, listShells, readShell, killShell, endShells, releaseShells, adoptShells } from '../shells.js';
+import { toolResultsDir } from '../core/session.js';
+import { startShell, listShells, readShell, killShell, endShells, releaseShells, adoptShells } from '../core/shells.js';
 
 // Background shells live in shells.js: their output goes to a file and they outlive the process (a restart takes them
 // over). `owner`: the session's (config.owner): the web console runs several sessions in one process, and each sees

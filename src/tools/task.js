@@ -2,8 +2,8 @@
 // foreground or (run_in_background) as a background task. TaskOutput / TaskStop manage
 // background tasks.
 
-import { taskResultText } from '../tasks.js';
-import { EFFORTS } from '../agents.js';
+import { taskResultText } from '../core/tasks.js';
+import { EFFORTS } from '../core/agents.js';
 
 // Wait for `promise`, at most `ms`, or until `signal` aborts. The timer is always cleared so a
 // finished wait never keeps the process alive.

@@ -1,7 +1,7 @@
 // Skill tool: lets the model load a skill (packaged instructions for one kind of task) when
 // the task at hand matches its description.
 
-import { renderSkill } from '../agents.js';
+import { renderSkill } from '../core/agents.js';
 
 export function makeSkillTool(skills) {
   return {

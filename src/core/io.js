@@ -1,5 +1,5 @@
 // The io of an agent: how the agent, the runtime and the tools reach whoever runs the session. There are three
-// kinds: the interactive App (ui/repl.js, also each 后台会话 of the web console), -p (print.js, printIo) and a
+// kinds: the interactive App (ui/repl.js, also each 后台会话 of the web console), -p (ui/print.js, printIo) and a
 // sub-agent's (what the parent's subagentIo returns). Every call is optional (`io.x?.()`), so an io that lacks a
 // method is not an error anywhere: it is a silence (a rate-limit pause of hours that shows nothing, a conversation
 // that is not saved). The self-check (selfcheck.js) holds each kind to its list below, and holds the callers to

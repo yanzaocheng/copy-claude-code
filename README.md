@@ -102,7 +102,7 @@ claude-pro -p "用 Read 工具读取 package.json，告诉我项目版本"
 | Ollama（本机） | OpenAI | localhost:11434/v1，不需要 Key |
 | 你自己的（Anthropic 兼容 / OpenAI 兼容） | 任选 | 自己填名字和地址：中转站、LM Studio、vLLM…… |
 
-同时有两种接口的供应商优先走 Anthropic 协议：思考过程、工具调用、图片都是原生的。OpenAI 协议由 claude-pro 在本地转换（`src/openai-chat.js`，移植自 codex-gateway）：工具调用、图片、用量、`reasoning_content` 思考过程、推理强度（`/effort` → `reasoning_effort`）都会转换；提示词缓存标记和 Anthropic 的服务端工具不会发过去（WebSearch 会退回到抓取搜索页）。
+同时有两种接口的供应商优先走 Anthropic 协议：思考过程、工具调用、图片都是原生的。OpenAI 协议由 claude-pro 在本地转换（`src/providers/openai-chat.js`，移植自 codex-gateway）：工具调用、图片、用量、`reasoning_content` 思考过程、推理强度（`/effort` → `reasoning_effort`）都会转换；提示词缓存标记和 Anthropic 的服务端工具不会发过去（WebSearch 会退回到抓取搜索页）。
 
 连接时的步骤：粘贴 Key（只显示星号）→ 用 Key 请求它的模型列表（自动识别 Key 放在 `x-api-key` 还是 `Authorization: Bearer`；被拒绝可以重新粘贴）→ 从列表里选要用的模型（或“继续用当前模型”）→ 给这个模型发一个很小的请求，确认协议、Key 和模型都对，才保存。模型的上下文窗口、输出上限和价格取自 [models.dev](https://models.dev)（OpenCode 用的模型目录，缓存一天），没有收录的模型按 200k 窗口算、不计价。
 
@@ -356,7 +356,7 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 ## 非交互模式
 
 ```bash
-claude-pro -p "解释一下 src/agent.js"                  # 只输出最终回答
+claude-pro -p "解释一下 src/core/agent.js"                  # 只输出最终回答
 cat error.log | claude-pro -p "这个报错是什么原因"
 claude-pro -p --output-format json "..."              # JSON 结果（含 token 用量）
 claude-pro -p "只调研，给出重构方案，不要改文件"     # 只出方案：在消息里说就行
@@ -386,32 +386,37 @@ npm run check                 # 启动自检，不连接真实账户
 ```
 
 ```
-bin/claude-pro.js     入口；交互式会话在这里交给监督进程
-src/supervisor.js     监督进程：子进程以退出码 75 请求重启时重新启动它，只用 Node 内置模块
-src/restart.js        重启的程序侧：交接的状态、启动检查（runSelfCheck）、监视源码、重启提示
-src/selfcheck.js      `--self-check`：在假终端里把整个程序启动一遍并检查工具/系统提示词
-src/tools/restart.js  Restart 工具
-src/main.js           参数解析、config 子命令
-src/config.js         配置加载（settings.json / 环境变量）与模型解析
-src/api.js            后端路由、Anthropic SDK 封装：流式、重试、effort/thinking 参数
-src/ratelimit.js      限流：解析重置时间响应头、决定等多久、墙上时钟休眠、提示文案
-src/agent.js          Agent 循环：工具调度、并行只读工具、中断、自动压缩
-src/checkpoints.js    检查点与 /rewind
-src/filestate.js      恢复会话时从记录重建"已读文件"状态（文件自读取后没变过才信任）
-src/hooks.js          Hooks 运行器
-src/tasks.js          后台子 agent 注册表与完成通知
-src/prompts.js        系统提示词、压缩提示词、自动记忆提示
-src/tools/*           各工具实现（含 Skill、NotebookEdit）
-src/mcp.js            MCP 客户端（stdio / HTTP）
-src/ui/*              终端 UI：屏幕管理、输入框、对话框、Markdown 渲染
-src/ui/repl.js        App（交互会话）的核心：终端、输入、对话轮次；其余按职责分在 app-peers.js（会话互发任务、配对电脑的执行规则）、app-remote.js（中转连接、网页控制台实时视图）、app-restart.js（重启、热加载、更新）
-src/devices.js        设备身份（签名与加密密钥）、配对的电脑、端到端加密
-src/pairing.js        配对：9 位配对码 + CPace（PAKE），互相证明身份、交换公钥
-src/relay.js          中转连接：签名请求、消息流、加密的会话状态（不需要账号）
-src/remote.js         对话事件模型（applyEvent，控制台页面里有同一份）
-src/live.js           本机 Web 控制台的实时查看：会话的对话事件流（经会话自己的 127.0.0.1 peer 服务）
-src/web/*             本机 Web 控制台（claude-pro web / /web）：服务端、API、页面，远程访问的密码和隧道（remote-access.js）；页面脚本是 src/web/js/ 下的原生 ES 模块（main.js 启动，每个页面一个 page-*.js，不需要构建）
-src/commands.js       斜杠命令
+bin/claude-pro.js        入口；交互式会话在这里交给监督进程
+src/main.js              参数解析、config 子命令、模式分流
+src/config.js            配置加载（settings.json / 环境变量）与模型解析
+src/supervisor.js        监督进程：子进程以退出码 75 请求重启时重新启动它，只用 Node 内置模块
+src/restart.js           重启的程序侧：交接的状态、启动检查（runSelfCheck）、监视源码、重启提示
+src/selfcheck.js         `--self-check`：在假终端里把整个程序启动一遍，检查工具、系统提示词和 io 接口
+src/updater.js           /update：查 npm、安装新版本
+src/core/                Agent 与会话，不依赖终端：
+  agent.js               Agent 循环：工具调度、并行只读工具、中断、自动压缩
+  runtime.js             把配置、工具、MCP、hooks、子 agent 组装成一个会话的运行时
+  io.js                  Agent/工具与界面之间的 io 接口清单（自检按它检查三种实现）
+  session-control.js     会话的工作状态：正在做什么、怎么停、排队的消息、打开的问题
+  session.js             JSONL 会话、工具结果、自动记忆目录
+  prompts.js context.js  系统提示词与环境快照；compaction.js work-state.js 压缩
+  checkpoints.js         检查点与 /rewind；filestate.js 恢复会话时重建"已读文件"状态
+  hooks.js tasks.js      Hooks 运行器；后台子 agent 注册表与完成通知
+  mcp.js shells.js       MCP 客户端（stdio / HTTP）；后台命令的登记、接管与清理
+  agents.js trace.js cache.js  自定义 agent/skill、运行记录、提示词缓存规则
+src/providers/           模型厂商：
+  api.js                 Anthropic SDK 封装：流式、重试、effort/thinking 参数
+  providers.js           /connect 的厂商与连接；openai-chat.js 把 OpenAI 协议转成 Anthropic 事件
+  gateway.js             7bit.fun 网关的登录和模型列表；ratelimit.js 限流等待；pricing.js 价格
+src/remote/              会话之间与跨电脑：
+  peers.js               本机会话之间的消息（注册表 + 127.0.0.1 小 HTTP 服务）
+  devices.js pairing.js relay.js  设备身份与端到端加密、9 位配对码（CPace）、网关设备中转
+  live.js remote.js      网页控制台的实时视图：事件流与对话条目（归约函数在 web/js/transcript-model.js）
+src/tools/*              各工具实现（含 Skill、NotebookEdit、Restart）
+src/ui/*                 终端 UI：屏幕、输入框、对话框、Markdown 渲染、斜杠命令（commands.js）、-p 输出（print.js）
+src/ui/repl.js           App（交互会话）：终端、输入、对话轮次；其余按职责分在 app-peers.js、app-remote.js、app-restart.js
+src/web/*                本机 Web 控制台（claude-pro web / /web）：服务端、API、页面，远程访问的密码和隧道；页面脚本是 src/web/js/ 下的原生 ES 模块（不需要构建）
+src/browser/* src/utils/*  Browser 工具的 DevTools 连接；通用工具函数
 ```
 
 ## 其他说明

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import { VERSION, loadConfig, settingsFiles, configKey, configEntries, writeConfigSetting, unsetConfigSetting, applyRememberedChoices } from './config.js';
-import { loadGatewayModels } from './gateway.js';
+import { loadGatewayModels } from './providers/gateway.js';
 import { resolvePath } from './utils/paths.js';
-import { SessionStore, openElsewhere } from './session.js';
+import { SessionStore, openElsewhere } from './core/session.js';
 import { takeRestartState } from './restart.js';
 
 const HELP = `Usage: claude-pro [options] [prompt]
@@ -239,7 +239,7 @@ export async function main(argv) {
     const stdin = await readStdin({ optional: !!prompt.trim() });
     if (stdin.trim()) prompt = prompt ? `${stdin.trimEnd()}\n\n${prompt}` : stdin;
     if (!prompt.trim()) { process.stderr.write('Error: no prompt given. Usage: claude-pro -p "your prompt"\n'); return 2; }
-    const { runPrint } = await import('./print.js');
+    const { runPrint } = await import('./ui/print.js');
     return await runPrint({ prompt, flags, cwd });
   }
   if (!fs.existsSync(cwd)) return 1;

@@ -4,12 +4,12 @@
 // The SDK is loaded with the first request: importing it took about 70 ms of every start, restarts included.
 let Anthropic = null;
 import { parseRateLimit, parseRetryAfter, planRetry, sleepUntil, timing } from './ratelimit.js';
-import { cacheControl, cachePlanOf, fingerprint } from './cache.js';
+import { cacheControl, cachePlanOf, fingerprint } from '../core/cache.js';
 import { gatewayLogin, loadGatewayModels, cachedGatewayModel, gatewayEffort, gatewayDefaultEffort, nearestEffort } from './gateway.js';
 import { GATEWAY_PROVIDER, providerEndpoint, priceCost } from './providers.js';
 import { chatFetch } from './openai-chat.js';
-import { fitImagesIn } from './utils/images.js';
-import { wellFormed } from './utils/text.js';
+import { fitImagesIn } from '../utils/images.js';
+import { wellFormed } from '../utils/text.js';
 import { costOf, costAt, listedPrice } from './pricing.js';
 
 const SIGNATURE_PREFIX = 'cgw1:';

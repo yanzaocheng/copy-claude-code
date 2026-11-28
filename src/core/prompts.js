@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { environmentBlock, memoryFiles } from './context.js';
-import { APP_NAME, INSTALL_DIR } from './config.js';
+import { APP_NAME, INSTALL_DIR } from '../config.js';
 
 // A fingerprint of the code that builds the main system prompt (this file and context.js). The session file keeps
 // it with the prompt, so that a conversation resumed after that code changed (an update, or a Restart after the

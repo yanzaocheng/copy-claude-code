@@ -9,7 +9,7 @@
 
 import crypto from 'node:crypto';
 import { relayAuth, pairedIds, seal, unseal, pendingUnpairs, unpairSent } from './devices.js';
-import { GATEWAY_DEFAULT_URL } from './config.js';
+import { GATEWAY_DEFAULT_URL } from '../config.js';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const STATUS_MS = 500; // how often the status is compared with what the relay has

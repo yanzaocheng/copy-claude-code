@@ -19,12 +19,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn, spawnSync } from './utils/proc.js';
-import { CONFIG_DIR } from './config.js';
-import { spawnShell, findPs, parsePsRows, msysTree, killTree, killTreeSync, processAlive, runAsync } from './utils/shell.js';
-import { OutputDecoder } from './utils/encoding.js';
-import { writeJson } from './utils/jsonfile.js';
-import { stripAnsi } from './ui/ansi.js';
+import { spawn, spawnSync } from '../utils/proc.js';
+import { CONFIG_DIR } from '../config.js';
+import { spawnShell, findPs, parsePsRows, msysTree, killTree, killTreeSync, processAlive, runAsync } from '../utils/shell.js';
+import { OutputDecoder } from '../utils/encoding.js';
+import { writeJson } from '../utils/jsonfile.js';
+import { stripAnsi } from '../ui/ansi.js';
 
 const isWin = process.platform === 'win32';
 export const shellTiming = {

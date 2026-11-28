@@ -4,7 +4,7 @@
 // snapshot built from the conversation, and the events after it.
 
 import { applyEvent, hydrate, snapshotItems } from './remote.js';
-import { stripAnsi } from './ui/ansi.js';
+import { stripAnsi } from '../ui/ansi.js';
 
 const MAX_ITEMS = 800;
 const FLUSH_MS = 100;

@@ -1,13 +1,13 @@
 // Non-interactive mode: `claude-pro -p "prompt"`. Prints only the final answer to stdout
 // (or JSON), tool activity goes to stderr with --verbose.
 
-import { createRuntime } from './runtime.js';
-import { closeBrowser } from './browser/session.js';
-import { shutdownInterpreters } from './tools/code.js';
-import { shutdownBackgroundShells } from './tools/bash.js';
-import { SessionStore } from './session.js';
-import { describePause, resumeText, shouldAnnounce } from './ratelimit.js';
-import { c } from './ui/ansi.js';
+import { createRuntime } from '../core/runtime.js';
+import { closeBrowser } from '../browser/session.js';
+import { shutdownInterpreters } from '../tools/code.js';
+import { shutdownBackgroundShells } from '../tools/bash.js';
+import { SessionStore } from '../core/session.js';
+import { describePause, resumeText, shouldAnnounce } from '../providers/ratelimit.js';
+import { c } from './ansi.js';
 
 // The io of -p (see io.js). `store()`: the session's store of now (a resume replaces it).
 export function printIo({ flags, err, emit, store }) {

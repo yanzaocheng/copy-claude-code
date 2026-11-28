@@ -1,7 +1,7 @@
 // Effort: the model changes its own reasoning effort in the middle of a request, typically raising it for a hard
 // problem. The change lasts until the user's next message, which goes back to the effort the user chose.
 
-import { defaultEffort, CLAUDE_EFFORTS } from '../api.js';
+import { defaultEffort, CLAUDE_EFFORTS } from '../providers/api.js';
 
 
 export function makeEffortTool(config) {

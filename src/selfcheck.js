@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PassThrough, Writable } from 'node:stream';
-import { IO_METHODS, missingIo, ioCallsIn } from './io.js';
+import { IO_METHODS, missingIo, ioCallsIn } from './core/io.js';
 
 const STARTUP_LIMIT_MS = 30_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -21,7 +21,7 @@ async function check() {
   let App;
   try {
     ({ App } = await import('./ui/repl.js'));
-    for (const file of ['./main.js', './print.js', './restart.js', './supervisor.js', './web/server.js', './web/api.js', './web/host.js']) await import(file);
+    for (const file of ['./main.js', './ui/print.js', './restart.js', './supervisor.js', './web/server.js', './web/api.js', './web/host.js']) await import(file);
   } catch (e) {
     return [`A module does not load: ${e?.stack || e}`];
   }
@@ -64,12 +64,12 @@ async function check() {
   return problems;
 }
 
-// Each kind of io has what it must (see io.js), and what the agent, the runtime and the tools call on an io is
+// Each kind of io has what it must (see core/io.js), and what the agent, the runtime and the tools call on an io is
 // named in IO_METHODS.
 async function checkIo(app) {
   const problems = [];
   const def = { name: 'check' };
-  const { printIo } = await import('./print.js');
+  const { printIo } = await import('./ui/print.js');
   const print = printIo({ flags: {}, err: () => {}, emit: () => {}, store: () => null });
   const kinds = [
     ['The App', app, ['main', 'interactive']],
@@ -82,7 +82,7 @@ async function checkIo(app) {
     if (missing.length) problems.push(`${who} lacks ${missing.join(', ')} (see io.js).`);
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const callers = ['agent.js', 'runtime.js', 'tasks.js', ...fs.readdirSync(path.join(here, 'tools')).map((f) => `tools/${f}`)];
+  const callers = ['core/agent.js', 'core/runtime.js', 'core/tasks.js', ...fs.readdirSync(path.join(here, 'tools')).map((f) => `tools/${f}`)];
   for (const file of callers.filter((f) => f.endsWith('.js'))) {
     const unknown = ioCallsIn(fs.readFileSync(path.join(here, file), 'utf8')).filter((name) => !(name in IO_METHODS));
     if (unknown.length) problems.push(`${file} calls io.${unknown.join(', io.')}, which io.js does not name: add it to IO_METHODS and to the kinds that need it.`);
