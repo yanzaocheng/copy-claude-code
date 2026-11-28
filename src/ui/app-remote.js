@@ -287,7 +287,7 @@ export const remoteMethods = {
 
   // Esc: the turn stops, and the questions waiting for an answer are cancelled.
   remoteInterrupt() {
-    for (const d of this.dialogs.splice(0)) d.resolve(d.cancelValue);
+    this.control.cancelDialogs();
     this.interrupt();
     this.screen.schedule();
     return {};

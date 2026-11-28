@@ -194,7 +194,7 @@ export const peerMethods = {
     }
     const display = `✉ ${msg.kind === 'reply' ? 'answer from' : 'task from'} @${msg.from.name}: ${shown(msg.text)}`;
     const item = { text: peerMessagePrompt(msg), images: [], display, peer: msg.kind === 'task' ? msg : null };
-    if (this.isTurnRunning()) { this.queue.push(item); this.screen.schedule(); return; }
+    if (this.isTurnRunning()) { this.control.enqueue(item); return; }
     this.startTurn(item.text, { display, peers: item.peer ? [item.peer] : [] });
   },
 

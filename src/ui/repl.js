@@ -35,6 +35,7 @@ import { readClipboardImage, imageFromFile, writeClipboard, readClipboardText } 
 import { fitImagesIn } from '../utils/images.js';
 import { resolvePeer } from '../peers.js';
 import { LiveFeed } from '../live.js';
+import { SessionControl } from '../session-control.js';
 import { transcriptItems, REMOTE_WIDTH } from '../remote.js';
 // the App's other parts, by what they do (their methods are App's: see the end of the class)
 import { peerMethods } from './app-peers.js';
@@ -205,13 +206,8 @@ export class App {
     this.noProcessExit = noProcessExit || selfCheck || Boolean(host);
     this.driven = noProcessExit;
     this.screen = host ? new HeadlessScreen(stdout) : new Screen(stdout);
-    this.busy = false;
-    // Attachment expansion is asynchronous. Claim the turn before the first await so two
-    // rapid submits cannot start two Agent.run() calls against the same message array.
-    this.turnStarting = false;
-    this.controller = null;
-    this.queue = [];
-    this.dialogs = [];
+    // the session's work: what runs, what stops it, what was queued, the questions open (see session-control.js)
+    this.control = new SessionControl({ onChange: () => this.screen.schedule(), onIdle: () => this.sendWhatWaited() });
     // Some terminals turn Ctrl+V into a bracketed-paste sequence. Keep its raw text as a fallback
     // when the platform clipboard helper is unavailable, while still preferring clipboard images.
     this.bracketedPaste = null;
@@ -220,11 +216,7 @@ export class App {
     this.md = null;
     this.thinking = null;
     this.verbose = !!flags.verbose;
-    this.turnStart = 0;
-    this.turnTokens = 0;
     this.verb = 'Thinking';
-    this.status = null; // override spinner text (e.g. compacting)
-    this.rateWait = null; // {resumeAt, label, polling} while paused for a rate limit
     this.exitArmed = 0;
     this.notices = [];
     this.topic = null; // what the conversation is about now, named by the title model (see refreshTopic)
@@ -303,6 +295,19 @@ export class App {
   }
 
   get agent() { return this.runtime.agent; }
+  // The state of the session's work, read here as it always was; started and ended only through this.control.
+  get busy() { return this.control.busy; }
+  get turnStarting() { return this.control.starting; }
+  get controller() { return this.control.controller; }
+  get queue() { return this.control.queue; }
+  get dialogs() { return this.control.dialogs; }
+  get status() { return this.control.status; } // what the spinner says instead of the verb (compacting)
+  set status(v) { this.control.status = v; }
+  get rateWait() { return this.control.rateWait; }
+  set rateWait(v) { this.control.rateWait = v; }
+  get turnStart() { return this.control.startedAt; }
+  get turnTokens() { return this.control.tokens; }
+  set turnTokens(v) { this.control.tokens = v; }
   // Whether this session can restart (to load new code, or for /cd): under the supervisor, or in the web console.
   canRestart() { return Boolean(this.host) || canRestart(); }
   get owner() { return this.runtime?.config?.owner; }
@@ -311,7 +316,7 @@ export class App {
   inUse() { return !this.host || Boolean(this.used); }
   get config() { return this.runtime.config; }
   get width() { return this.screen.width; }
-  isTurnRunning() { return this.busy || this.turnStarting; }
+  isTurnRunning() { return this.control.running; }
 
   // ---------------------------------------------------------------- lifecycle
 
@@ -690,7 +695,7 @@ export class App {
   onCtrlC() {
     if (this.dialogs.length) {
       // Cancel the dialog and interrupt the run.
-      for (const d of this.dialogs.splice(0)) d.resolve(d.cancelValue);
+      this.control.cancelDialogs();
       this.interrupt();
       return;
     }
@@ -702,11 +707,7 @@ export class App {
     setTimeout(() => this.screen.schedule(), 1600);
   }
 
-  interrupt() {
-    if (!this.controller || this.controller.signal.aborted) return;
-    this.controller.abort();
-    this.screen.schedule();
-  }
+  interrupt() { this.control.interrupt(); }
 
   // `quiet`: do not print the transcript (a restart: it is still on screen).
   suggest(text, cursor, { quiet = false } = {}) {
@@ -767,8 +768,7 @@ export class App {
     if (this.sendTypedToPeer(text)) return;
     if (this.isTurnRunning() && !this.modelSwitchAtPause(text)) {
       if (text.startsWith('/')) { this.notice('Wait for the current task to finish (or press Esc) before running commands.', 'warn'); return; }
-      this.queue.push({ text: value, images, ...(display ? { display } : {}) });
-      this.screen.schedule();
+      this.control.enqueue({ text: value, images, ...(display ? { display } : {}) });
       return;
     }
     if (images.length) { this.startTurn(value, { images, display }); return; }
@@ -883,14 +883,11 @@ export class App {
   // `peers`: tasks of other sessions that this turn answers.
   async startTurn(prompt, { echo = true, display, images = [], topic, peers = [] } = {}) {
     // Claim the turn synchronously. attachments() below awaits filesystem work, and a second
-    // submit can otherwise enter here before runAgent() has a chance to set busy=true.
-    if (this.isTurnRunning()) {
-      this.queue.push({ text: prompt, images, display: display ?? prompt, peer: peers.length === 1 ? peers[0] : null });
-      this.screen.schedule();
+    // submit can otherwise enter here before runAgent() has a chance to start the work.
+    if (!this.control.claim()) {
+      this.control.enqueue({ text: prompt, images, display: display ?? prompt, peer: peers.length === 1 ? peers[0] : null });
       return;
     }
-    this.turnStarting = true;
-    this.turnStart = Date.now();
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)];
     if (echo) this.echoUser(display ?? prompt);
     this.refreshTopic(topic ?? display ?? prompt);
@@ -906,10 +903,8 @@ export class App {
       ];
       await fitImagesIn(content); // a dropped or attached image file at full size would be refused later
     } catch (e) {
-      this.turnStarting = false;
       this.logError(e); // nobody awaits this method: an error left to escape would end the program
-      this.screen.schedule();
-      this.sendWhatWaited();
+      this.control.release();
       return;
     }
     await this.runAgent(content, { peers });
@@ -950,51 +945,42 @@ export class App {
 
   async runAgent(content, { peers = [] } = {}) {
     this.used = true; // (see inUse)
-    this.turnStarting = false;
-    this.busy = true;
-    this.turnPeers.push(...peers);
-    let result = null;
-    let error = null;
-    this.controller = new AbortController();
-    this.turnStart = Date.now();
-    this.turnTokens = 0;
     this.turnCostStart = this.cost;
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)];
-    this.screen.schedule();
-    try {
-      result = await this.agent.run(content, { signal: this.controller.signal });
-      if (result.interrupted) {
+    let result = null;
+    let error = null;
+    // (what waited is sent when the work ends: see SessionControl.run)
+    await this.control.run({}, async (signal) => {
+      this.turnPeers.push(...peers);
+      try {
+        result = await this.agent.run(content, { signal });
+        if (result.interrupted) {
+          this.flushStreaming();
+          this.flushActive(true);
+          this.screen.log(resultLines([c.red('Interrupted by user')]), '');
+          if (this.restartRequest) {
+            this.restartRequest = null;
+            this.notice('The restart was cancelled with the turn. Run /restart to load the new code.');
+          }
+          if (this.sourceChanged) this.skipAutoReload = true;
+        }
+      } catch (e) {
+        error = e;
+        this.flushStreaming();
+        this.logError(e);
+      } finally {
         this.flushStreaming();
         this.flushActive(true);
-        this.screen.log(resultLines([c.red('Interrupted by user')]), '');
-        if (this.restartRequest) {
-          this.restartRequest = null;
-          this.notice('The restart was cancelled with the turn. Run /restart to load the new code.');
+        // When the answer came and how long the turn took, under the answer (the user asked for the time, 2026-11-21),
+        // with what there is no footer for: the cost, the context in use, the model.
+        if (result && !result.interrupted && !error) {
+          const text = this.doneText();
+          this.screen.log(c.dim(text), '');
+          this.markTurn(text);
         }
-        if (this.sourceChanged) this.skipAutoReload = true;
+        this.answerPeers(result, error);
       }
-    } catch (e) {
-      error = e;
-      this.flushStreaming();
-      this.logError(e);
-    } finally {
-      this.flushStreaming();
-      this.flushActive(true);
-      // When the answer came and how long the turn took, under the answer (the user asked for the time, 2026-11-21),
-      // with what there is no footer for: the cost, the context in use, the model.
-      if (result && !result.interrupted && !error) {
-        const text = this.doneText();
-        this.screen.log(c.dim(text), '');
-        this.markTurn(text);
-      }
-      this.answerPeers(result, error);
-      this.busy = false;
-      this.controller = null;
-      this.status = null;
-      this.rateWait = null;
-      this.screen.schedule();
-    }
-    this.sendWhatWaited();
+    }).catch((e) => this.logError(e)); // (refused: other work holds the session, which is a bug to show)
   }
 
   // The app has stopped being busy (a turn, a compaction, a command): send what was typed in the
@@ -1033,12 +1019,11 @@ export class App {
     if (!command) return;
     this.screen.log(c.magenta('! ') + command);
     const tool = this.runtime.tools.find((t) => t.name === 'Bash');
-    this.busy = true;
-    this.controller = new AbortController();
-    this.status = 'Running';
-    this.turnStart = Date.now();
-    this.turnTokens = 0;
-    const ctx = this.agent.makeCtx(this.controller.signal);
+    await this.control.run({ status: 'Running' }, (signal) => this.bashModeCommand(tool, command, signal)).catch((e) => this.logError(e));
+  }
+
+  async bashModeCommand(tool, command, signal) {
+    const ctx = this.agent.makeCtx(signal);
     const entry = { tool, input: { command }, status: 'running', progress: '', sub: [], subCount: 0, ctx, started: Date.now() };
     this.active.push(entry);
     let result;
@@ -1058,11 +1043,6 @@ export class App {
       role: 'user',
       content: [{ type: 'text', text: `<bash-input>${command}</bash-input>\n<bash-stdout>${out}</bash-stdout>\n<system-reminder>The user ran this command directly in bash mode. Take its output into account in later answers.</system-reminder>` }],
     });
-    this.busy = false;
-    this.controller = null;
-    this.status = null;
-    this.screen.schedule();
-    this.sendWhatWaited();
   }
 
   addMemory(text) {
@@ -1217,19 +1197,7 @@ export class App {
     if (key === 'y' || key === 'Y') trustProject(this.cwd, risk.hash);
   }
 
-  showDialog(dialog) {
-    return new Promise((resolve) => {
-      const prev = dialog.onResolve;
-      dialog.onResolve = (v) => {
-        this.dialogs = this.dialogs.filter((d) => d !== dialog);
-        prev?.(v);
-        resolve(v);
-        this.screen.schedule();
-      };
-      this.dialogs.push(dialog);
-      this.screen.schedule();
-    });
-  }
+  showDialog(dialog) { return this.control.ask(dialog); }
 
   async askQuestion(q) {
     const answer = await this.showDialog(new SelectDialog({

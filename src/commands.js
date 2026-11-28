@@ -360,23 +360,16 @@ export function buildCommands(app) {
     description: 'Clear history but keep a summary in context',
     async run(args) {
       if (!app.agent.messages.length) { out(c.dim('Nothing to compact yet.')); return; }
-      app.busy = true;
-      app.controller = new AbortController();
-      app.turnStart = Date.now();
-      app.turnTokens = 0;
-      try {
-        const summary = await app.agent.compact({ signal: app.controller.signal, instructions: args });
-        if (summary && app.verbose) log(c.dim(summary), '');
-      } catch (e) {
-        if (!app.controller.signal.aborted) app.logError(e);
-        else out(c.red('Compaction interrupted'));
-      } finally {
-        app.busy = false;
-        app.controller = null;
-        app.status = null;
-        app.rateWait = null; // cancelled while paused for a rate limit: no countdown may outlive it
-        app.sendWhatWaited(); // what was typed during a long compaction (or its pause) goes out now
-      }
+      // (what was typed during a long compaction, or its pause, goes out when it ends: see SessionControl.run)
+      await app.control.run({}, async (signal) => {
+        try {
+          const summary = await app.agent.compact({ signal, instructions: args });
+          if (summary && app.verbose) log(c.dim(summary), '');
+        } catch (e) {
+          if (!signal.aborted) app.logError(e);
+          else out(c.red('Compaction interrupted'));
+        }
+      });
     },
   });
 
@@ -498,20 +491,7 @@ export function buildCommands(app) {
   const accountLine = (account) => `${account.name || ''}${account.email ? ` <${account.email}>` : ''} · balance ${c.bold(formatUsd(account.available_usd ?? account.balance_usd))}`;
   const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
   // A check that goes over the network (a key, a model): the footer says so meanwhile, and Esc cancels it, as /doctor's.
-  const checking = async (status, fn) => {
-    app.busy = true;
-    app.status = status;
-    app.turnStart = Date.now();
-    app.controller = new AbortController();
-    try {
-      return await fn(app.controller.signal);
-    } finally {
-      app.busy = false;
-      app.status = null;
-      app.controller = null;
-      app.screen.schedule();
-    }
-  };
+  const checking = (status, fn) => app.control.run({ status }, fn);
   // Connecting the gateway (7bit.fun in /connect): a key of the user's account, made on the gateway's page and pasted
   // here (/login did this until 2026-11-19, and before that sent the browser to the gateway). As with the other
   // providers, a saved key is kept with Enter or replaced by pasting another; a refused one is asked for again, with
@@ -1248,29 +1228,21 @@ export function buildCommands(app) {
         const part = mode === 'summarize-after' ? 'after' : 'before';
         const prompt = promptAt(app.agent, entry);
         const index = entry.messageIndex;
-        app.busy = true;
-        app.controller = new AbortController();
-        app.turnStart = Date.now();
-        app.turnTokens = 0;
-        try {
-          await app.agent.summarizePart(index, { part, label: entry.label, signal: app.controller.signal });
-          store.summarized(id, part, index);
-          app.remote?.resync();
-          // as Claude Code does: the prompt to send again or edit; not over what was typed while it summarized
-          if (part === 'after' && prompt) {
-            if (!app.editor.text.trim()) app.editor.set(prompt);
-            else out(c.dim('The prompt was not put back in the input box: it holds what you typed meanwhile.'));
+        await app.control.run({}, async (signal) => {
+          try {
+            await app.agent.summarizePart(index, { part, label: entry.label, signal });
+            store.summarized(id, part, index);
+            app.remote?.resync();
+            // as Claude Code does: the prompt to send again or edit; not over what was typed while it summarized
+            if (part === 'after' && prompt) {
+              if (!app.editor.text.trim()) app.editor.set(prompt);
+              else out(c.dim('The prompt was not put back in the input box: it holds what you typed meanwhile.'));
+            }
+          } catch (e) {
+            if (!signal.aborted) out(c.red(`Could not summarize: ${e.message}`));
+            else out(c.red('Summarizing interrupted'));
           }
-        } catch (e) {
-          if (!app.controller.signal.aborted) out(c.red(`Could not summarize: ${e.message}`));
-          else out(c.red('Summarizing interrupted'));
-        } finally {
-          app.busy = false;
-          app.controller = null;
-          app.status = null;
-          app.rateWait = null;
-          app.sendWhatWaited();
-        }
+        });
         return;
       }
       let result;
@@ -1408,22 +1380,15 @@ export function buildCommands(app) {
         ...(cfg.providerConnected(cfg.model.provider) ? [] : [`${c.red('✘')} ${cfg.model.label} is a model of ${cfg.providerName(cfg.model.provider)}, which is not connected (/connect)`]),
       ];
       out(lines);
-      app.busy = true;
-      app.status = 'Testing API';
-      app.turnStart = Date.now();
-      app.controller = new AbortController();
       const started = Date.now();
-      try {
-        const reply = await quickQuery(cfg, { model: cfg.model, system: 'Reply with exactly: pong', prompt: 'ping', maxTokens: 200, signal: app.controller.signal, waitForRateLimit: false });
-        out(`${c.green('✔')} ${cfg.endpointLabel} · model ${cfg.model.id} replied "${truncate(reply, 40)}" in ${Date.now() - started}ms`);
-      } catch (e) {
-        out(`${c.red('✘')} API request failed: ${e.message}`);
-      } finally {
-        app.busy = false;
-        app.status = null;
-        app.controller = null;
-        app.sendWhatWaited();
-      }
+      await app.control.run({ status: 'Testing API' }, async (signal) => {
+        try {
+          const reply = await quickQuery(cfg, { model: cfg.model, system: 'Reply with exactly: pong', prompt: 'ping', maxTokens: 200, signal, waitForRateLimit: false });
+          out(`${c.green('✔')} ${cfg.endpointLabel} · model ${cfg.model.id} replied "${truncate(reply, 40)}" in ${Date.now() - started}ms`);
+        } catch (e) {
+          out(`${c.red('✘')} API request failed: ${e.message}`);
+        }
+      });
     },
   });
 
