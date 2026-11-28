@@ -13,7 +13,6 @@ const ZH = {
   subagentPromptCacheTtl: "子 agent、压缩和辅助请求的提示词缓存时长：5m 或 1h",
   cleanupPeriodDays: "会话最后一次使用后保留多少天（之后连同运行记录一起删除，和 Claude Code 一样；至少 1 天，想长期保留可以填 3650）",
   CLAUDE_PRO_MACHINE_NAME: "这台电脑在其他电脑的会话里显示的名字（如 公司、家里；默认是主机名）",
-  CLAUDE_PRO_ATTACH: "设为 1（实验性）：终端里启动的会话也在控制台进程里运行，终端窗口只负责按键和画面（像 tmux）。所有会话共用一个进程，更新或改了源码时整体换新进程，终端自动重新接上",
   CLAUDE_PRO_PYTHON: "REPL 工具用的 Python（默认：Windows 上 python，其他系统 python3）",
 };
 const SCOPE_NAMES = { user: "用户（所有项目）", project: "项目（随仓库提交）", local: "项目本地（不提交）" };

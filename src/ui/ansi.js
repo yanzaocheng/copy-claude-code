@@ -1,7 +1,5 @@
 // Terminal primitives: colors, ANSI-aware string width (CJK / emoji aware), wrapping, truncation.
 
-import { AsyncLocalStorage } from 'node:async_hooks';
-
 const out = process.stdout;
 const depth = process.env.NO_COLOR ? 1 : (out.isTTY && out.getColorDepth ? out.getColorDepth() : (process.env.FORCE_COLOR ? 24 : 1));
 
@@ -148,9 +146,7 @@ export function ambiguousGroups(max) {
 
 // The widths this terminal was measured to give characters (see queryCursorRow): [[character, cells], ...]. They
 // come before the tables above, which is what makes the program's layout and the terminal's agree where the
-// terminal draws a symbol such as ·, … or “ in two cells. They are the terminal's: in the web console's process,
-// where terminals of several windows attach (see attach.js), each has its own, and what is drawn for one runs in it
-// (inTerminal); everywhere else there is one, the process's.
+// terminal draws a symbol such as ·, … or “ in two cells.
 export function setTerminalWidths(widths) {
   const t = terminal();
   t.widths = new Map();
@@ -159,8 +155,6 @@ export function setTerminalWidths(widths) {
   }
   t.glyphs = { ...(t.widths.get(0xb7) === 2 ? FONT_GLYPHS : GLYPHS) };
 }
-// What was measured, to be given to another process's terminal profile: [[character, cells], ...].
-export const terminalWidthList = () => [...terminal().widths].map(([cp, w]) => [String.fromCodePoint(cp), w]);
 
 // The interface's symbols that not every terminal can draw, by what they are for. The Windows console that sizes
 // characters by its Chinese font (the one that draws · in two cells) has no glyph for some of them and draws an
@@ -173,19 +167,8 @@ const GLYPHS = { topLeft: '╭', topRight: '╮', bottomLeft: '╰', bottomRight
 const FONT_GLYPHS = { topLeft: '┌', topRight: '┐', bottomLeft: '└', bottomRight: '┘', clock: '⊙', restart: '※', update: '↓', find: '/', track: '─', pointer: '>', lineGap: '  ' };
 
 // The terminal drawn for: its measured widths and the glyphs that go with them (see setTerminalWidths).
-const terminalStore = new AsyncLocalStorage();
 const processTerminal = { widths: new Map(), glyphs: { ...GLYPHS } };
-const terminal = () => terminalStore.getStore() || processTerminal;
-// `extra`: what else is the terminal's window's: `env`, the environment of its shell, for what the session runs
-// (see childEnv).
-export const newTerminalProfile = (widths = [], extra = {}) => {
-  const t = { ...extra, widths: new Map(), glyphs: { ...GLYPHS } };
-  terminalStore.run(t, () => setTerminalWidths(widths));
-  return t;
-};
-// Run `fn` (and what it starts: timers, promises, streams) drawing for the terminal `profile`.
-export const inTerminal = (profile, fn) => (profile ? terminalStore.run(profile, fn) : fn());
-export const terminalContext = () => terminalStore.getStore() || null;
+const terminal = () => processTerminal;
 export const glyphs = new Proxy({}, {
   get: (_, key) => terminal().glyphs[key],
   has: (_, key) => key in terminal().glyphs,

@@ -81,8 +81,6 @@ sequenceDiagram
 
 `Restart` 工具只在能重启的会话里才构建（子 agent 永远没有），系统提示词里也只有这时才有"你自己的源码"一节。`childEnv()` 会删掉这三个环境变量，Bash 工具启动的子进程不会误以为自己是可重启的会话。
 
-**终端附着（实验性，`CLAUDE_PRO_ATTACH=1`）**：设置打开时 `main()` 不在本进程跑 App，而是 `attachSession`（[`src/attach.js`](src/attach.js)）：`ensureWebServer()` 后在本窗口问光标行和字符宽度（`queryCursorRow`），经 HTTP Upgrade 连 `/api/attach`（127.0.0.1 + web.json 的密钥），发 HELLO（目录、flags、首个提示词、环境变量、窗口大小、光标行、测得的宽度、监督进程交来的重启状态）。控制台（[`src/web/terminals.js`](src/web/terminals.js)、`SessionHost.attachTerminal`）为它启动一个带真实 `Screen` 的 App（`attached`），stdin/stdout 是这条连接；App 和它启动的一切跑在这个窗口的终端配置里（`inTerminal`：AsyncLocalStorage 里的宽度表、字形和环境变量，`childEnv` 用窗口的环境）。帧：HELLO/INPUT/RESIZE（客户端→）、OUTPUT/READY/EXIT/ERROR（→客户端）。/exit 时发 EXIT，窗口进程带同一退出码结束；窗口关掉（连接断开）1.5 秒后会话以 129 结束；/cd 在同一窗口里重启那一个会话；控制台加载新代码时会话交出状态（`attached: true`），新控制台把它放进 `pendingAttach` 等窗口重连（客户端每 0.4 秒重试最多 1 分钟，超过 12 秒仍连不上就自己启动控制台），30 秒没等到就作为后台会话接起来。连不上（没有控制台、旧版本的控制台）就照旧在本窗口里运行。
-
 ### 3.1.2 网页控制台的实时视图
 
 本机网页控制台（`claude-pro web`，见 [`src/web/`](src/web/)）的「运行中」会话页实时显示一个会话并能操作它。会话不为它单独开端口：本机的 `PeerNode`（[`src/peers.js`](src/peers.js)，127.0.0.1 上带 token 的小 HTTP 服务）多了 `GET /events`（SSE，[`src/live.js`](src/live.js) 的 `LiveFeed`：有人看时才保留条目）和 `POST /command`（页面指令），控制台进程代为转发。（2026-11-21 以前同样的事件和指令还经 7bit.fun 网关的「远程控制」页走，已经去掉。）
@@ -429,7 +427,6 @@ flowchart TD
 | [`src/devices.js`](src/devices.js) | 设备身份（签名与加密密钥）、配对的电脑、端到端加密 |
 | [`src/pairing.js`](src/pairing.js) | 配对：9 位配对码 + CPace（PAKE） |
 | [`src/relay.js`](src/relay.js) | 网关设备中转的客户端（不需要账号，请求用设备密钥签名） |
-| [`src/attach.js`](src/attach.js) / [`src/web/terminals.js`](src/web/terminals.js) | 终端附着（`CLAUDE_PRO_ATTACH=1`，实验性）：会话跑在控制台进程里，窗口进程只转发按键、尺寸和画面 |
 | [`src/web/js/`](src/web/js/) | 网页控制台的原生 ES 模块（`main.js` 启动，每个页面一个 `page-*.js`，右侧面板 `dock*.js`，无构建） |
 | [`src/web/files.js`](src/web/files.js) / [`src/web/pty.js`](src/web/pty.js) / [`src/web/pty-host.js`](src/web/pty-host.js) | 右侧面板的文件接口；终端（独立的 PTY 进程，控制台重启不断） |
 | `src/web/vendor/` | CodeMirror、xterm.js 的打包文件（`scripts/build-vendor.mjs` 生成，不要手改） |
