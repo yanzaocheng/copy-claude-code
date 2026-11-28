@@ -99,7 +99,8 @@ export class SessionHost {
 
   checkLag() {
     const max = this.lag.max / 1e6;
-    if (max >= hostTiming.lagMs) this.log(`the event loop was blocked for ${Math.round(max)} ms in the last minute (99th percentile ${Math.round(this.lag.percentile(99) / 1e6)} ms): every session and the page waited`, 'lag');
+    // (a delay of minutes is most likely the computer asleep, which stops the timers too)
+    if (max >= hostTiming.lagMs) this.log(`the event loop was blocked for ${Math.round(max)} ms in the last minute (99th percentile ${Math.round(this.lag.percentile(99) / 1e6)} ms): every session and the page waited${max > 60_000 ? ' (or the computer slept)' : ''}`, 'lag');
     this.lag.reset();
   }
 

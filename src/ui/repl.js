@@ -410,7 +410,7 @@ export class App {
     else if (initialPrompt?.trim()) this.onSubmit(initialPrompt, initialPrompt);
     // Nothing configured yet (no gateway login, no provider): /connect, where the gateway comes first.
     else if (!gatewayLogin(this.config.gatewayUrl) && !connectedProviders().length) {
-      Promise.resolve(this.commands.get('connect').run('')).catch((e) => this.logError(e)).finally(() => this.screen.schedule());
+      Promise.resolve(this.commands.get('connect').run('')).catch((e) => this.logError(e)).finally(() => { this.screen.schedule(); this.sendWhatWaited(); });
     }
     this.startSourceWatch();
     if (!this.driven) {
@@ -499,8 +499,9 @@ export class App {
   closeRuntime(runtime, { restart = false } = {}) {
     // In the console process, no owner means there is nothing to clean up, not every session. And there nothing
     // blocks: the process goes on with the other sessions (a supervised session kills before it exits).
+    // (but when the console itself restarts, its process exits right after: killed before that, or left running)
     const owner = this.host ? runtime?.config?.owner : undefined;
-    const sync = !this.host;
+    const sync = !this.host || Boolean(this.host.restarting);
     if (!this.host || owner) {
       if (restart && this.store?.id) releaseBackgroundShells(owner, this.store.id);
       else shutdownBackgroundShells(owner, { sync });
@@ -781,7 +782,8 @@ export class App {
       const cmd = this.commands.get(name.toLowerCase()) || [...this.commands.values()].find((x) => x.aliases?.includes(name.toLowerCase()));
       if (cmd) {
         this.echoUser(text);
-        Promise.resolve(cmd.run(args, rest)).catch((e) => this.logError(e)).finally(() => this.screen.schedule());
+        // (what was typed during a command's checks goes out when the command is over: see SessionControl.run's idle)
+        Promise.resolve(cmd.run(args, rest)).catch((e) => this.logError(e)).finally(() => { this.screen.schedule(); this.sendWhatWaited(); });
         return;
       }
       if (!/^\/[\w:-]+$/.test(text.split(/\s/)[0])) { this.startTurn(value, { display }); return; } // e.g. a path like /usr/bin
@@ -907,7 +909,7 @@ export class App {
       this.control.release();
       return;
     }
-    await this.runAgent(content, { peers });
+    await this.runAgent(content, { peers, claimed: true });
   }
 
   // The status line under each answer: "✻ Done at 14:05 · worked 1m 3s · $0.12 (total $3.40) · ctx 45k/1M · opus-5-5 max".
@@ -943,14 +945,15 @@ export class App {
     this.notice(text, kind);
   }
 
-  async runAgent(content, { peers = [] } = {}) {
+  // `claimed`: the turn startTurn claimed (see SessionControl.claim).
+  async runAgent(content, { peers = [], claimed = false } = {}) {
     this.used = true; // (see inUse)
     this.turnCostStart = this.cost;
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)];
     let result = null;
     let error = null;
     // (what waited is sent when the work ends: see SessionControl.run)
-    await this.control.run({}, async (signal) => {
+    await this.control.run({ claimed }, async (signal) => {
       this.turnPeers.push(...peers);
       try {
         result = await this.agent.run(content, { signal });

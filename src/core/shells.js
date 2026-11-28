@@ -112,13 +112,17 @@ function msysRows() {
   psRows = { at: Date.now(), rows };
   return rows;
 }
-async function msysRowsAsync() {
-  if (psRows && Date.now() - psRows.at < 2000) return psRows.rows;
-  const ps = findPs();
-  const r = ps ? await runAsync(ps, ['-W'], { timeout: 5000 }) : null;
-  const rows = r?.code === 0 ? parsePsRows(r.out) : null;
-  psRows = { at: Date.now(), rows };
-  return rows;
+let psLoading = null; // the listing on its way, shared by those who ask meanwhile
+function msysRowsAsync() {
+  if (psRows && Date.now() - psRows.at < 2000) return Promise.resolve(psRows.rows);
+  psLoading ??= (async () => {
+    const ps = findPs();
+    const r = ps ? await runAsync(ps, ['-W'], { timeout: 5000 }) : null;
+    const rows = r?.code === 0 ? parsePsRows(r.out) : null;
+    psRows = { at: Date.now(), rows };
+    return rows;
+  })().finally(() => { psLoading = null; });
+  return psLoading;
 }
 
 // Windows: the shell's MSYS id (it writes it at its start) and the Windows id of that process, once known.
@@ -369,6 +373,8 @@ export function endShells(owner, { sync = true } = {}) {
       else killRecordedSync(s.rec);
       removeFiles(uid);
     } else {
+      // (its record goes first: a session taking up the conversation meanwhile must not take up a shell being killed)
+      try { fs.rmSync(fileOf(uid, 'json'), { force: true }); } catch { /* gone */ }
       (s.child ? killTree(s.child, { orphans: true }) : killRecorded(s.rec)).catch(() => {}).finally(() => removeFiles(uid));
     }
   }
@@ -381,7 +387,7 @@ export function releaseShells(owner, sessionId) {
   for (const [uid, s] of shells) {
     if (!ownedBy(s.rec, owner)) continue;
     const rec = current(s);
-    learnMsys(rec); // (the next process knows the shell by it)
+    learnMsys(rec, isWin && rec.kind === 'bash' && !rec.msysWinpid ? msysRows() : null); // (the next process knows the shell by it)
     Object.assign(rec, { released: now, seen: now, sessionId: sessionId || rec.sessionId, owner: null });
     save(rec);
     shells.delete(uid);

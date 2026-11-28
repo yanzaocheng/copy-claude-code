@@ -43,9 +43,12 @@ export class SessionControl {
   }
 
   // Run `work(signal)` as the session's work: busy until it settles, stopped through `signal`. What it returns or
-  // throws is passed on. Refused (throws) while other work runs: two would share one stop and one end.
-  async run({ status = null } = {}, work) {
-    if (this.busy) throw new Error('Something is running already: wait for it to finish (or press Esc).');
+  // throws is passed on. Refused (throws) while other work runs, or a turn claimed is being started (`claimed`: this
+  // is that turn): two would share one stop and one end, and the turn would be lost.
+  // `idle: false`: one step of a command that goes on after it (/connect checks a key, then reads the models): what
+  // waited is sent when the command ends (App.onSubmit), not between its steps.
+  async run({ status = null, claimed = false, idle = true } = {}, work) {
+    if (this.busy || (this.starting && !claimed)) throw new Error('Something is running already: wait for it to finish (or press Esc).');
     this.starting = false;
     this.busy = true;
     this.controller = new AbortController();
@@ -61,7 +64,7 @@ export class SessionControl {
       this.status = null;
       this.rateWait = null; // (stopped while paused: no countdown may outlive it)
       this.onChange();
-      this.onIdle();
+      if (idle) this.onIdle();
     }
   }
 

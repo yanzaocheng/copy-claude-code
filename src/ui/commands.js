@@ -491,7 +491,8 @@ export function buildCommands(app) {
   const accountLine = (account) => `${account.name || ''}${account.email ? ` <${account.email}>` : ''} · balance ${c.bold(formatUsd(account.available_usd ?? account.balance_usd))}`;
   const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
   // A check that goes over the network (a key, a model): the footer says so meanwhile, and Esc cancels it, as /doctor's.
-  const checking = (status, fn) => app.control.run({ status }, fn);
+  // (one step of the command: what waited is sent when the command ends, see SessionControl.run)
+  const checking = (status, fn) => app.control.run({ status, idle: false }, fn);
   // Connecting the gateway (7bit.fun in /connect): a key of the user's account, made on the gateway's page and pasted
   // here (/login did this until 2026-11-19, and before that sent the browser to the gateway). As with the other
   // providers, a saved key is kept with Enter or replaced by pasting another; a refused one is asked for again, with

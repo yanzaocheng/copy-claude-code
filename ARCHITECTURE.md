@@ -111,7 +111,8 @@ flowchart TB
 - **崩溃恢复**：`web-running.json` 记着正在运行的会话。控制台没留交接就消失了（崩溃、被杀），下次启动时按这份名单把会话带回来。
 - **空闲回收**：30 分钟没人用、也没人看的会话会被收起，以退出码 0 结束；再打开时约十分之一秒就能恢复。
 - **一个事件循环**：所有会话和页面共用它，任何同步阻塞都会把它们一起卡住。所以：
-  - 会话在控制台里结束时，后台 shell、解释器、MCP 服务器不用同步方式结束（`closeRuntime` 的 `sync = !this.host`）。监督下的会话照旧同步结束，因为它接着就要退出。
+  - 会话在控制台里结束时，后台 shell、解释器、MCP 服务器不用同步方式结束（`closeRuntime` 的 `sync`）。两种情况例外，照旧同步结束，因为进程接着就要退出，异步的 kill 来不及做完：监督下的会话，以及控制台整体重启（`host.restarting`）。
+  - 异步结束后台 shell 时，先删掉它的登记文件，免得这期间别的会话把正在被杀的 shell 接管过去。
   - KillShell 和孤儿 shell 清理里的 `ps -W`、`taskkill` 是异步的（`core/shells.js` 的 `msysRowsAsync`）。
   - 子 agent 在另一个目录时，git 快照异步取。
   - 控制台每分钟查看一次事件循环被卡了多久，超过 1 秒就写进 `web-errors.log`（`SessionHost.checkLag`）。
@@ -181,8 +182,9 @@ flowchart TB
 **约定**：所有让会话忙起来的工作都经 `control.run({status}, (signal) => …)`，包括回合、`!` 命令、`/compact`、`/rewind` 的总结、`/doctor`、`/connect` 的检查。
 
 - `run` 无论成功还是失败都会结束这项工作，然后调 `onIdle`，也就是 `App.sendWhatWaited()`。它发出排队的消息和后台 agent 的报告，或者执行等着的重启。
+- 命令中间的一步（例如 `/connect` 先查 key、再读模型列表）用 `run({idle: false})`：排队的消息等整个命令结束再发（`onSubmit` 在每个命令结束后调 `sendWhatWaited`），不在两步之间插进一个回合。
 - 已经有工作在跑时，`run` 拒绝第二个。
-- 回合内容还在准备（读附件）时，先用 `control.claim()` 占住会话，这期间发来的第二条消息会排队。
+- 回合内容还在准备（读附件）时，先用 `control.claim()` 占住会话，这期间发来的第二条消息会排队；别的 `run` 也被拒绝，只有这个回合自己（`run({claimed: true})`）能开始。
 - App 上的 `busy`、`controller`、`turnStarting` 是只读的 getter，没法绕过 `run`。
 
 ### 4.2 Runtime

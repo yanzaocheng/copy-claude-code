@@ -55,6 +55,7 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   let promptCache = null;
   let promptStale = false; // what the prompt is built from has changed since it was built
   const snapshots = new Map(); // directory -> {date, git}
+  const snapshotLoads = new Map(); // directory -> the snapshot being taken without blocking (sub-agents elsewhere)
   const snapshotFor = (dir) => {
     const key = path.resolve(dir);
     if (!snapshots.has(key)) snapshots.set(key, takeEnvSnapshot(key)); // blocks on git: prepareSnapshot usually came first
@@ -142,7 +143,12 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
     const subTools = toolsForSubagent(runtime.tools, def, { allowTask: depth < config.maxSubagentDepth });
     // (git is asked without blocking: in the web console's process, the other sessions would wait for it)
     const snapshotKey = path.resolve(ctx.cwd);
-    if (!snapshots.has(snapshotKey)) { const s = await takeEnvSnapshotAsync(snapshotKey); if (!snapshots.has(snapshotKey)) snapshots.set(snapshotKey, s); }
+    if (!snapshots.has(snapshotKey)) {
+      // (sub-agents started together in that directory wait for one git run)
+      if (!snapshotLoads.has(snapshotKey)) snapshotLoads.set(snapshotKey, takeEnvSnapshotAsync(snapshotKey).finally(() => snapshotLoads.delete(snapshotKey)));
+      const s = await snapshotLoads.get(snapshotKey);
+      if (!snapshots.has(snapshotKey)) snapshots.set(snapshotKey, s);
+    }
     const sub = new Agent({
       config,
       checkpoints,
