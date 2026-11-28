@@ -2,7 +2,11 @@
 // it comes up. A restart runs this first in a throwaway process, so that code which does not load or start
 // is found out while the session that can still fix it is running.
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PassThrough, Writable } from 'node:stream';
+import { IO_METHODS, missingIo, ioCallsIn } from './io.js';
 
 const STARTUP_LIMIT_MS = 30_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,10 +55,37 @@ async function check() {
     }
     const prompt = app.runtime.systemPrompt();
     if (typeof prompt !== 'string' || prompt.length < 200) fail('The system prompt is empty.');
+    for (const problem of await checkIo(app)) fail(problem);
   } catch (e) {
     fail(`The check itself failed: ${e?.stack || e}`);
   } finally {
     try { app.exit(0); } catch { /* ignore */ }
+  }
+  return problems;
+}
+
+// Each kind of io has what it must (see io.js), and what the agent, the runtime and the tools call on an io is
+// named in IO_METHODS.
+async function checkIo(app) {
+  const problems = [];
+  const def = { name: 'check' };
+  const { printIo } = await import('./print.js');
+  const print = printIo({ flags: {}, err: () => {}, emit: () => {}, store: () => null });
+  const kinds = [
+    ['The App', app, ['main', 'interactive']],
+    ['The App\'s sub-agent io', app.subagentIo({ def, parentCtx: {} }), ['subagent']],
+    ['The io of -p', print, ['main']],
+    ['The sub-agent io of -p', print.subagentIo({ def, parentCtx: {} }), ['subagent']],
+  ];
+  for (const [who, io, wanted] of kinds) {
+    const missing = missingIo(io, ...wanted);
+    if (missing.length) problems.push(`${who} lacks ${missing.join(', ')} (see io.js).`);
+  }
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const callers = ['agent.js', 'runtime.js', 'tasks.js', ...fs.readdirSync(path.join(here, 'tools')).map((f) => `tools/${f}`)];
+  for (const file of callers.filter((f) => f.endsWith('.js'))) {
+    const unknown = ioCallsIn(fs.readFileSync(path.join(here, file), 'utf8')).filter((name) => !(name in IO_METHODS));
+    if (unknown.length) problems.push(`${file} calls io.${unknown.join(', io.')}, which io.js does not name: add it to IO_METHODS and to the kinds that need it.`);
   }
   return problems;
 }

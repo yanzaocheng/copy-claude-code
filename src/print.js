@@ -9,10 +9,9 @@ import { SessionStore } from './session.js';
 import { describePause, resumeText, shouldAnnounce } from './ratelimit.js';
 import { c } from './ui/ansi.js';
 
-export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, stderr = process.stderr }) {
+// The io of -p (see io.js). `store()`: the session's store of now (a resume replaces it).
+export function printIo({ flags, err, emit, store }) {
   const format = flags.outputFormat || 'text';
-  const err = (s) => stderr.write(s + '\n');
-  const emit = (obj) => stdout.write(JSON.stringify(obj) + '\n');
   // A pause can last hours: always say so, or the run looks hung. `who` names a sub-agent. A reporter
   // remembers the pause it announced, so the waits that only continue it (polling) are not repeated.
   const rateLimitReporter = (who = '') => {
@@ -29,7 +28,7 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
     };
   };
   const mainRateLimit = rateLimitReporter();
-  const io = {
+  return {
     askQuestion: async () => null,
     notice: (text) => err(c.yellow(text)),
     toolStart: (tu, tool, input, agent) => {
@@ -37,9 +36,9 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
       return {};
     },
     assistantMessage: (msg) => { if (format === 'stream-json') emit({ type: 'assistant', message: msg }); },
-    messageAdded: (msg) => { store.message(msg); if (format === 'stream-json' && msg.role === 'user') emit({ type: 'user', message: msg }); },
-    messagesReplaced: (msgs) => store.reset(msgs),
-    systemPrompt: (text) => store.setSystemPrompt(text),
+    messageAdded: (msg) => { store().message(msg); if (format === 'stream-json' && msg.role === 'user') emit({ type: 'user', message: msg }); },
+    messagesReplaced: (msgs) => store().reset(msgs),
+    systemPrompt: (text) => store().setSystemPrompt(text),
     compactStart: (auto) => { if (flags.verbose) err(c.gray(`✻ ${auto ? 'Auto-compacting' : 'Compacting'} conversation…`)); },
     streamEvent: (ev) => {
       if (ev.type === 'retry' && flags.verbose) err(c.yellow(`API error (${ev.error.message}), retrying in ${Math.round(ev.delayMs / 1000)}s…`));
@@ -49,10 +48,27 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
     // Sub-agents have no screen of their own here; their pauses are still reported, whether it is a
     // turn or the compaction of their own conversation that is paused.
     subagentIo: ({ def }) => {
-      const report = rateLimitReporter(`[${def.name}] `);
-      return { streamEvent: report, compactProgress: report };
+      const who = `[${def.name}] `;
+      const report = rateLimitReporter(who);
+      return {
+        askQuestion: async () => null,
+        notice: (text) => err(c.yellow(who + text)),
+        toolStart: (tu, tool, input, agent) => {
+          if (flags.verbose) err(c.gray(`${who}⏺ ${tool.name}(${tool.summarize?.(input, agent.makeCtx()) ?? ''})`));
+          return {};
+        },
+        streamEvent: report,
+        compactProgress: report,
+      };
     },
   };
+}
+
+export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, stderr = process.stderr }) {
+  const format = flags.outputFormat || 'text';
+  const err = (s) => stderr.write(s + '\n');
+  const emit = (obj) => stdout.write(JSON.stringify(obj) + '\n');
+  const io = printIo({ flags, err, emit, store: () => store });
   let store = new SessionStore(cwd);
   const runtime = await createRuntime({ cwd, flags, io, sessionId: store.id });
   // (nobody to ask here: an untrusted project's hooks, MCP servers and env stay off, said once)
