@@ -143,7 +143,7 @@ claude-pro config list                       # 普通设置，含默认值
 claude-pro config set model sonnet
 claude-pro config set promptCacheTtl 1h
 claude-pro config list --advanced            # 另外显示高级配置
-claude-pro config set CLAUDE_PRO_BROWSER edge
+claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 ```
 
 会话中 `/config` 默认只显示这五项，`/config advanced` 查看高级项；`/config set model sonnet` 等同于 CLI 的 `config set`。普通设置写顶层，高级设置写 `env`。`/config set/unset` 保留 `--project`、`--local`，分别修改项目共享设置或本地设置。`/model`、`/effort` 仍会记住选择；`--model`、`--effort` 可覆盖本次启动。
@@ -352,7 +352,7 @@ claude-pro config set CLAUDE_PRO_BROWSER edge
 
 **指定标签页**：在消息里写网址或标题里的字（例如“操作 YouTube 那个标签页”），模型在当前连着的浏览器里按标题和网址找到它。标签页 ID 是 `t` 加浏览器内部 ID 的前几位，只要标签页没关就不变：重新连接或 claude-pro 重启后，同一个 ID 还是同一个标签页，所以也可以直接在消息里写“用 t3f9a”。标签页关了，ID 就失效并报错，不会落到别的标签页上。
 
-用过的浏览器实例会记住：claude-pro 重启后，模型下一次用浏览器时自动连回这个实例，对话里的标签页 ID 仍然有效。没用过时，自动选第一个开了远程调试的浏览器（按 Edge、Chrome、Brave、Chromium 的常用数据目录，再到用独立数据目录运行的实例）；要固定默认，`/config set CLAUDE_PRO_BROWSER edge`。
+用过的浏览器实例会记住：claude-pro 重启后，模型下一次用浏览器时自动连回这个实例，对话里的标签页 ID 仍然有效。没用过时，自动选第一个开了远程调试的浏览器（按 Edge、Chrome、Brave、Chromium 的常用数据目录，再到用独立数据目录运行的实例）；想用某一个，在消息里说（例如“用 Edge”）。
 
 ## 非交互模式
 

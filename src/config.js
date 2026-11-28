@@ -90,8 +90,6 @@ export const BASIC_SETTINGS = {
 export const KNOWN_KEYS = {
   CLAUDE_PRO_MACHINE_NAME: 'This computer\'s name for sessions on your other computers (@公司 ...; default: the host name)',
   CLAUDE_PRO_ATTACH: 'Set to 1 (experimental) to run terminal sessions inside the web console\'s process, the window attached to it as with tmux: one process for all sessions, and an update or a change of the source restarts that one process (the windows attach again) instead of each session',
-
-  CLAUDE_PRO_BROWSER: 'The browser the Browser tool drives: auto (default: the first of Edge, Chrome, Brave, Chromium whose remote debugging is turned on, at edge://inspect/#remote-debugging and the like), edge, chrome, brave, chromium, own (claude-pro\'s own Chrome profile, nothing to allow), a DevTools address (ws://…, http://host:port, a port), or off (no Browser tool)',
   CLAUDE_PRO_PYTHON: 'The Python interpreter the REPL tool runs (default: python on Windows, python3 elsewhere, from PATH)',
 };
 
@@ -103,8 +101,9 @@ export const KNOWN_KEYS = {
 // prompt caching off only costs more (it is for looking into the cache). Then the agent's choice (the user left it
 // to it): the retries and the longest wait for a rate limit have defaults nobody tunes, and the topic titles name the
 // conversations in the console's sidebar. Then the user's again: the project memory and the trace (the usage page's
-// data) stay on. These stay read, Claude Code's spellings among them, for whoever has them in a shell.
-const ENV_ONLY_KEYS = ['CLAUDE_PRO_GATEWAY_URL', 'CLAUDE_PRO_ONLINE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'MAX_THINKING_TOKENS', 'API_TIMEOUT_MS', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_PRO_RIPGREP_PATH', 'DISABLE_PROMPT_CACHING', 'CLAUDE_PRO_MAX_RETRIES', 'CLAUDE_PRO_RATE_LIMIT_MAX_WAIT_MS', 'CLAUDE_PRO_DISABLE_TOPIC_TITLE', 'CLAUDE_PRO_DISABLE_AUTO_MEMORY', 'CLAUDE_PRO_TRACE'];
+// data) stay on, and the Browser tool finds the browser by itself (and remembers the one it used). These stay
+// read, Claude Code's spellings among them, for whoever has them in a shell.
+const ENV_ONLY_KEYS = ['CLAUDE_PRO_GATEWAY_URL', 'CLAUDE_PRO_ONLINE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'MAX_THINKING_TOKENS', 'API_TIMEOUT_MS', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_PRO_RIPGREP_PATH', 'DISABLE_PROMPT_CACHING', 'CLAUDE_PRO_MAX_RETRIES', 'CLAUDE_PRO_RATE_LIMIT_MAX_WAIT_MS', 'CLAUDE_PRO_DISABLE_TOPIC_TITLE', 'CLAUDE_PRO_DISABLE_AUTO_MEMORY', 'CLAUDE_PRO_TRACE', 'CLAUDE_PRO_BROWSER'];
 
 function basicValue(key, value) {
   if (key === 'cleanupPeriodDays') {
