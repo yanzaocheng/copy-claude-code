@@ -826,7 +826,7 @@ export function buildCommands(app) {
         `Total output:  ${formatTokens(u.output)} tokens`,
         `API requests:  ${u.requests}${u.compactions ? c.dim(` + ${u.compactions} to compact the conversation`) : ''}`,
         ...cacheLines.map((line, i) => (i ? c.dim(line) : line)),
-        ...(trace ? [`Trace:         ${trace.requests} requests · ${toolCalls} tool calls${toolCalls ? ` · ${Math.round((toolSuccesses / toolCalls) * 100)}% tool success` : ''} · ${trace.compactions} compactions · ${trace.verification_runs} verifications`] : []),
+        ...(trace ? [`Trace:         ${trace.requests} requests · ${toolCalls} tool calls${toolCalls ? ` · ${Math.round((toolSuccesses / toolCalls) * 100)}% tool success` : ''} · ${trace.compactions} compactions`] : []),
         ...(b.runs ? [c.dim(`Sub-agents:    ${b.runs} run${b.runs === 1 ? '' : 's'}, ${b.requests + b.compactions} request${b.requests + b.compactions === 1 ? '' : 's'}, ${formatTokens(b.input + b.cacheRead + b.cacheWrite)} input (${formatTokens(b.cacheRead)} cached), ${formatTokens(b.output)} output; included in the totals`)] : []),
         `Session time:  ${formatDuration(Date.now() - app.sessionStart)}`,
       ]);
@@ -860,7 +860,6 @@ export function buildCommands(app) {
         `Requests:      ${summary.requests} (${summary.request_successes} succeeded, ${summary.request_failures} failed)`,
         `Cache:         ${summary.cache_hits} hits${summary.cache_misses ? `, ${summary.cache_misses} misses` : ''}${summary.cache_hit_rate == null ? '' : ` (${Math.round(summary.cache_hit_rate * 100)}% request hit rate)`}`,
         `Compactions:   ${summary.compactions}${summary.compaction_failures ? ` (${summary.compaction_failures} failed)` : ''}`,
-        `Verification:  ${summary.verification_runs}${summary.verification_runs ? ` (${Math.round((summary.verification_pass_rate || 0) * 100)}% passed)` : ''}`,
       ];
       if (summary.tools.length) {
         lines.push('', 'Tools:');
@@ -930,19 +929,6 @@ export function buildCommands(app) {
         lines.push('', c.dim('Auto memory is off (CLAUDE_PRO_DISABLE_AUTO_MEMORY).'));
       }
       out(lines);
-    },
-  });
-
-  add({
-    name: 'verify',
-    argHint: '[command|off]',
-    description: 'Run a command (e.g. npm test) after turns that edit files; failures go back to the agent (off unless set)',
-    run(args) {
-      const cfg = app.runtime.config;
-      if (args.trim()) cfg.verifyOverride = args.trim();
-      out(cfg.verifyCommand
-        ? `Verify command: ${c.bold(cfg.verifyCommand)} ${c.dim(`(up to ${cfg.verifyMaxRounds} fix rounds; /verify off to disable)`)}`
-        : c.dim('Verification is off. Turn it on with /verify <command>, --verify <command> or CLAUDE_PRO_VERIFY_COMMAND.'));
     },
   });
 

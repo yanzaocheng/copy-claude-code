@@ -166,14 +166,14 @@ claude-pro config set CLAUDE_PRO_BROWSER edge
 
 ## 运行时 Trace：用真实数据优化模型和工具
 
-默认在每个会话写入独立的隐私保护 JSONL：`~/.claude-pro/projects/<项目>/traces/<session-id>.jsonl`。Trace 只保存 turn/request/tool/compaction/verification 的计数、耗时、token 数、缓存 fingerprint 和参数结构，不保存 API key、cookie、token、密码、完整 prompt、工具输入或工具输出。大输出只记录大小和是否落盘；单个文件固定 20 MiB，超出后轮换为 `.1`；30 天没再写入的 trace 在启动时清理。
+默认在每个会话写入独立的隐私保护 JSONL：`~/.claude-pro/projects/<项目>/traces/<session-id>.jsonl`。Trace 只保存 turn/request/tool/compaction 的计数、耗时、token 数、缓存 fingerprint 和参数结构，不保存 API key、cookie、token、密码、完整 prompt、工具输入或工具输出。大输出只记录大小和是否落盘；单个文件固定 20 MiB，超出后轮换为 `.1`；30 天没再写入的 trace 在启动时清理。
 
 ```text
-/trace       # 当前会话的请求、工具、缓存、压缩和验证汇总
+/trace       # 当前会话的请求、工具、缓存和压缩汇总
 /trace 20    # 另外显示最近 20 条结构化事件
 ```
 
-环境变量 `CLAUDE_PRO_TRACE=0` 可以关闭。目录固定为上述项目 Trace 目录，旧 `CLAUDE_PRO_TRACE_DIR`、`CLAUDE_PRO_TRACE_MAX_SIZE` 不再生效。`/cost` 也会显示轻量工具成功率和验证次数。Trace 是 best-effort，写入失败不会影响 Agent 主循环。
+环境变量 `CLAUDE_PRO_TRACE=0` 可以关闭。目录固定为上述项目 Trace 目录，旧 `CLAUDE_PRO_TRACE_DIR`、`CLAUDE_PRO_TRACE_MAX_SIZE` 不再生效。`/cost` 也会显示轻量工具成功率。Trace 是 best-effort，写入失败不会影响 Agent 主循环。
 
 ## 限流：自动暂停，到点自动恢复
 
@@ -312,7 +312,7 @@ claude-pro config set CLAUDE_PRO_BROWSER edge
 
 **`/cd <目录>`**：换工作目录，对话接着进行。目录可以是绝对路径、`~`、相对当前目录的路径；不存在或不是目录时报错（不会创建）。会话在新目录里重启一次（约一秒），新目录的项目设置、CLAUDE.md、记忆、git 状态、`@` 文件/会话补全、输入历史都换成新目录的；对话、模型、effort、待办不变。会话记录跟着搬到新目录下，在新目录里 `/resume` 能找到。用 `/rename` 或 `--name` 起过的名字保留，默认按目录取的名字换成新目录名。任务进行中不能切换。
 
-**斜杠命令**：`/help` `/cd` `/rename` `/peers` `/pair` `/devices` `/web`（`/web remote …`）`/clear` `/compact` `/config` `/model` `/effort` `/status` `/cost` `/trace` `/context` `/init` `/review` `/memory` `/verify` `/tasks` `/rewind` `/skills` `/resume` `/todos` `/agents` `/mcp` `/bashes` `/verbose` `/export` `/doctor` `/exit`。技能也可以直接用 `/技能名 参数` 运行。
+**斜杠命令**：`/help` `/cd` `/rename` `/peers` `/pair` `/devices` `/web`（`/web remote …`）`/clear` `/compact` `/config` `/model` `/effort` `/status` `/cost` `/trace` `/context` `/init` `/review` `/memory` `/tasks` `/rewind` `/skills` `/resume` `/todos` `/agents` `/mcp` `/bashes` `/verbose` `/export` `/doctor` `/exit`。技能也可以直接用 `/技能名 参数` 运行。
 
 **记忆**：自动读取 `~/.claude-pro/CLAUDE.md`、项目各级目录的 `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md`；某一级目录没有 `CLAUDE.md` 时读它的 `AGENTS.md` 代替（两者都有时通常是同一份说明，不重复发送）。
 
@@ -325,8 +325,6 @@ claude-pro config set CLAUDE_PRO_BROWSER edge
 **决策模型**：设置 `decisionModel`（如 `/config set decisionModel 7bit/claude-fable-5-2`，留空或 `off` 关闭）后，会话照常用自己的模型干活，三个子 agent 改用这个更强的模型：`Plan`（实现方案）、`architect`（难以撤销的架构/设计决策：数据格式、协议、接口、依赖、并发模型、涉及安全/钱/数据的选择，或同一个问题试了两次没解决）、`reviewer`（重要改动或一个里程碑做完后，从全新上下文读 diff 审查）。后两个只在设了决策模型时才有。它们不带主对话的上下文，自己读代码，所以花费不随对话变长而上涨；`Task` 那一行会显示所用模型和这次的花费（如 `Done (fable-5-2 · 14 tool uses · 61.2k tokens · 95.3s · $1.42)`）。自定义 agent 在 frontmatter 里写 `model: decision` 也用它；其他 `model` 值不起作用。
 
 **后台子 agent**：模型可以用 `Task` 的 `run_in_background: true` 把子 agent 放到后台，自己继续干别的。子 agent 完成后，结果会作为 `<task-notification>` 自动送回；如果当时主 agent 空闲，会自动开启新的一轮来处理结果。`TaskOutput` 用于提前等待结果，`TaskStop` 用于取消；`/tasks` 列出所有后台 agent，`/tasks kill agent_1` 停止其中一个。`-p` 模式会等所有后台 agent 结束后再退出。
-
-**验证循环（默认关闭）**：需要时显式设置验证命令（例如 `--verify "npm run check"`、会话中 `/verify npm run check`，或 `CLAUDE_PRO_VERIFY_COMMAND`），`/verify off` 关闭；程序不再自己去找项目的测试脚本来跑。设置之后，只要某一轮改过文件，模型结束前就会自动运行验证命令。失败的输出会发回给模型继续修复，直到通过，最多 3 轮。没有改文件的轮次不会触发验证。
 
 **大输出落盘**：工具结果超过 10 万字符时，全文会保存到 `~/.claude-pro/projects/<项目>/tool-results/`，只把预览和文件路径发给模型，模型可以再用 `Read`/`Grep` 按需查看。Bash 输出被截断时同样会保存全文。超过 7 天的旧文件在启动时自动清理。
 
@@ -362,7 +360,6 @@ claude-pro config set CLAUDE_PRO_BROWSER edge
 claude-pro -p "解释一下 src/agent.js"                  # 只输出最终回答
 cat error.log | claude-pro -p "这个报错是什么原因"
 claude-pro -p --output-format json "..."              # JSON 结果（含 token 用量）
-claude-pro -p --verify "npm run check" "修复失败的检查" # 改完自动运行检查，失败继续修
 claude-pro -p "只调研，给出重构方案，不要改文件"     # 只出方案：在消息里说就行
 ```
 
@@ -399,7 +396,7 @@ src/main.js           参数解析、config 子命令
 src/config.js         配置加载（settings.json / 环境变量）与模型解析
 src/api.js            后端路由、Anthropic SDK 封装：流式、重试、effort/thinking 参数
 src/ratelimit.js      限流：解析重置时间响应头、决定等多久、墙上时钟休眠、提示文案
-src/agent.js          Agent 循环：工具调度、并行只读工具、中断、自动压缩、验证循环
+src/agent.js          Agent 循环：工具调度、并行只读工具、中断、自动压缩
 src/checkpoints.js    检查点与 /rewind
 src/filestate.js      恢复会话时从记录重建"已读文件"状态（文件自读取后没变过才信任）
 src/hooks.js          Hooks 运行器

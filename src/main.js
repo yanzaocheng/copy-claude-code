@@ -18,7 +18,6 @@ Options:
   --model <model>                  Model for this session: provider/model (deepseek/deepseek-v4-pro), or opus, sonnet, haiku
   --effort <level>                 Reasoning effort: none|minimal|low|medium|high|xhigh|max
   --output-format <format>         text | json | stream-json (with --print)
-  --verify <command>               After the agent edits files, run this (e.g. "npm test") and send failures back to fix
   --append-system-prompt <text>    Append text to the system prompt
   --system-prompt <text>           Replace the system prompt
   --system-prompt-file <file>      Replace the system prompt with the contents of a file
@@ -69,7 +68,6 @@ function parseArgs(argv) {
       case '--dangerously-skip-permissions': break; // nothing to skip: there are no prompts
       case '--allowedTools': case '--allowed-tools': case '--disallowedTools': case '--disallowed-tools': skipRules(); break;
       case '--output-format': flags.outputFormat = next(); break;
-      case '--verify': flags.verify = next(); break;
       case '--append-system-prompt': flags.appendSystemPrompt = next(); break;
       case '--system-prompt': flags.systemPrompt = next(); break;
       case '--system-prompt-file': flags.systemPromptFile = next(); break;

@@ -116,10 +116,6 @@ export class RuntimeTrace {
       cache_misses: 0,
       compactions: 0,
       compaction_failures: 0,
-      verification_runs: 0,
-      verification_passes: 0,
-      verification_failures: 0,
-      verification_aborts: 0,
     };
   }
 
@@ -185,7 +181,6 @@ export class RuntimeTrace {
       tools: new Map(),
       compacted: false,
       compactions: 0,
-      verifications: [],
       usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
     };
     this.turns.set(id, state);
@@ -223,7 +218,6 @@ export class RuntimeTrace {
       cache_write_tokens: state.usage.cache_creation_input_tokens,
       compacted: state.compacted,
       compactions: state.compactions,
-      verification: state.verifications,
       tool_calls: tools,
     });
     this.turns.delete(turnId);
@@ -429,41 +423,17 @@ export class RuntimeTrace {
     });
   }
 
-  verification({ turnId = null, agent = 'main', depth = 0, command = '', attempt = 1, ok = false, aborted = false, output = '', duration_ms = 0, error = null } = {}) {
-    if (!this.enabled) return null;
-    const state = this.turns.get(turnId);
-    const result = {
-      attempt: positive(attempt, 1),
-      ok: Boolean(ok) && !aborted,
-      aborted: Boolean(aborted),
-      duration_ms: positive(duration_ms),
-      output_chars: typeof output === 'string' ? output.length : 0,
-      output_tokens_estimate: outputStats(output).tokens_estimate,
-      command_fingerprint: fingerprintText(command),
-      command_chars: String(command || '').length,
-      error: errorShape(error),
-    };
-    this.stats.verification_runs++;
-    if (result.aborted) this.stats.verification_aborts++;
-    else if (result.ok) this.stats.verification_passes++;
-    else this.stats.verification_failures++;
-    state?.verifications.push(result);
-    return this.append('verification', { turn_id: turnId, agent: short(agent, 80), depth: finite(depth), ...result });
-  }
-
   summary() {
     const tools = [...this.tools.values()].map((tool) => {
       const calls = tool.calls || 0;
       return { ...tool, success_rate: calls ? tool.successes / calls : null, avg_duration_ms: calls ? tool.duration_ms / calls : 0, avg_output_tokens_estimate: calls ? tool.output_tokens_estimate / calls : 0 };
     });
-    const verificationTotal = this.stats.verification_runs;
     return {
       enabled: this.enabled,
       file: this.file,
       session_id: this.sessionId,
       ...this.stats,
       cache_hit_rate: this.stats.requests ? this.stats.cache_hits / this.stats.requests : null,
-      verification_pass_rate: verificationTotal ? this.stats.verification_passes / verificationTotal : null,
       tools,
       recent_events: this.recentEvents.length,
     };

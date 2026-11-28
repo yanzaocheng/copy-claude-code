@@ -310,7 +310,7 @@ flowchart TD
     C --> D[规范化消息与自动压缩检查]
     D --> E[streamMessage]
     E --> F{是否包含 tool_use?}
-    F -- 否 --> G{需要继续/verify?}
+    F -- 否 --> G{需要继续?}
     G -- 继续 --> E
     G -- 否 --> H[Stop hooks + 返回文本]
     F -- 是 --> I[校验工具输入]
@@ -330,7 +330,6 @@ flowchart TD
 - 每个工具调用都会经过输入 JSON/schema 校验和 hooks。
 - `Write`、`Edit`、`MultiEdit`、`NotebookEdit` 在执行前写入检查点；Bash 造成的文件变化不在检查点覆盖范围内。
 - 超大的工具结果保存到 `tool-results` 文件，只把预览和路径发回模型，避免挤占上下文。
-- 配置 `CLAUDE_PRO_VERIFY_COMMAND`、`--verify` 或 `/verify` 后，完成文件修改的回合会执行验证命令；失败输出会再次交给模型修复，最多执行 3 轮（`verifyMaxRounds`）。
 - 到达上下文阈值或收到 prompt-too-long 错误时，使用 `compact()` 生成摘要，并通过 reset 记录替换旧消息；摘要请求复用对话自己的提示词缓存（6.5）。自动压缩始终开启，阈值为 `Config.compactWindow()` 的 100%：默认直接使用网关 `/v1/models` 为该模型返回的 `max_input_tokens`，GPT 和 Claude 都不再乘比例或额外扣除输出额度。页脚也显示这个输入上限，不使用包含输出的 `context_window`。不再读取全局 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`，只有子 agent frontmatter 的 `autoCompactWindow` 仍可覆盖其自身窗口，没有关闭开关或百分比覆盖参数。另一个模型报的 token 数（切换模型后）不触发压缩，等当前模型的第一次请求量出来。压缩的提示词和替代对话的那条消息在 [`src/compaction.js`](src/compaction.js)：它不在 `prompts.js` 里，改它不会变 `PROMPT_CODE_VERSION`，运行中的对话不用重建系统提示词。用户自己的消息不进摘要，而是像 Codex 一样逐字保留：`keptUserMessages()`（agent.js）取用户打的字（不含提醒、通知、其他会话的消息、bash 模式、中断标记，图片记作 `[image]`）和上次摘要保留的那些，最新的在估算 2 万 tokens 内整条保留，再早一条从中间截短，更早的丢掉；它们放在摘要后面的 `<user-messages>` 段里（放在后面，`<work-state>` 才是文本里的第一个），下一次压缩用 `keptUserMessagesIn()` 读回。摘要本身只写 work-state 装不下的交接信息，不再复述用户消息。自动压缩失败时（`compactOnTheWay`），只要请求还放得下，这一轮照常继续；连续失败 `MAX_COMPACT_FAILURES`（3）次后本对话不再自动压缩，直到 `/compact` 成功或 `/clear`。prompt-too-long 时的压缩失败仍然报错结束这一轮。
 - 工具结果只放必要的内容：Edit 只回一行和改动的行号范围（不再附带 `cat -n` 片段）；Read 一次最多返回 40 万字符，截断时写明最后显示的是哪一行。
 
@@ -393,7 +392,7 @@ flowchart TD
 
 这些是本项目自己的会话状态；模型请求使用网关登录，不读取其他 CLI 的凭据或对话历史。`--continue` 和 `--resume` 读取的是上述 JSONL。
 
-检查点只覆盖文件工具在修改前记录的文件。通过 `/rewind` 可选择恢复代码、恢复对话或两者同时恢复；Bash 的任意副作用需要用户自行处理或通过 hooks/验证命令控制。
+检查点只覆盖文件工具在修改前记录的文件。通过 `/rewind` 可选择恢复代码、恢复对话或两者同时恢复；Bash 的任意副作用需要用户自行处理或通过 hooks 控制。
 
 ## 10. UI 与权限边界
 
@@ -402,7 +401,7 @@ flowchart TD
 这意味着：
 
 - `Bash`、网络访问、文件写入和 MCP 工具默认可以立即执行。
-- 生产或共享环境应使用 hooks、隔离工作目录、版本控制和验证命令增加保护。
+- 生产或共享环境应使用 hooks、隔离工作目录和版本控制增加保护。
 - 网关认证只解决模型请求认证，不会限制模型可以调用的本地工具。
 
 ## 11. 目录与模块索引
@@ -413,7 +412,7 @@ flowchart TD
 | [`src/main.js`](src/main.js) | 参数解析、config 子命令、模式分流 |
 | [`src/config.js`](src/config.js) | 配置来源、provider、模型和限制 |
 | [`src/runtime.js`](src/runtime.js) | 依赖装配和 Agent 创建 |
-| [`src/agent.js`](src/agent.js) | 消息循环、工具调度、压缩、验证 |
+| [`src/agent.js`](src/agent.js) | 消息循环、工具调度、压缩 |
 | [`src/compaction.js`](src/compaction.js) | 压缩的提示词、替代对话的摘要消息、逐字保留的用户消息段 |
 | [`src/api.js`](src/api.js) | Anthropic SDK、SSE、重试、错误 |
 | [`src/ratelimit.js`](src/ratelimit.js) | 限流响应头解析、等待决策、墙上时钟休眠、提示文案 |

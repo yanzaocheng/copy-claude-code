@@ -16,7 +16,6 @@ const ZH = {
   CLAUDE_PRO_ATTACH: "设为 1（实验性）：终端里启动的会话也在控制台进程里运行，终端窗口只负责按键和画面（像 tmux）。所有会话共用一个进程，更新或改了源码时整体换新进程，终端自动重新接上",
   CLAUDE_PRO_BROWSER: "Browser 工具操作哪个浏览器：auto（默认，Edge、Chrome、Brave、Chromium 中第一个打开了远程调试的）、edge、chrome、brave、chromium、own（claude-pro 自己的 Chrome 配置，无需允许）、DevTools 地址，或 off（不提供 Browser 工具）",
   CLAUDE_PRO_PYTHON: "REPL 工具用的 Python（默认：Windows 上 python，其他系统 python3）",
-  CLAUDE_PRO_VERIFY_COMMAND: "agent 改完文件后运行的命令（如 npm test），失败会发回给它修",
 };
 const SCOPE_NAMES = { user: "用户（所有项目）", project: "项目（随仓库提交）", local: "项目本地（不提交）" };
 

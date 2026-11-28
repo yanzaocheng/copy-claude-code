@@ -392,7 +392,6 @@ export class Agent {
     this.hooks = hooks;
     this.tasks = tasks; // background tasks (sub-agents started with run_in_background)
     this.notifications = []; // {taskId, text} waiting to be shown to the model
-    this.editsThisRun = 0; // successful file edits since the last verification
     this.checkpoints = checkpoints; // snapshots of files before they are edited, per user prompt
     this.tools = tools;
     this.systemPrompt = systemPrompt; // string or () => string
@@ -742,8 +741,6 @@ export class Agent {
     }
     this.pushMessage({ role: 'user', content });
 
-    this.editsThisRun = 0;
-    let verifyRounds = 0;
     let stopHookRounds = 0;
     let continuations = 0;
     let silentEnds = 0;
@@ -809,20 +806,6 @@ export class Agent {
           this.io.notice?.('The model ended its turn without a reply; asking it to go on…');
           this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>Your previous response ended your turn without any text or tool call, so the user got no reply and cannot tell whether you are done. If the task is not finished, carry on with it; if it is, give the user your answer now.</system-reminder>' }] });
           continue;
-        }
-        const verify = this.config.verifyCommand;
-        if (verify && !this.isSubagent && this.editsThisRun > 0) {
-          this.editsThisRun = 0;
-          const v = await this.runVerify(verify, signal, { attempt: verifyRounds + 1 });
-          if (signal?.aborted) return tracedReturn(this.handleInterrupt(null));
-          if (!v.ok) {
-            if (verifyRounds < this.config.verifyMaxRounds) {
-              verifyRounds++;
-              this.pushMessage({ role: 'user', content: [{ type: 'text', text: `<system-reminder>You edited files, so the verification command \`${verify}\` was run automatically, and it failed (attempt ${verifyRounds} of ${this.config.verifyMaxRounds}). Fix the cause and do not stop until it passes; if the failure is unrelated to your change or cannot be fixed, explain why.\n\n${v.output}</system-reminder>` }] });
-              continue;
-            }
-            this.io.notice?.(`Verification still failing after ${verifyRounds} fix attempts: ${verify}`, 'warn');
-          }
         }
         if (this.hooks?.has('Stop') && !this.isSubagent && stopHookRounds < 3) {
           const h = await this.hooks.run('Stop', { stop_reason: stopReason }, { cwd: this.cwd, signal });
@@ -912,33 +895,6 @@ export class Agent {
         : `Auto-compaction failed (${err.message}); continuing without it.`, 'warn');
       return { failed: true };
     }
-  }
-
-  // Run the verification command in the project root with the Bash tool. Returns {ok, output}.
-  async runVerify(command, signal, { attempt = 1 } = {}) {
-    const bash = this.tools.find((t) => t.name === 'Bash');
-    if (!bash) return { ok: true, output: '' };
-    const verifyStartedAt = Date.now();
-    const tool = { name: 'Verify', summarize: () => command };
-    const input = { command, timeout: this.config.bashMaxTimeout };
-    const handle = this.io.toolStart?.({ id: `verify_${Date.now()}`, name: 'Verify', input }, tool, input, this) || {};
-    const ctx = { ...this.makeCtx(signal), cwd: this.projectRoot };
-    ctx.onProgress = (p, meta) => handle.progress?.(p, meta);
-    let result;
-    try {
-      result = await bash.call(input, ctx);
-    } catch (err) {
-      handle.done?.({ isError: true, content: 'Interrupted', interrupted: true });
-      const aborted = isAbort(err) || signal?.aborted;
-      this.trace?.verification({ turnId: this.traceTurnId, agent: this.name, depth: this.depth, command, attempt, ok: false, aborted, duration_ms: Date.now() - verifyStartedAt, error: aborted ? null : err });
-      if (aborted) return { ok: true, output: '' };
-      return { ok: false, output: `Error: ${err.message}` };
-    }
-    const output = typeof result.content === 'string' ? result.content : '';
-    const ok = !result.isError;
-    handle.done?.({ ...result, display: { summary: ok ? 'Verification passed' : undefined } });
-    this.trace?.verification({ turnId: this.traceTurnId, agent: this.name, depth: this.depth, command, attempt, ok, output, duration_ms: Date.now() - verifyStartedAt });
-    return { ok, output: output.length > 15_000 ? `${output.slice(0, 3000)}\n...\n${output.slice(-12_000)}` : output };
   }
 
   async callModel(signal) {
@@ -1170,7 +1126,6 @@ export class Agent {
         content = persistLargeOutput(this.projectRoot, tu.id, content);
         largeOutputPersisted = true;
       }
-      if (tool.editsFiles && !result.isError) this.editsThisRun++;
       return finish({
         block: { type: 'tool_result', tool_use_id: tu.id, content, ...(result.isError ? { is_error: true } : {}) },
         stop: !!result.stopTurn,

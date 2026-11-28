@@ -93,7 +93,6 @@ export const KNOWN_KEYS = {
 
   CLAUDE_PRO_BROWSER: 'The browser the Browser tool drives: auto (default: the first of Edge, Chrome, Brave, Chromium whose remote debugging is turned on, at edge://inspect/#remote-debugging and the like), edge, chrome, brave, chromium, own (claude-pro\'s own Chrome profile, nothing to allow), a DevTools address (ws://…, http://host:port, a port), or off (no Browser tool)',
   CLAUDE_PRO_PYTHON: 'The Python interpreter the REPL tool runs (default: python on Windows, python3 elsewhere, from PATH)',
-  CLAUDE_PRO_VERIFY_COMMAND: 'Command run after the agent edits files (e.g. "npm test"); failures are sent back to fix',
 };
 
 // Read from the process environment as the keys above are, but not offered as settings (the user's call, 2026-11-28:
@@ -383,7 +382,6 @@ export class Config {
     this.effortOverride = null; // set by /effort during a session
     this.effortBoost = null; // set by the model with the Effort tool, for the rest of the user's current request
     this.effortBoostKeepNext = false; // a restart continues the request: the next turn keeps the boost
-    this.verifyOverride = null; // set by /verify or --verify during a session
   }
 
   get gatewayUrl() { return normalizeGatewayUrl(this.env.CLAUDE_PRO_GATEWAY_URL); }
@@ -549,16 +547,6 @@ export class Config {
   // How deep sub-agents may nest: the main agent is depth 0; an agent below this depth gets the Task tool.
   get maxSubagentDepth() { return 2; }
 
-  // Verification after edits, only when asked for: the session's own (/verify, --verify) wins over the setting.
-  // With neither there is none. (Until 2026-11-11 the project's test or check script was found and run by itself:
-  // a step after every edit that nobody had asked for, minutes long where the tests are; how to verify is the
-  // model's choice, in proportion to the change.)
-  get verifyCommand() {
-    const v = this.verifyOverride ?? this.env.CLAUDE_PRO_VERIFY_COMMAND ?? '';
-    return v.trim() && v.trim() !== 'off' ? v.trim() : null;
-  }
-  // How many times a failing verify command is sent back before giving up.
-  get verifyMaxRounds() { return 3; }
   get autoMemoryEnabled() { return !/^(1|true|yes)$/i.test(this.env.CLAUDE_PRO_DISABLE_AUTO_MEMORY || ''); }
   get traceEnabled() {
     const value = this.env.CLAUDE_PRO_TRACE;
