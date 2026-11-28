@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { CONFIG_DIR, INSTALL_DIR, VERSION, APP_NAME } from '../config.js';
+import { readJson, writeJson } from '../utils/jsonfile.js';
 import { runSelfCheck, watchSource, reloadTiming, RESTART_EXIT_CODE, MAX_RESTARTS, RESTART_WINDOW_MS } from '../restart.js';
 import { installedByNpm, installedVersion, isNewer } from '../updater.js';
 import { listPeers } from '../peers.js';
@@ -28,13 +29,6 @@ export const hostTiming = { idleMs: 30 * 60_000, emptyQuietMs: 2000, recheckMs: 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
-function writeJson(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
 
 // The streams an App takes for its terminal: keys nobody types, and output nobody reads (HeadlessScreen draws
 // nothing anyway), as wide as the live view lays things out.
@@ -187,7 +181,7 @@ export class SessionHost {
       effortOverride: a.runtime?.config.effortOverride ?? null,
       used: a.inUse(),
     }));
-    try { writeJson(rosterFile(), { pid: process.pid, at: Date.now(), sessions }); } catch (e) { this.log(e, 'roster'); }
+    try { writeJson(rosterFile(), { pid: process.pid, at: Date.now(), sessions }, { mode: 0o600 }); } catch (e) { this.log(e, 'roster'); }
   }
 
   // At the start of the console: the sessions the console before it handed over, or else those it was running when
@@ -346,7 +340,7 @@ export class SessionHost {
       try { states.push(app.restartState(request, { counts: Boolean(own) })); } catch (e) { this.log(e, 'restart state'); }
     }
     try {
-      writeJson(handoffFile(), { at: now, states, restarts: [...this.restartTimes, now] });
+      writeJson(handoffFile(), { at: now, states, restarts: [...this.restartTimes, now] }, { mode: 0o600 });
     } catch (e) {
       this.restarting = false;
       this.requests.clear();

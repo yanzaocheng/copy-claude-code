@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeJson } from './utils/jsonfile.js';
 
 export const GATEWAY_PROVIDER = '7bit';
 
@@ -90,12 +91,8 @@ export function readConnections({ fresh = false } = {}) {
 }
 
 function writeConnections(all) {
-  const file = providersFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
   memo = null;
-  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeJson(providersFile(), all, { pretty: true, mode: 0o600 });
 }
 
 export function saveConnection(id, connection) {

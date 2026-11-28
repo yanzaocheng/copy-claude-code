@@ -9,6 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { CONFIG_DIR, VERSION, normalizeGatewayUrl } from '../config.js';
+import { writeJson } from '../utils/jsonfile.js';
 
 export const remoteFile = () => path.join(CONFIG_DIR, 'web-remote.json');
 export const MIN_PASSWORD = 10;
@@ -25,10 +26,7 @@ export function readRemote() {
 export function writeRemote(mutate) {
   const data = readRemote();
   mutate(data);
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const tmp = `${remoteFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, remoteFile());
+  writeJson(remoteFile(), data, { pretty: true, mode: 0o600 });
   return data;
 }
 

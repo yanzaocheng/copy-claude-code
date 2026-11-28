@@ -11,6 +11,7 @@ import { OutputDecoder } from '../utils/encoding.js';
 import { stripAnsi } from '../ui/ansi.js';
 import { childEnv, truncateOutput, saveFullOutput } from './bash.js';
 import { CONFIG_DIR } from '../config.js';
+import { writeFileAtomic } from '../utils/jsonfile.js';
 
 export const replLimits = { defaultTimeoutMs: 120_000, maxTimeoutMs: 600_000, outputChars: 20_000 };
 // A run's output kept in memory: past OUTPUT_MAX characters only the newest OUTPUT_KEEP stay, as in Bash.
@@ -186,12 +187,7 @@ function driverFile(lang) {
   const hash = crypto.createHash('sha256').update(driver).digest('hex').slice(0, 12);
   const dir = path.join(CONFIG_DIR, 'cache');
   const file = path.join(dir, `claude-pro-repl-${lang}-${hash}.${ext}`);
-  if (!fs.existsSync(file)) {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, driver);
-    fs.renameSync(tmp, file);
-  }
+  if (!fs.existsSync(file)) writeFileAtomic(file, driver);
   return file;
 }
 

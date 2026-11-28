@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { CONFIG_DIR } from './config.js';
 import { PROMPT_CODE_VERSION } from './prompts.js';
 import { processAlive } from './utils/shell.js';
+import { writeJson } from './utils/jsonfile.js';
 import { listPeers } from './peers.js';
 
 // The directory of a project's state (conversations, memory, checkpoints, traces): its path with every character
@@ -115,10 +116,7 @@ export function setArchived(ids, archived = true) {
     if (archived) data[id] = { at };
     else delete data[id];
   }
-  fs.mkdirSync(path.dirname(archivedFile()), { recursive: true });
-  const tmp = `${archivedFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, archivedFile());
+  writeJson(archivedFile(), data);
   return data;
 }
 
@@ -586,11 +584,8 @@ export class SessionStore {
       return { id: f.slice(0, -6), file, mtime: st.mtimeMs, title: e.title || '(no prompt)', count: e.count };
     }).filter((s) => s && s.count > 0).sort((a, b) => b.mtime - a.mtime);
     if (changed || Object.keys(index).length !== Object.keys(next).length) {
-      try { // whole or not at all: another window may list at the same time (a lost update is only a re-parse)
-        const tmp = `${indexFile}.${process.pid}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(next));
-        fs.renameSync(tmp, indexFile);
-      } catch { /* parsed again next time */ }
+      // whole or not at all: another window may list at the same time (a lost update is only a re-parse)
+      try { writeJson(indexFile, next); } catch { /* parsed again next time */ }
     }
     return sessions;
   }

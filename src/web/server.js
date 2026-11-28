@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from '../utils/proc.js';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, VERSION, readGatewayLogin } from '../config.js';
+import { writeJson } from '../utils/jsonfile.js';
 import { machineName } from '../peers.js';
 import { autostartStatus, setAutostart } from './autostart.js';
 
@@ -441,10 +442,7 @@ async function serve() {
   if (!bound) await listen(0);
   port = server.address().port;
   const state = { pid: process.pid, port, token, version: VERSION, code, startedAt: Date.now() };
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const tmp = `${stateFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-  fs.renameSync(tmp, stateFile());
+  writeJson(stateFile(), state, { mode: 0o600 });
 
   syncTunnel();
   setInterval(syncTunnel, 3000).unref();

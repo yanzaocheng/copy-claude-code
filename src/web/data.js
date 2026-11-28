@@ -15,6 +15,7 @@ import { costOf } from '../pricing.js';
 import { stripAnsi } from '../ui/ansi.js';
 import { ripgrepPath } from '../utils/shell.js';
 import { spawn } from '../utils/proc.js';
+import { writeJson } from '../utils/jsonfile.js';
 
 export const projectsRoot = () => path.join(CONFIG_DIR, 'projects');
 export const trashRoot = () => path.join(CONFIG_DIR, 'trash', 'sessions');
@@ -107,12 +108,7 @@ let saving = null;
 function saveSummaries() {
   saving ??= setTimeout(() => {
     saving = null;
-    try {
-      fs.mkdirSync(path.dirname(cacheFile()), { recursive: true });
-      const tmp = `${cacheFile()}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(summaries)));
-      fs.renameSync(tmp, cacheFile());
-    } catch { /* read again next time */ }
+    try { writeJson(cacheFile(), Object.fromEntries(summaries)); } catch { /* read again next time */ }
   }, 15_000);
   saving.unref?.();
 }

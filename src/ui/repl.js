@@ -23,6 +23,7 @@ import { TOPIC_TITLE_SYSTEM, topicTitlePrompt } from '../prompts.js';
 import { buildCommands } from '../commands.js';
 import { canRestart } from '../restart.js';
 import { resolvePath, displayPath } from '../utils/paths.js';
+import { writeFileAtomic } from '../utils/jsonfile.js';
 import { ripgrepPath } from '../utils/shell.js';
 import { describePause, formatClock, humanDuration, resumeText, shouldAnnounce } from '../ratelimit.js';
 import { shutdownBackgroundShells, releaseBackgroundShells } from '../tools/bash.js';
@@ -88,11 +89,8 @@ function pruneHistory(entries) {
     count.set(entries[i].project, n + 1);
     keep.push(entries[i]);
   }
-  try { // whole or not at all; an entry another window adds meanwhile may be lost, which costs an up-arrow
-    const tmp = `${HISTORY_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, keep.reverse().map((e) => JSON.stringify(e)).join('\n') + '\n');
-    fs.renameSync(tmp, HISTORY_FILE);
-  } catch { /* pruned another time */ }
+  // whole or not at all; an entry another window adds meanwhile may be lost, which costs an up-arrow
+  try { writeFileAtomic(HISTORY_FILE, keep.reverse().map((e) => JSON.stringify(e)).join('\n') + '\n'); } catch { /* pruned another time */ }
 }
 
 function appendHistory(cwd, text, parts = null) {

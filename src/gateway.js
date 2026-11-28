@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { writeJson } from './utils/jsonfile.js';
 import { CONFIG_DIR, GATEWAY_DEFAULT_URL, normalizeGatewayUrl, noteServedModels, readGatewayLogin, forgetGatewayLogin } from './config.js';
 
 export { GATEWAY_DEFAULT_URL, normalizeGatewayUrl };
@@ -22,12 +23,8 @@ export const gatewayLogin = (url) => readGatewayLogin(url);
 export const gatewayKeyPage = (url) => `${normalizeGatewayUrl(url)}/user#keys`;
 
 export function saveGatewayLogin(login) {
-  const file = gatewayLoginFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
   forgetGatewayLogin();
-  fs.writeFileSync(tmp, JSON.stringify({ ...login, url: normalizeGatewayUrl(login.url), savedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeJson(gatewayLoginFile(), { ...login, url: normalizeGatewayUrl(login.url), savedAt: new Date().toISOString() }, { pretty: true, mode: 0o600 });
 }
 
 export function clearGatewayLogin() {
@@ -76,10 +73,7 @@ function keepListOnDisk(login, list) {
   try {
     const all = readListFile();
     all[diskKey(login)] = { at: Date.now(), list };
-    fs.mkdirSync(path.dirname(listFile()), { recursive: true });
-    const tmp = `${listFile()}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(all));
-    fs.renameSync(tmp, listFile());
+    writeJson(listFile(), all);
   } catch { /* kept in memory still */ }
 }
 

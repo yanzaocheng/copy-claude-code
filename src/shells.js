@@ -23,6 +23,7 @@ import { spawn, spawnSync } from './utils/proc.js';
 import { CONFIG_DIR } from './config.js';
 import { spawnShell, findPs, parsePsRows, msysTree, killTree, killTreeSync, processAlive } from './utils/shell.js';
 import { OutputDecoder } from './utils/encoding.js';
+import { writeJson } from './utils/jsonfile.js';
 import { stripAnsi } from './ui/ansi.js';
 
 const isWin = process.platform === 'win32';
@@ -47,11 +48,7 @@ const ownedBy = (rec, owner) => !owner || !rec.owner || rec.owner === owner;
 
 function save(rec) {
   try {
-    fs.mkdirSync(shellsDir(), { recursive: true });
-    const file = fileOf(rec.uid, 'json');
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(rec));
-    fs.renameSync(tmp, file);
+    writeJson(fileOf(rec.uid, 'json'), rec);
   } catch { /* the shell runs all the same; only taking it up after a restart needs this */ }
 }
 

@@ -12,6 +12,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { CONFIG_DIR } from './config.js';
 import { processAlive as alive } from './utils/shell.js';
+import { writeFileAtomic } from './utils/jsonfile.js';
 
 export const PEERS_DIR = path.join(CONFIG_DIR, 'peers');
 const MAX_BODY = 2_000_000;
@@ -122,9 +123,7 @@ export class PeerNode {
     const json = JSON.stringify(data);
     if (json === this.written) return;
     // whole or not at all: the other sessions read these files at any time (listPeers)
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, json, { mode: 0o600 }); // (its token lets whoever reads it send this session tasks)
-    fs.renameSync(tmp, this.file);
+    writeFileAtomic(this.file, json, { mode: 0o600 }); // (its token lets whoever reads it send this session tasks)
     this.written = json;
   }
 

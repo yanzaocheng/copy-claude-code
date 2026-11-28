@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from '../utils/proc.js';
+import { readJson, writeJson } from '../utils/jsonfile.js';
 import {
   CONFIG_DIR, INSTALL_DIR, SOURCE_CHECKOUT, VERSION, BASIC_SETTINGS, KNOWN_KEYS, loadConfig, settingsFiles,
   writeConfigSetting, unsetConfigSetting, rememberChoice, updateSettingsFile, applyRememberedChoices, pickedModels, savePickedModels,
@@ -90,10 +91,7 @@ function addedWorkspaces() {
   return Array.isArray(list) ? list.filter((w) => typeof w?.cwd === 'string' && path.isAbsolute(w.cwd)) : [];
 }
 function saveWorkspaces(dirs) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const tmp = `${workspacesFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ dirs }, null, 2));
-  fs.renameSync(tmp, workspacesFile());
+  writeJson(workspacesFile(), { dirs }, { pretty: true });
   return dirs;
 }
 function addWorkspace(body) {
@@ -318,10 +316,6 @@ function rememberedChoice() {
 
 // ---------------------------------------------------------------- settings
 
-function readJsonFile(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
-}
-
 // Every setting with its value in effect, where that comes from, and what each settings file holds. `project`: the
 // directory whose project settings count (default: none, the user's own).
 // 我的电脑: this computer, the computers paired with it (devices.js), and which of them have sessions connected now
@@ -369,7 +363,7 @@ function settingsView(project) {
   const all = settingsFiles(cwd);
   // without a project, only the user's file (the home directory's "project" settings would be the same file)
   const files = cwd === home ? { user: all.user } : all;
-  const perFile = Object.fromEntries(Object.entries(files).map(([scope, file]) => [scope, { file, json: readJsonFile(file) }]));
+  const perFile = Object.fromEntries(Object.entries(files).map(([scope, file]) => [scope, { file, json: readJson(file) }]));
   const inFile = (json, key) => {
     if (!json) return undefined;
     if (Object.hasOwn(BASIC_SETTINGS, key)) return json[key] ?? (BASIC_SETTINGS[key].legacy ? json.env?.[BASIC_SETTINGS[key].legacy] : undefined);
@@ -583,13 +577,13 @@ function extensionsView(project) {
   const mcp = [];
   for (const [scope, file] of [...Object.entries(files), ['.mcp.json', path.join(cwd, '.mcp.json')]]) {
     if (scope !== 'user' && cwd === home) continue;
-    const json = readJsonFile(file);
+    const json = readJson(file);
     for (const [name, spec] of Object.entries(json?.mcpServers || {})) mcp.push({ name, scope, file, spec: redactSpec(spec) });
   }
   const hooks = [];
   for (const [scope, file] of Object.entries(files)) {
     if (scope !== 'user' && cwd === home) continue;
-    const json = readJsonFile(file);
+    const json = readJson(file);
     for (const [event, entries] of Object.entries(json?.hooks || {})) hooks.push({ event, scope, file, entries });
   }
   const scopeOf = (source) => (typeof source === 'string' && inside(path.resolve(source), CONFIG_DIR) ? 'user' : source === 'built-in' ? 'built-in' : 'project');

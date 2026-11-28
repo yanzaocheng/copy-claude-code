@@ -16,6 +16,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { normalizeTtl } from './cache.js';
+import { writeJson } from './utils/jsonfile.js';
 import { GATEWAY_PROVIDER, splitModelRef, providerModel, providerInfo, normalizeBaseUrl, connectedProviders, readConnections, knownModel } from './providers.js';
 
 export const INSTALL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,11 +58,7 @@ export function readGatewayLogin(url) {
     // saved with the old address: the file says the new one from now on (what reads it raw sees it too)
     if (data?.url && normalizeGatewayUrl(data.url) !== String(data.url).trim().replace(/\/+$/, '')) {
       data = { ...data, url: normalizeGatewayUrl(data.url) };
-      try {
-        const tmp = `${file}.${process.pid}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-        fs.renameSync(tmp, file);
-      } catch { /* read as the new one all the same */ }
+      try { writeJson(file, data, { pretty: true, mode: 0o600 }); } catch { /* read as the new one all the same */ }
     }
     gatewayMemo = { at: Date.now(), data };
   }
@@ -253,10 +250,7 @@ export function trustProject(cwd, hash) {
   if (hash && hash !== risk.hash) return false;
   const data = readTrust();
   data[projectKey(cwd)] = { hash: risk.hash, at: Date.now() };
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const tmp = `${trustFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, trustFile());
+  writeJson(trustFile(), data, { pretty: true });
   return true;
 }
 
@@ -264,9 +258,7 @@ export function untrustProject(cwd) {
   const data = readTrust();
   if (!data[projectKey(cwd)]) return;
   delete data[projectKey(cwd)];
-  const tmp = `${trustFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, trustFile());
+  writeJson(trustFile(), data, { pretty: true });
 }
 
 export function loadConfig({ cwd = process.cwd(), flags = {} } = {}) {
@@ -361,12 +353,7 @@ export function noteServedModels(url, models) {
   // (written only when the list changed: it comes again every 10 minutes)
   if (!Object.keys(windows).length || JSON.stringify(kept[url]) === JSON.stringify(windows)) return;
   kept[url] = windows;
-  try {
-    fs.mkdirSync(path.dirname(servedFile()), { recursive: true });
-    const tmp = `${servedFile()}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(kept));
-    fs.renameSync(tmp, servedFile());
-  } catch { /* kept in memory only */ }
+  try { writeJson(servedFile(), kept); } catch { /* kept in memory only */ }
 }
 const servedWindow = (url, id) => { readServed(); return servedWindows.get(`${url}\n${id}`); };
 
@@ -595,10 +582,7 @@ export function pickedModels() {
 }
 export function savePickedModels(models) {
   const list = [...new Set((Array.isArray(models) ? models : []).filter((m) => typeof m === 'string' && /^[^\s\x00-\x1f]{1,200}$/.test(m)))].slice(0, 500);
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const tmp = `${pickedFile()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ models: list }, null, 2));
-  fs.renameSync(tmp, pickedFile());
+  writeJson(pickedFile(), { models: list }, { pretty: true });
   return list;
 }
 

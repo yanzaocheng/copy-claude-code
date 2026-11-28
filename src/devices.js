@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { CONFIG_DIR } from './config.js';
+import { writeJson } from './utils/jsonfile.js';
 
 const identityFile = () => path.join(CONFIG_DIR, 'device.json');
 const extraKeyFile = () => path.join(CONFIG_DIR, 'device-x25519.json'); // (the X25519 key of an identity made before it had one)
@@ -24,12 +25,7 @@ export const MODES = ['run', 'ask'];
 
 export const idOf = (key) => crypto.createHash('sha256').update(Buffer.from(String(key), 'base64url')).digest('base64url').slice(0, 22);
 
-function writeFile(file, data, mode = 0o600) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode });
-  fs.renameSync(tmp, file);
-}
+const writeFile = (file, data) => writeJson(file, data, { pretty: true, mode: 0o600 });
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
