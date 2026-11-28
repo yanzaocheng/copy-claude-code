@@ -104,7 +104,7 @@ export const remoteMethods = {
           busy: this.isTurnRunning(), name: this.peerLabel(), title: this.sessionLabel() || path.basename(this.cwd),
           cwd: (this.agent?.cwd || this.cwd).replace(/\\/g, '/'), model: modelInfo(this.config).model, machine: machineName(this.config.env),
         }),
-        message: (frame) => (this.moving || this.exiting ? false : this.onRelayMessage(frame)),
+        message: (frame) => (this.exiting ? false : this.onRelayMessage(frame)),
         changed: () => {
           this.screen.schedule();
           if (remote.online && Date.now() - this.remotePeersAt > 10_000) this.refreshRemotePeers();
@@ -404,7 +404,6 @@ export const remoteMethods = {
     if (!Object.hasOwn(handlers, type)) throw new Error(`Unknown command: ${type}`);
     if (['send', 'interrupt', 'dialog', 'end'].includes(type)) {
       if (this.exiting) throw new Error('The session is ending.');
-      if (this.moving) throw new Error('The session is moving into the web console; try again.');
     }
     return handlers[type](body);
   },

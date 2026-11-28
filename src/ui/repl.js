@@ -252,10 +252,8 @@ export class App {
       ],
       status: () => this.liveStatus(),
     });
-    // run by the web console (a 后台会话): only the console shows it, and ends it. `legacyHidden`: one an older version
-    // of the console started in a hidden window, a process of its own: it moves into the console's (maybeMoveIntoConsole)
-    this.legacyHidden = !host && /^(1|true|yes)$/i.test(process.env.CLAUDE_PRO_BACKGROUND || '');
-    this.hidden = Boolean(host) || this.legacyHidden;
+    // run by the web console (a 后台会话): only the console shows it, and ends it
+    this.hidden = Boolean(host);
     this.remoteMuted = 0; // > 0 while printing something the page is told about in its own terms
     this.remoteDialogs = 0;
     this.remoteStarting = null;
@@ -410,11 +408,6 @@ export class App {
       Promise.resolve(this.commands.get('connect').run('')).catch((e) => this.logError(e)).finally(() => this.screen.schedule());
     }
     this.startSourceWatch();
-    if (this.legacyHidden && !this.selfCheck) {
-      this.moveTimer = setInterval(() => this.maybeMoveIntoConsole(), 60_000);
-      this.moveTimer.unref?.();
-      setTimeout(() => this.maybeMoveIntoConsole(), 5000).unref?.();
-    }
     if (!this.driven) {
       // Updates are deliberately manual: /update checks npm and installs the selected release.
       // Do not query the registry or install/restart a running session in the background.
@@ -525,7 +518,6 @@ export class App {
       clearTimeout(this.reloadTimer);
       this.sourceWatch?.close();
       clearTimeout(this.updateRetry);
-      clearInterval(this.moveTimer);
       this.closeRuntime(this.runtime, { restart });
       this.peers?.close();
       this.liveFeed?.close();
@@ -649,7 +641,7 @@ export class App {
   }
 
   onKey(str, key) {
-    if (this.exiting || this.moving) return;
+    if (this.exiting) return;
     // Terminals paste (ctrl+v in Windows Terminal and VS Code) as bracketed paste: readline reports paste-start/end
     // and emits the text as ordinary keys between them. That text goes in at once. A paste with no text is what a
     // terminal sends for an image on the clipboard, which only the system clipboard has (alt+v reads it on demand).

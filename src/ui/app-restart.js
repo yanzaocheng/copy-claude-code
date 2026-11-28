@@ -174,31 +174,6 @@ export const restartMethods = {
     };
   },
 
-  // A session of an older version that the console started in a hidden window, a process (and a supervisor) of its
-  // own: once it is idle the console takes it up in its own process (see web/host.js), with the same id and the state
-  // a restart carries over, and this process ends (exit code 0: the supervisor does not start it again).
-  async maybeMoveIntoConsole() {
-    if (!this.legacyHidden || this.moving || this.exiting || !this.runtime || this.peerMessages || this.working() || this.restartRequest || this.reloading || this.updating) return;
-    this.moving = true;
-    try {
-      const { adoptIntoConsole } = await import('../web/server.js');
-      if (this.exiting || this.working() || this.restartRequest || this.reloading || this.updating) return;
-      if (!this.flushUnsavedConversation()) return;
-      const state = this.restartState({ reason: 'moved into the web console' }, { counts: false });
-      const r = await adoptIntoConsole(state);
-      if (!r?.ok) { this.moveRefused = r?.error || 'refused'; return; }
-      // the console's session has this one's id now, and its peer file: closed here without removing it
-      try { this.peers?.server?.close(); } catch { /* gone */ }
-      this.peers = null;
-      this.exit(0, { restart: true }); // (the gateway's remote page, if any, goes on with the console's session)
-    } catch (e) {
-      this.moveRefused = e.message; // tried again in a minute
-    } finally {
-      this.moving = false;
-      if (!this.exiting && this.sourceChanged) this.maybeAutoReload().catch((e) => this.logError(e));
-    }
-  },
-
   // /cd: the session goes on in `dir` (an existing directory). It restarts there, so that everything that belongs to
   // a project is that directory's: its settings and CLAUDE.md, its memory, the system prompt's directory and git
   // state, the @ file index, the input history and where the conversation is kept. The conversation, the remote
@@ -297,7 +272,7 @@ export const restartMethods = {
 
   async maybeAutoReload() {
     if (this.host) { this.host.check(); return; } // all the console's sessions restart together, once all are idle
-    if (!this.sourceChanged || this.updating || this.reloading || this.isTurnRunning() || this.exiting || this.moving || this.restartRequest || this.dialogs.length || this.queue.length) return;
+    if (!this.sourceChanged || this.updating || this.reloading || this.isTurnRunning() || this.exiting || this.restartRequest || this.dialogs.length || this.queue.length) return;
     if (this.skipAutoReload) { this.skipAutoReload = false; return; } // the user just interrupted: not now
     if (this.restartBlockers().length) return; // looked at again whenever the program is next idle
     clearTimeout(this.reloadTimer);

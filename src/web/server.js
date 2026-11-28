@@ -310,16 +310,6 @@ async function serve() {
       if (url.pathname === '/api/ping') return send(res, 200, { ok: true, version: VERSION, code, pid: process.pid, machine: machineName(), repo: REPO, remote, hosted: host ? host.size + host.launching + (host.recovering ? 1 : 0) : 0, pending: host?.pendingUpdate() || null });
       // a newer console was started (ensureWebServer): this one gives way once its sessions are idle
       if (url.pathname === '/api/handover' && req.method === 'POST') { host?.requestHandover(); return send(res, 200, { ok: true }); }
-      // a session an older version started in a hidden window moves in (App.maybeMoveIntoConsole): the state it leaves
-      if (url.pathname === '/api/adopt' && req.method === 'POST') {
-        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
-        const state = (await readBody(req))?.state;
-        if (!host || !state || typeof state.cwd !== 'string' || !fs.existsSync(state.cwd)) return send(res, 400, { error: 'no state' });
-        if ([...host.apps].some((a) => a.store?.id === state.sessionId)) return send(res, 409, { error: 'running here already' });
-        const app = await host.launch({ cwd: state.cwd, restart: state });
-        if (app.exiting) return send(res, 500, { error: 'it did not start' });
-        return send(res, 200, { ok: true, peerId: app.peers?.id || null });
-      }
       // 远程访问's own settings: on or off, the password, the devices logged in, the recent logins
       if (url.pathname === '/api/remote' && req.method === 'GET') return send(res, 200, remoteView());
       // 开机自动启动 (on the 远程访问 page): the console started at log-in
@@ -553,7 +543,6 @@ export async function ensureWebServer() {
 async function startConsole() {
   const env = { ...process.env, FORCE_COLOR: '1' }; // the tool headers it renders keep their colours for the page
   delete env.NO_COLOR;
-  delete env.CLAUDE_PRO_BACKGROUND; // (the server is no session: a 后台会话 that starts it must not pass that on)
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--serve'], { detached: true, stdio: 'ignore', windowsHide: true, env });
   child.on('error', () => {});
   child.unref();
@@ -565,21 +554,6 @@ async function startConsole() {
     if (state?.pid === child.pid && (alive = await ping(state))) return alive;
     if (Date.now() > until) throw new Error('the web console did not start (see whether port 7878 or the config directory is usable)');
   }
-}
-
-// A session of an older version, in a hidden window, moves into the console's process: the console (started if need
-// be) takes it up from `state` (what a restart carries over). Resolves {ok, peerId} or {ok: false, error}.
-export async function adoptIntoConsole(state) {
-  const { port } = await ensureWebServer();
-  const token = readState()?.token;
-  const res = await fetch(`http://127.0.0.1:${port}/api/adopt`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ state }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  const body = await res.json().catch(() => ({}));
-  return res.ok ? body : { ok: false, error: body.error || `HTTP ${res.status}` };
 }
 
 // The page in the user's browser.

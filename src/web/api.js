@@ -690,7 +690,6 @@ function launchTerminal(cwd, args, title) {
   if (!isWin) return { opened: false, command };
   const wt = windowsTerminal();
   const env = { ...process.env };
-  delete env.CLAUDE_PRO_BACKGROUND; // (inherited when a session of an older version, in a hidden window, started this server)
   const child = wt
     ? spawn(wt, ['-w', '0', 'new-tab', '-d', cwd, '--title', String(title || 'claude-pro').replace(/;/g, ',').slice(0, 40), process.execPath, bin, ...args], { detached: true, stdio: 'ignore', windowsHide: false, env })
     : spawn('cmd.exe', ['/c', 'start', '""', '/D', `"${cwd}"`, `"${process.execPath}"`, `"${bin}"`, ...args], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env });

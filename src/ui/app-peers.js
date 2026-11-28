@@ -30,23 +30,6 @@ export const peerMethods = {
         getStatus: () => this.liveStatus(),
         live: { feed: this.liveFeed, command: (type, body) => this.pageCommand(type, body), image: (n) => this.liveImage(n) },
       });
-      if (this.legacyHidden) {
-        const handle = peer.handle.bind(peer);
-        peer.handle = (req, res) => {
-          if (req.method === 'POST' && req.url === '/message' && req.headers.authorization === `Bearer ${peer.token}`) {
-            // PeerNode acknowledges before calling onMessage. Refuse at the endpoint, and do not move while an
-            // already accepted request is still uploading its message.
-            if (this.moving || this.exiting) {
-              res.writeHead(503, { 'content-type': 'application/json' });
-              res.end(JSON.stringify({ error: 'Session is moving or ending; try again.' }));
-              return;
-            }
-            this.peerMessages = (this.peerMessages || 0) + 1;
-            res.once('close', () => { this.peerMessages--; });
-          }
-          handle(req, res);
-        };
-      }
       await peer.start();
       if (this.exiting) peer.close();
       else this.peers = peer;
