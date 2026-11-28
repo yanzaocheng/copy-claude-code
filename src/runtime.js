@@ -140,6 +140,9 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
     // The main agent is depth 0; an agent below the nesting limit may start sub-agents itself.
     const depth = (ctx.depth ?? ctx.agent?.depth ?? 0) + 1;
     const subTools = toolsForSubagent(runtime.tools, def, { allowTask: depth < config.maxSubagentDepth });
+    // (git is asked without blocking: in the web console's process, the other sessions would wait for it)
+    const snapshotKey = path.resolve(ctx.cwd);
+    if (!snapshots.has(snapshotKey)) { const s = await takeEnvSnapshotAsync(snapshotKey); if (!snapshots.has(snapshotKey)) snapshots.set(snapshotKey, s); }
     const sub = new Agent({
       config,
       checkpoints,

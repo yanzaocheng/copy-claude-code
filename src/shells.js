@@ -21,7 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from './utils/proc.js';
 import { CONFIG_DIR } from './config.js';
-import { spawnShell, findPs, parsePsRows, msysTree, killTree, killTreeSync, processAlive } from './utils/shell.js';
+import { spawnShell, findPs, parsePsRows, msysTree, killTree, killTreeSync, processAlive, runAsync } from './utils/shell.js';
 import { OutputDecoder } from './utils/encoding.js';
 import { writeJson } from './utils/jsonfile.js';
 import { stripAnsi } from './ui/ansi.js';
@@ -96,6 +96,9 @@ function startKey(pid) {
 }
 
 let psRows = null;
+// MSYS's process list (`ps -W`), null when there is none; the last one is used for 2 seconds. msysRows blocks (for
+// the exit, after which nothing would finish a kill); msysRowsAsync does not (the web console's process runs every
+// session: `ps -W` takes up to seconds, and all of them would stop for it).
 function msysRows() {
   if (psRows && Date.now() - psRows.at < 2000) return psRows.rows;
   const ps = findPs();
@@ -109,16 +112,24 @@ function msysRows() {
   psRows = { at: Date.now(), rows };
   return rows;
 }
+async function msysRowsAsync() {
+  if (psRows && Date.now() - psRows.at < 2000) return psRows.rows;
+  const ps = findPs();
+  const r = ps ? await runAsync(ps, ['-W'], { timeout: 5000 }) : null;
+  const rows = r?.code === 0 ? parsePsRows(r.out) : null;
+  psRows = { at: Date.now(), rows };
+  return rows;
+}
 
 // Windows: the shell's MSYS id (it writes it at its start) and the Windows id of that process, once known.
-function learnMsys(rec) {
+function learnMsys(rec, rows) {
   if (!isWin || rec.kind !== 'bash' || (rec.msysPid && rec.msysWinpid)) return;
   if (!rec.msysPid) {
     const n = parseInt(String(readFile(fileOf(rec.uid, 'pid')) || ''), 10);
     if (Number.isFinite(n)) rec.msysPid = n;
   }
   if (rec.msysPid && !rec.msysWinpid) {
-    const row = msysRows()?.find((r) => r.pid === rec.msysPid);
+    const row = rows?.find((r) => r.pid === rec.msysPid);
     if (row) rec.msysWinpid = row.winpid;
   }
 }
@@ -205,10 +216,10 @@ function refresh(rec) {
 
 // The processes of a recorded shell, killed: on Windows everything MSYS says is under it or in its group, with its
 // launcher (only while the shell is known to be the same process); elsewhere its process group.
-function treeOf(rec) {
+// `rows`: MSYS's process list (msysRows).
+function treeOf(rec, rows) {
   if (!isWin) return null;
-  learnMsys(rec);
-  const rows = msysRows();
+  learnMsys(rec, rows);
   const pids = new Set();
   const own = rows && rec.msysPid ? rows.find((r) => r.pid === rec.msysPid) : null;
   const same = own && (!rec.msysWinpid || own.winpid === rec.msysWinpid);
@@ -219,7 +230,7 @@ function treeOf(rec) {
 
 function killRecordedSync(rec) {
   if (isWin) {
-    const pids = treeOf(rec);
+    const pids = treeOf(rec, msysRows());
     if (!pids.length) return;
     const args = ['/F', '/T'];
     for (const pid of pids) args.push('/PID', String(pid));
@@ -229,18 +240,13 @@ function killRecordedSync(rec) {
   if (stillRunning(rec)) { try { process.kill(-rec.pid, 'SIGKILL'); } catch { /* gone */ } }
 }
 
-function killRecorded(rec) {
-  if (!isWin) { killRecordedSync(rec); return Promise.resolve(); }
-  const pids = treeOf(rec);
-  if (!pids.length) return Promise.resolve();
+async function killRecorded(rec) {
+  if (!isWin) { killRecordedSync(rec); return; }
+  const pids = treeOf(rec, await msysRowsAsync());
+  if (!pids.length) return;
   const args = ['/F', '/T'];
   for (const pid of pids) args.push('/PID', String(pid));
-  return new Promise((resolve) => {
-    let child;
-    try { child = spawn('taskkill', args, { windowsHide: true, stdio: 'ignore' }); } catch { resolve(); return; }
-    child.on('error', () => resolve());
-    child.on('close', () => resolve());
-  });
+  await runAsync('taskkill', args, { timeout: 10_000 });
 }
 
 // ---------------------------------------------------------------- the shells of this process
@@ -351,15 +357,20 @@ export async function killShell(id, owner) {
 }
 
 // The session ends (every session of the process when `owner` is not given): its shells are killed, their files go.
-export function endShells(owner) {
+// `sync`: done before it returns, for a process that exits next; else without blocking (the web console's process
+// goes on, with its other sessions), the files removed once the kill is done.
+export function endShells(owner, { sync = true } = {}) {
   for (const [uid, s] of shells) {
     if (!ownedBy(s.rec, owner)) continue;
-    if (s.rec.status === 'running') {
+    shells.delete(uid);
+    if (s.rec.status !== 'running') { removeFiles(uid); continue; }
+    if (sync) {
       if (s.child) killTreeSync(s.child, { orphans: true });
       else killRecordedSync(s.rec);
+      removeFiles(uid);
+    } else {
+      (s.child ? killTree(s.child, { orphans: true }) : killRecorded(s.rec)).catch(() => {}).finally(() => removeFiles(uid));
     }
-    shells.delete(uid);
-    removeFiles(uid);
   }
 }
 

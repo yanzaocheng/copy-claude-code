@@ -337,11 +337,12 @@ class Interpreter {
 // sessions in one process, and each has its own interpreters.
 const interpreters = new Map();
 
-// The session `owner` ends (all of them when not given: the program is exiting).
-export function shutdownInterpreters(owner) {
+// The session `owner` ends (all of them when not given: the program is exiting). `sync`: killed before it returns,
+// for a process that exits next (not in the web console's process, which goes on with its other sessions).
+export function shutdownInterpreters(owner, { sync = true } = {}) {
   for (const [key, i] of interpreters) {
     if (owner && !key.startsWith(`${owner} `)) continue;
-    i.kill(true);
+    i.kill(sync);
     interpreters.delete(key);
   }
 }

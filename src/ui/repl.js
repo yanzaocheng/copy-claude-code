@@ -492,17 +492,19 @@ export class App {
   // `restart`: the session goes on in a next process (a restart, the web console taking up new code, a /cd, the move
   // into the console): its background shells keep running for it to take up (shells.js); else they end with it.
   closeRuntime(runtime, { restart = false } = {}) {
-    // In the console process, no owner means there is nothing to clean up, not every session.
+    // In the console process, no owner means there is nothing to clean up, not every session. And there nothing
+    // blocks: the process goes on with the other sessions (a supervised session kills before it exits).
     const owner = this.host ? runtime?.config?.owner : undefined;
+    const sync = !this.host;
     if (!this.host || owner) {
       if (restart && this.store?.id) releaseBackgroundShells(owner, this.store.id);
-      else shutdownBackgroundShells(owner);
-      shutdownInterpreters(owner);
+      else shutdownBackgroundShells(owner, { sync });
+      shutdownInterpreters(owner, { sync });
     }
     clearTimeout(this.adoptTimer);
     if (this.host && owner) closeBrowserSession(owner);
     runtime?.tasks?.killAll();
-    runtime?.mcp?.close();
+    runtime?.mcp?.close({ sync });
     runtime?.releaseSession?.();
   }
 

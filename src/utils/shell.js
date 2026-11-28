@@ -167,7 +167,7 @@ export function runText(cmd, args, { cwd, timeout = 5000, maxChars = 1024 * 1024
 }
 
 // A command's exit code and output, without blocking the event loop. Never rejects.
-function runAsync(cmd, args, { timeout = 5000 } = {}) {
+export function runAsync(cmd, args, { timeout = 5000 } = {}) {
   return new Promise((resolve) => {
     let out = '';
     let child;

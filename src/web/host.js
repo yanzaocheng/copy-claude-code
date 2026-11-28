@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { PassThrough, Writable } from 'node:stream';
 import { CONFIG_DIR, INSTALL_DIR, VERSION, APP_NAME } from '../config.js';
 import { readJson, writeJson } from '../utils/jsonfile.js';
@@ -25,7 +26,7 @@ import { sweepShells } from '../shells.js';
 export const rosterFile = () => path.join(CONFIG_DIR, 'web-running.json');
 export const handoffFile = () => path.join(CONFIG_DIR, 'web-handoff.json');
 const errorLog = () => path.join(CONFIG_DIR, 'web-errors.log');
-export const hostTiming = { idleMs: 30 * 60_000, emptyQuietMs: 2000, recheckMs: 5000, handoffMaxAgeMs: 10 * 60_000, startMs: 20_000 };
+export const hostTiming = { lagMs: 1000, idleMs: 30 * 60_000, emptyQuietMs: 2000, recheckMs: 5000, handoffMaxAgeMs: 10 * 60_000, startMs: 20_000 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -64,6 +65,13 @@ export class SessionHost {
     this.idleSince = new Map(); // app -> since when nothing has gone on in it and no page has watched it
     this.reapTimer = setInterval(() => { this.reap(); sweepShells().catch((e) => this.log(e, 'sweep')); }, 60_000);
     this.reapTimer.unref();
+    // One event loop for every session and the page: whatever blocks it stops them all. How long it was blocked is
+    // looked at once a minute and logged when it was long (lagMs), so that such a stop is not a mystery.
+    this.lag = monitorEventLoopDelay({ resolution: 20 });
+    this.lag.enable();
+    this.lagTimer = setInterval(() => this.checkLag(), 60_000);
+    this.lagTimer.unref();
+    this.unexpectedSaid = new Map(); // message -> when the sessions were last told of an error nothing caught
   }
 
   get size() { return this.apps.size; }
@@ -87,6 +95,27 @@ export class SessionHost {
       try { if (fs.statSync(file).size > 2 * 1024 * 1024) { const old = fs.readFileSync(file); fs.writeFileSync(file, old.subarray(old.indexOf(10, old.length >> 1) + 1)); } } catch { /* none yet */ }
       fs.appendFileSync(file, `${new Date().toISOString()} ${what}${what ? ': ' : ''}${e?.stack || e}\n`);
     } catch { /* nowhere to say it */ }
+  }
+
+  checkLag() {
+    const max = this.lag.max / 1e6;
+    if (max >= hostTiming.lagMs) this.log(`the event loop was blocked for ${Math.round(max)} ms in the last minute (99th percentile ${Math.round(this.lag.percentile(99) / 1e6)} ms): every session and the page waited`, 'lag');
+    this.lag.reset();
+  }
+
+  // An error nothing caught, in a session or in the console's own code: logged, and told to the sessions (the page
+  // shows it in each), since it may have left what one of them was doing half done. The process goes on: ending it
+  // would end every session. The same message once an hour.
+  unexpected(e, what) {
+    this.log(e, what);
+    const key = String(e?.message || e).slice(0, 200);
+    const now = Date.now();
+    if (now - (this.unexpectedSaid.get(key) || 0) < 3_600_000) return;
+    if (this.unexpectedSaid.size > 100) this.unexpectedSaid.clear();
+    this.unexpectedSaid.set(key, now);
+    for (const app of this.apps) {
+      try { app.notice(`The web console hit an error nothing caught (${what}: ${key}). The sessions go on, but what one of them was doing may be left half done; the details are in ${errorLog()}.`, 'warn'); } catch { /* ending */ }
+    }
   }
 
   // A session: new in `cwd`, a saved one (`resumeFile`, `resumeId`), or one taken up again (`restart`: the state it
@@ -357,6 +386,8 @@ export class SessionHost {
     clearTimeout(this.timer);
     clearInterval(this.rosterTimer);
     clearInterval(this.reapTimer);
+    clearInterval(this.lagTimer);
+    this.lag.disable();
     this.watcher?.close();
   }
 }

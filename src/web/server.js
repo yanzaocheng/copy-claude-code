@@ -132,8 +132,8 @@ async function serve() {
   const { SessionHost } = await import('./host.js');
   // the 后台会话 run here: a crash in one of them must not end the others (nor the console)
   let host = null;
-  process.on('uncaughtException', (e) => host?.log(e, 'uncaught'));
-  process.on('unhandledRejection', (e) => host?.log(e, 'unhandled rejection'));
+  process.on('uncaughtException', (e) => host?.unexpected(e, 'uncaught exception'));
+  process.on('unhandledRejection', (e) => host?.unexpected(e, 'unhandled rejection'));
   // 远程访问: what marks a request that came through the tunnel (made by this process to itself; never leaves it)
   const tunnelSecret = crypto.randomBytes(24).toString('base64url');
   let tunnel = null;

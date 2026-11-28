@@ -37,7 +37,8 @@ export function saveFullOutput(root, text) {
 export { childEnv };
 
 // The session `owner` ends (every session when not given: the program is exiting): its background shells are killed.
-export const shutdownBackgroundShells = (owner) => endShells(owner);
+// `sync`: see endShells.
+export const shutdownBackgroundShells = (owner, { sync = true } = {}) => endShells(owner, { sync });
 // The process restarts and the session goes on in the next one: its background shells keep running for it to take up.
 export const releaseBackgroundShells = (owner, sessionId) => releaseShells(owner, sessionId);
 // The conversation `sessionId` is loaded: the background shells a process before left for it are this session's.

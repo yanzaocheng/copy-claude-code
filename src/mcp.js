@@ -5,7 +5,7 @@
 
 import { spawn, onPath } from './utils/proc.js';
 import { VERSION } from './config.js';
-import { childEnv, killTreeSync } from './utils/shell.js';
+import { childEnv, killTree, killTreeSync } from './utils/shell.js';
 
 const PROTOCOL_VERSION = '2025-06-18';
 const isWin = process.platform === 'win32';
@@ -115,7 +115,11 @@ class StdioTransport {
   }
 
   notify(method, params) { this.send({ jsonrpc: '2.0', method, params }); }
-  close() { this.closed = true; killTreeSync(this.child); } // also at exit: done before it returns
+  // `sync`: done before it returns, for the exit; else without blocking (the web console's process goes on)
+  close({ sync = true } = {}) {
+    this.closed = true;
+    if (sync) killTreeSync(this.child); else killTree(this.child).catch(() => {});
+  }
 }
 
 class HttpTransport {
@@ -252,7 +256,7 @@ export class McpManager {
     } catch (e) {
       entry.status = 'failed';
       entry.error = e.message;
-      entry.transport?.close();
+      entry.transport?.close({ sync: false });
     }
   }
 
@@ -292,7 +296,7 @@ export class McpManager {
         await transport.connect();
         await handshake(transport); // its instructions are not taken again: they are in the system prompt
       } catch (e) {
-        transport.close();
+        transport.close({ sync: false });
         throw new Error(`MCP server "${name}" exited and could not be started again: ${e.message}`);
       }
       entry.transport = transport;
@@ -343,8 +347,9 @@ export class McpManager {
     }));
   }
 
-  close() {
+  // `sync`: see StdioTransport.close
+  close({ sync = true } = {}) {
     this.closing = true;
-    for (const e of this.clients.values()) e.transport?.close();
+    for (const e of this.clients.values()) e.transport?.close({ sync });
   }
 }
