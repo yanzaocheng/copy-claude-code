@@ -83,7 +83,7 @@ export const plain = (s) => String(s || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "
 // beside it (the user's request, 2026-11-28): a fenced block of one line that is a /command or a !command, or such
 // a /command with its arguments in `code` within a sentence. 执行 is shown only where the page can send it to the
 // session (.can-run: the live view, which sends it as if typed); 复制 is on every fenced block.
-const TERMINAL_ONLY = /^\/(exit|quit|restart|reload|update)(?:\s|$)/i; // (the page may not send these: app-remote.js)
+const TERMINAL_ONLY = /^\/(exit|quit|restart|reload|update)(?:\s|$)/i; // (the page may not send these: session/page.js)
 const PLACEHOLDER = /[<>[\]{}|]|\.\.\.|…/; // "/model <name>", "/effort low|high": a form, not a command
 function runnable(code) {
   const t = String(code).trim();

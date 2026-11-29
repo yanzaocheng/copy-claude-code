@@ -20,20 +20,22 @@ src/
   main.js config.js      参数与模式分流；配置与模型解析（INSTALL_DIR 按它的位置算，所以留在顶层）
   supervisor.js          监督进程（只用 Node 内置模块）
   restart.js selfcheck.js updater.js   重启交接、启动自检、/update
-  core/                  Agent 与会话，不依赖终端界面
+  core/                  Agent、Runtime、会话存储，不依赖任何界面
+  session/               会话内核 SessionKernel：对话、回合、io、事件；终端和网页都是它的客户端
   providers/             模型厂商：请求、协议转换、网关、限流、价格
   remote/                本机会话之间、跨电脑、网页实时视图的数据
   tools/                 模型可调用的工具
-  ui/                    终端界面：App（repl.js 及 app-*.js）、屏幕、输入框、对话框、斜杠命令、-p 输出
-  web/                   本机网页控制台：服务端、API、后台会话宿主；web/js/ 是页面的原生 ES 模块
+  ui/                    终端界面：App（repl.js、app-reload.js）、屏幕、输入框、对话框、斜杠命令、-p 输出
+  web/                   本机网页控制台：服务端、API、后台会话的宿主；web/js/ 是页面的原生 ES 模块
   browser/ utils/        Browser 工具的 DevTools 连接；通用函数
 ```
 
-依赖方向：`ui`、`web` → `core`、`providers`、`remote`、`tools` → `utils`、`config.js`。
+依赖方向：`ui`、`web` → `session` → `core`、`providers`、`remote`、`tools` → `utils`、`config.js`。
 
 已知的例外：
 
 - `core` 不引用 App、Screen、Editor，只从 `ui/ansi.js` 引用纯字符串函数 `stripAnsi`。
+- `session` 不碰终端（没有 Screen、Editor、stdin/stdout，也不碰进程），但用 `ui/` 里的纯函数和数据类：渲染函数（`ui/render.js`）、对话框（`ui/dialogs.js`，是数据加 `render`，终端画它，页面按字段回答）、斜杠命令（`ui/commands.js`，它们的回答是按 `session.width` 排好的行）。
 - `remote/remote.js` 引用 `ui/render.js`：它要按页面宽度把工具调用排成和终端一样的行，属于视图模型。
 - `web/api.js` 从 `ui/commands.js` 取模型和 effort 的选项，和 `/model`、`/effort` 共用一份。
 
@@ -44,12 +46,14 @@ flowchart TB
     BIN[bin/claude-pro.js] --> SUP[supervisor.js]
     BIN --> MAIN[main.js]
     SUP -. 子进程 .-> MAIN
-    MAIN --> REPL[ui/repl.js App]
+    MAIN --> REPL[ui/repl.js App 终端]
     MAIN --> PRINT[ui/print.js -p]
     MAIN --> WEB[web/server.js 控制台]
-    WEB --> HOST[web/host.js SessionHost] --> REPL
-    REPL --> CTRL[core/session-control.js]
-    REPL --> RT[core/runtime.js]
+    WEB --> HOST[web/host.js SessionHost]
+    REPL --> KERNEL[session/kernel.js SessionKernel]
+    HOST --> KERNEL
+    KERNEL --> CTRL[core/session-control.js]
+    KERNEL --> RT[core/runtime.js]
     PRINT --> RT
     RT --> AGENT[core/agent.js]
     RT --> TOOLS[tools/*]
@@ -65,7 +69,7 @@ flowchart TB
 | 进程 | 是什么 | 状态文件（都在 `CONFIG_DIR`，默认 `~/.claude-pro`） |
 |---|---|---|
 | 监督进程 | 交互式会话的父进程；子进程以退出码 75 结束就再启动一次 | `CLAUDE_PRO_RESTART_FILE` 指向的交接文件 |
-| 会话进程 | 一个终端会话（`ui/repl.js` 的 App） | `peers/<id>.json`、`projects/<项目>/<会话>.jsonl` |
+| 会话进程 | 一个终端会话（`ui/repl.js` 的 App，持有一个 SessionKernel） | `peers/<id>.json`、`projects/<项目>/<会话>.jsonl` |
 | 网页控制台 | `claude-pro web`，以 detached 方式运行；后台会话都跑在它里面 | `web.json`、`web-running.json`、`web-handoff.json`、`web-errors.log` |
 | PTY 宿主 | 控制台右侧面板的终端（`web/pty-host.js`）；控制台重启时它不断 | `web-pty.json` |
 | 浏览器中转 | 替所有会话保持到用户浏览器的 DevTools 连接（`browser/broker.js`） | `browser-broker.json` |
@@ -85,7 +89,7 @@ flowchart TB
 - **退出码**：75 就再启动一次，并带上 `CLAUDE_PRO_RESTARTED=1`；其他退出码原样传出去。
 - **不 import 项目代码**：源码改坏了也拖不垮监督进程。它自己和 bin 改了，要等下次真正启动才生效。
 
-重启流程（`restart.js`、`ui/app-restart.js`）：
+重启流程（`restart.js`；会话那一半在 `session/handover.js`，进程那一半在 `ui/repl.js` 的 `restartSession` 和 `ui/app-reload.js`）：
 
 1. **触发**：有三种来源：
    - 模型调用 `Restart` 工具；
@@ -93,7 +97,7 @@ flowchart TB
    - 源码监视发现 `src/`、`bin/` 的内容真的变了。启动时记下每个文件的摘要，只比较内容。本会话回合中的改动，回合结束时加载；空闲时看到的改动是别处做的，等源码一段时间不再变化后才加载。
 2. **自检**：`runSelfCheck()` 起一个临时进程跑 `--self-check`（第 12 节）。不通过就不重启，把错误告诉模型或用户。
 3. **推迟**：工具触发的重启推迟到回合结束，因为那条 tool_result 和模型的收尾回复要先写进会话。按 Esc 打断回合时，重启也取消。
-4. **交接**：`restartNow()` 把状态写进交接文件，以 75 退出。状态包括会话、模型和 effort、待办、草稿和光标、排队的消息、检查点、给模型的提示。终端原样交给下一个进程。
+4. **交接**：内核的 `restartNow()` 请持有者重启（`holder.restartSession`）。终端的 App 取内核的交接状态（`handover()`：会话、模型和 effort、待办、排队的消息、检查点、给模型的提示），加上终端自己的（草稿和光标、屏幕历史、上一条重启行），写进交接文件，以 75 退出。终端原样交给下一个进程。
 5. **新进程接手**：`main()` 读出交接文件后删掉它，接着用里面的会话。不画欢迎框，只打印一行 `↻ Restarted`，然后把"已重启"提示和排队的消息合成一个回合发出去。
 
 几点补充：
@@ -104,12 +108,12 @@ flowchart TB
 
 ### 3.2 网页控制台与后台会话
 
-`web/server.js` 是控制台的 HTTP 服务，要登录；远程访问经隧道进来。后台会话不是独立的进程，而是控制台进程里的 App：由 `web/host.js` 的 `SessionHost` 管理，每个会话有一个什么都不画的假终端（`HeadlessScreen`）。
+`web/server.js` 是控制台的 HTTP 服务，要登录；远程访问经隧道进来。后台会话不是独立的进程，而是控制台进程里的 SessionKernel，没有终端，唯一的视图是页面。`web/host.js` 的 `SessionHost` 是它们的持有者：输出按 `REMOTE_WIDTH` 排版，进程是共用的，重启和结束由它安排（`restartSession`、`closeSession`）。
 
 - **按 owner 隔离**：每个会话的后台 shell、REPL 解释器、浏览器标签页按 `config.owner` 分开。
 - **加载新代码**：只能靠新进程。控制台等所有会话都空闲后先自检，再把每个会话的交接状态写进 `web-handoff.json`，然后整个进程重启。新控制台用同样的会话 id 把它们接起来，打开的页面照常使用。
 - **崩溃恢复**：`web-running.json` 记着正在运行的会话。控制台没留交接就消失了（崩溃、被杀），下次启动时按这份名单把会话带回来。
-- **空闲回收**：30 分钟没人用、也没人看的会话会被收起，以退出码 0 结束；再打开时约十分之一秒就能恢复。
+- **空闲回收**：30 分钟没人用、也没人看的会话会被收起（`closeSession`）；再打开时约十分之一秒就能恢复。
 - **一个事件循环**：所有会话和页面共用它，任何同步阻塞都会把它们一起卡住。所以：
   - 会话在控制台里结束时，后台 shell、解释器、MCP 服务器不用同步方式结束（`closeRuntime` 的 `sync`）。两种情况例外，照旧同步结束，因为进程接着就要退出，异步的 kill 来不及做完：监督下的会话，以及控制台整体重启（`host.restarting`）。
   - 异步结束后台 shell 时，先删掉它的登记文件，免得这期间别的会话把正在被杀的 shell 接管过去。
@@ -133,13 +137,13 @@ flowchart TB
 
 **会话的输出怎么到页面**
 
-- 会话发事件，不画任何东西：`emit(type, payload)`，事件表在 `session/events.js`（`user`、`start/delta/stop`、`tool`、`tool-progress`、`tool-sub`、`tool-done`、`tool-settled`、`image`、`notice`、`output`）。载荷是会话自己的对象（工具调用的 entry），不序列化。
+- 会话发事件，不画任何东西：`emit(type, payload)`，事件表在 `session/events.js`：对话本身（`user`、`start/delta/stop`、`tool`、`tool-progress`、`tool-sub`、`tool-done`、`tool-settled`、`image`），对话被换掉（`conversation`：/clear、/resume、/rewind）、输入框的草稿（`draft`）、重启后接手（`restarted`），会话说的话（`notice`、`output`），状态变了（`change`、`suggestions`）。载荷是会话自己的对象（工具调用的 entry），不序列化。
 - 两个视图各自渲染：终端（`App.terminalView()`，按终端宽度）和页面（`session/live-view.js`，按 `REMOTE_WIDTH` 转成页面协议的事件）。一个视图抛错只记一条提示，不影响另一个，也不会变成工具的错误结果。
 - 命令的回答、回合结束那行等走 `print()`，就是 `output` 事件；提示走 `notice()`，就是 `notice` 事件，两个视图按各自宽度折行。
 - `Screen.log` 只画终端，只有终端界面自己的东西（欢迎框、恢复会话时重印的历史）直接用它。
 - **约定**：新的会话输出要么用现有事件，要么在 `events.js` 加一种并让两个视图都处理；自检会检查事件名都在表里、两个视图都有必需的处理函数。
 
-**页面指令**（`App.pageCommand`，`ui/app-remote.js`）
+**页面指令**（`pageCommand`，`session/page.js`）
 
 - `send`：等同在输入框敲回车。忙时排队；`/命令`、`!`、`#`、`@会话` 都照常处理；可以带图片（最多 6 张，每张不超过 5 MB）。
 - `interrupt`：等同按 Esc。
@@ -168,26 +172,33 @@ flowchart TB
 
 ## 4. 一个会话的组成
 
-### 4.1 App 与 SessionControl
+### 4.1 SessionKernel、它的持有者与 SessionControl
 
-`ui/repl.js` 的 `App` 是一个交互会话：负责终端、输入框、流式渲染、斜杠命令，同时实现 Agent 的 io。它按职责分成几个文件，类定义末尾把这些文件的方法并到 `App.prototype` 上：
+`session/kernel.js` 的 `SessionKernel` 是一个会话，没有任何界面：对话、回合、排队、斜杠命令、Agent 的 io。进来的是用户的消息和命令（`onSubmit`、页面指令、别的会话的消息），出去的是事件（3.3）。它按职责分成几个文件，类定义末尾把这些文件的方法并到 `SessionKernel.prototype` 上：
 
-- `ui/app-peers.js`：会话互发与授权；
-- `ui/app-remote.js`：中转连接、网页实时视图、页面指令；
-- `ui/app-restart.js`：重启、热加载、更新。
+- `session/peers.js`：会话互发与授权；
+- `session/page.js`：中转连接、网页实时视图的状态、页面指令；
+- `session/handover.js`：重启时交出什么、接手时怎么接（会话那一半）。
 
-会话的工作状态放在 `core/session-control.js` 的 `SessionControl`（`app.control`）里，和终端无关：
+内核从不碰进程和屏幕，要做的事问它的**持有者**（kernel.js 开头列了接口）：`width`、`shared`、`restarting`、`canRestart()`、`restartSession()`、`end()`、`idle()` 等。持有者有两种：
+
+- 终端的 `App`（`ui/repl.js`）：持有一个内核，画它的事件（`terminalView`）和状态（底部的实时区），读按键；进程是它的，重启写交接文件后以 75 退出，源码监视和 `/update` 在 `ui/app-reload.js`。
+- 控制台的 `SessionHost`（`web/host.js`）：持有多个内核，没有终端。
+
+**约定**：持有者的方法名不能和持有者已有的方法重名（`SessionHost` 原本就有 `restart()`，所以接口用 `restartSession`：同名的第二个方法会悄悄覆盖第一个）。
+
+会话的工作状态放在 `core/session-control.js` 的 `SessionControl`（`kernel.control`）里：
 
 - 正在做什么（`busy`，以及正在启动的回合 `starting`）、怎么停下（`controller`）、状态文字、开始时间、token 数、限流等待；
 - 排队的消息（`queue`）和打开的问题（`dialogs`）。
 
 **约定**：所有让会话忙起来的工作都经 `control.run({status}, (signal) => …)`，包括回合、`!` 命令、`/compact`、`/rewind` 的总结、`/doctor`、`/connect` 的检查。
 
-- `run` 无论成功还是失败都会结束这项工作，然后调 `onIdle`，也就是 `App.sendWhatWaited()`。它发出排队的消息和后台 agent 的报告，或者执行等着的重启。
+- `run` 无论成功还是失败都会结束这项工作，然后调 `onIdle`，也就是内核的 `sendWhatWaited()`。它发出排队的消息和后台 agent 的报告，或者执行等着的重启。
 - 命令中间的一步（例如 `/connect` 先查 key、再读模型列表）用 `run({idle: false})`：排队的消息等整个命令结束再发（`onSubmit` 在每个命令结束后调 `sendWhatWaited`），不在两步之间插进一个回合。
 - 已经有工作在跑时，`run` 拒绝第二个。
 - 回合内容还在准备（读附件）时，先用 `control.claim()` 占住会话，这期间发来的第二条消息会排队；别的 `run` 也被拒绝，只有这个回合自己（`run({claimed: true})`）能开始。
-- App 上的 `busy`、`controller`、`turnStarting` 是只读的 getter，没法绕过 `run`。
+- 内核上的 `busy`、`controller`、`turnStarting` 是只读的 getter，没法绕过 `run`。
 
 ### 4.2 Runtime
 
@@ -207,7 +218,7 @@ flowchart TB
 
 Agent、Runtime 和工具通过 `io` 对象和界面打交道。io 有三种实现：
 
-- App；
+- 会话的内核（`SessionKernel`，终端和控制台里都是它）；
 - `-p` 模式的 `printIo`（`ui/print.js`）；
 - 子 agent 的 io，由父 io 的 `subagentIo()` 返回。
 
@@ -426,10 +437,11 @@ flowchart TD
 
 ## 12. 验证
 
-没有测试套件（2026-10-20 移除）。`npm run check`（即 `--self-check`，见 `selfcheck.js`，约 1 秒）做三件事：
+没有测试套件（2026-10-20 移除）。`npm run check`（即 `--self-check`，见 `selfcheck.js`，约 1 秒）做四件事：
 
 1. 加载所有入口模块；
 2. 在假终端里启动真正的 `App`，用 `CLAUDE_PRO_PEERS=0`、`CLAUDE_PRO_ONLINE=0` 关掉对外的副作用；
-3. 检查工具定义、系统提示词和 io 接口（4.3）。
+3. 检查工具定义、系统提示词、io 接口（4.3）、事件的两个视图（3.3）；
+4. 像控制台那样启动一个没有终端的内核，让它回答 `/help`。
 
 每次重启前也会先跑它。其余验证按改动的风险决定，细则和测试方法见 `CLAUDE.md`。会影响请求格式的改动，要验证这几项：网关请求、SSE tool_use、取消、限流重试、上下文压缩和非交互输出。

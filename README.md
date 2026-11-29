@@ -408,13 +408,17 @@ src/providers/           模型厂商：
   api.js                 Anthropic SDK 封装：流式、重试、effort/thinking 参数
   providers.js           /connect 的厂商与连接；openai-chat.js 把 OpenAI 协议转成 Anthropic 事件
   gateway.js             7bit.fun 网关的登录和模型列表；ratelimit.js 限流等待；pricing.js 价格
+src/session/             会话内核（终端和网页控制台都是它的客户端）：
+  kernel.js              SessionKernel：对话、回合、排队、命令、Agent 的 io；不碰屏幕和进程，问它的持有者
+  events.js live-view.js 会话发出的事件表；网页实时视图把事件转成页面协议
+  peers.js page.js handover.js  会话互发与授权；中转连接与页面指令；重启时交出与接手
 src/remote/              会话之间与跨电脑：
   peers.js               本机会话之间的消息（注册表 + 127.0.0.1 小 HTTP 服务）
   devices.js pairing.js relay.js  设备身份与端到端加密、9 位配对码（CPace）、网关设备中转
   live.js remote.js      网页控制台的实时视图：事件流与对话条目（归约函数在 web/js/transcript-model.js）
 src/tools/*              各工具实现（含 Skill、NotebookEdit、Restart）
 src/ui/*                 终端 UI：屏幕、输入框、对话框、Markdown 渲染、斜杠命令（commands.js）、-p 输出（print.js）
-src/ui/repl.js           App（交互会话）：终端、输入、对话轮次；其余按职责分在 app-peers.js、app-remote.js、app-restart.js
+src/ui/repl.js           App：终端里的会话，持有一个 SessionKernel，画它的事件、读按键；app-reload.js 源码监视与 /update
 src/web/*                本机 Web 控制台（claude-pro web / /web）：服务端、API、页面，远程访问的密码和隧道；页面脚本是 src/web/js/ 下的原生 ES 模块（不需要构建）
 src/browser/* src/utils/*  Browser 工具的 DevTools 连接；通用工具函数
 ```
