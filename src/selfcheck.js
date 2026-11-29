@@ -63,6 +63,7 @@ async function check() {
   } finally {
     try { app.exit(0); } catch { /* ignore */ }
   }
+  if (!problems.length) for (const problem of await checkHeadless()) fail(problem);
   return problems;
 }
 
@@ -90,6 +91,32 @@ async function checkIo(app) {
     if (unknown.length) problems.push(`${file} calls io.${unknown.join(', io.')}, which io.js does not name: add it to IO_METHODS and to the kinds that need it.`);
   }
   return problems;
+}
+
+// A session with no terminal, as the web console holds one (web/host.js): it starts, answers a command (to its only
+// view, as the page would get it) and ends.
+async function checkHeadless() {
+  const { SessionKernel } = await import('./session/kernel.js');
+  const holder = {
+    host: null, width: 100, shared: true, restarting: false, endable: true,
+    canRestart: () => true, restart() {}, end: (session, code) => session.close({ code }), idle() {},
+  };
+  const session = new SessionKernel({ flags: { noMcp: true }, cwd: process.cwd(), holder, selfCheck: true });
+  const said = [];
+  session.on({ output: ({ items }) => said.push(...items.flat().map(String)), notice: ({ text }) => said.push(text) });
+  try {
+    await session.start();
+    if (!session.runtime) return ['A session without a terminal (as the web console holds one) did not start.'];
+    await session.resume();
+    session.onSubmit('/help', '/help');
+    for (let i = 0; i < 40 && !said.some((l) => l.includes('Commands:')); i++) await sleep(25);
+    if (!said.some((l) => l.includes('Commands:'))) return [`A session without a terminal did not answer /help: ${said.join(' | ').slice(0, 400)}`];
+    return [];
+  } catch (e) {
+    return [`A session without a terminal failed: ${e?.stack || e}`];
+  } finally {
+    try { session.close(); } catch { /* ignore */ }
+  }
 }
 
 // The views of a session handle what they must (see session/events.js), and what the session emits is named in

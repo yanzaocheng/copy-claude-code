@@ -1,6 +1,6 @@
 // The terminal session's process: it follows the program's own source and loads a change by a restart, and installs
-// an update from npm (/update). Methods of App (see repl.js). (In the web console its SessionHost does this for all
-// of its sessions: web/host.js.)
+// an update from npm (/update). Methods of App (see repl.js). (The web console's SessionHost does this for all of its
+// sessions: web/host.js.)
 
 import { INSTALL_DIR, VERSION, APP_NAME } from '../config.js';
 import { canRestart, watchSource, reloadTiming, runSelfCheck } from '../restart.js';
@@ -14,7 +14,7 @@ export const reloadMethods = {
   // once, every edit of one session made each of the other open sessions check and restart, into a half-made
   // change: 8 of them, a dozen times in a day's work.)
   startSourceWatch() {
-    if (!canRestart() || this.host) return; // (the web console follows the source for all its sessions: web/host.js)
+    if (!canRestart()) return;
     const k = this.kernel;
     this.sourceWatch = watchSource(INSTALL_DIR, (file) => {
       this.sourceChanged = file || true;
@@ -33,7 +33,6 @@ export const reloadMethods = {
   },
 
   async maybeAutoReload() {
-    if (this.host) { this.host.check(); return; } // all the console's sessions restart together, once all are idle
     const k = this.kernel;
     if (!this.sourceChanged || this.updating || this.reloading || k.isTurnRunning() || k.exiting || k.restartRequest || k.dialogs.length || k.queue.length) return;
     if (this.skipAutoReload) { this.skipAutoReload = false; return; } // the user just interrupted: not now

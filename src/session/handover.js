@@ -87,7 +87,7 @@ export const handoverMethods = {
   restartNow() {
     const request = this.restartRequest || {};
     this.restartRequest = null;
-    this.holder.restart(this, request);
+    this.holder.restartSession(this, request);
   },
 
   // The session's part of going: the conversation written whole (a write failed at some point: the next process goes

@@ -1,13 +1,13 @@
 // The terminal: a session (session/kernel.js) shown and typed into in a console window. It draws the session's
 // events (terminalView) and its state (the live region at the bottom: renderLive), reads the keys, and holds the
 // session: the process is the terminal's, so is how it restarts (a new process, see restart.js) and how it follows
-// the program's own source (app-reload.js). In the web console (web/host.js) a session has no terminal.
+// the program's own source (app-reload.js). A session of the web console has no terminal: web/host.js holds it.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { c, ESC, glyphs, stringWidth, truncate, padEnd } from './ansi.js';
-import { Screen, HeadlessScreen, queryCursorRow } from './screen.js';
+import { Screen, queryCursorRow } from './screen.js';
 import { Editor, shownQuotes } from './editor.js';
 import { MarkdownStream, renderMarkdown } from './markdown.js';
 import {
@@ -31,18 +31,15 @@ export class App {
   // `noProcessExit`: the tests, which drive the App themselves; it never ends the process, and it has no peers, no
   // gateway connection, no update checks and the default renderer. `selfCheck` (see selfcheck.js): it never ends the
   // process either, but otherwise starts as a session does, so that code only a real start runs is checked too.
-  // `host`: a 后台会话, one of the sessions the web console runs in its own process (see web/host.js): no terminal
-  // (what it prints goes to the console's live view only), the process is the host's, and so are restarts.
-  constructor({ flags, cwd, stdin = process.stdin, stdout = process.stdout, noProcessExit = false, selfCheck = false, host = null }) {
+  constructor({ flags, cwd, stdin = process.stdin, stdout = process.stdout, noProcessExit = false, selfCheck = false }) {
     this.flags = flags;
     this.cwd = cwd;
     this.stdin = stdin;
     this.stdout = stdout;
-    this.host = host;
-    this.noProcessExit = noProcessExit || selfCheck || Boolean(host);
+    this.noProcessExit = noProcessExit || selfCheck;
     this.driven = noProcessExit;
     this.selfCheck = selfCheck;
-    this.screen = host ? new HeadlessScreen(stdout) : new Screen(stdout);
+    this.screen = new Screen(stdout);
     // Some terminals turn Ctrl+V into a bracketed-paste sequence. Keep its raw text as a fallback
     // when the platform clipboard helper is unavailable, while still preferring clipboard images.
     this.bracketedPaste = null;
@@ -75,29 +72,21 @@ export class App {
 
   // ---------------------------------------------------------------- the holder of the session (see kernel.js)
 
-  get shared() { return Boolean(this.host); }
-  get restarting() { return Boolean(this.host?.restarting); }
-  get endable() { return Boolean(this.host); }
-  canRestart() { return Boolean(this.host) || canRestart(); }
+  get host() { return null; }
+  get shared() { return false; } // (the process is this session's alone)
+  get restarting() { return false; }
+  get endable() { return false; } // (the page does not end a terminal's session)
+  canRestart() { return canRestart(); }
   end(_kernel, code) { this.exit(code); }
   idle() { this.maybeAutoReload(); this.maybeInstallUpdate(); }
   turnInterrupted() { if (this.sourceChanged) this.skipAutoReload = true; } // (the user just stopped it: not now)
-  restartWaits() { return this.host?.restartWaits(this); }
   update() { return this.updateFromNpm(); }
 
-  // Leave the session's state for the next process and go; the supervisor starts it again. In the web console
-  // (`host`) a restart that loads new code restarts the console's process with all its sessions, once all of them
-  // are idle (see web/host.js); a /cd needs no new code, and this session alone starts again, at once.
-  restart(kernel, request) {
-    if (this.host && !request.cwd && !request.alone) { this.host.restartFor(this, request); return; }
+  // Leave the session's state for the next process and go; the supervisor starts it again.
+  restartSession(kernel, request) {
     const going = kernel.handover(request);
     if (!going) return;
     const state = { ...going.state, ...this.terminalState() };
-    if (this.host) {
-      going.commit();
-      this.host.relaunch(this, state);
-      return;
-    }
     try {
       writeRestartState(state);
     } catch (e) {
@@ -157,15 +146,13 @@ export class App {
     if (k.exiting) return this.exitCode;
     stdin.setEncoding('utf8');
     this.stdout.write(ESC.bracketedPasteOn);
-    if (!this.host) { // (the host's process is not this session's)
-      process.on('exit', () => this.restoreTerminal());
-      process.on('SIGTERM', () => this.exit(143));
-      process.on('SIGHUP', () => this.exit(129));
-    }
+    process.on('exit', () => this.restoreTerminal());
+    process.on('SIGTERM', () => this.exit(143));
+    process.on('SIGHUP', () => this.exit(129));
 
     // A project whose hooks, MCP servers or env are not trusted yet (see projectRisk): asked before any of it runs, in
     // plain lines, the interface not drawn yet. (The web console asks on its page before it starts a session.)
-    if (!this.host && !this.selfCheck && !this.flags.restart && stdin.isTTY) await this.askProjectTrust();
+    if (!this.selfCheck && !this.flags.restart && stdin.isTTY) await this.askProjectTrust();
     if (k.exiting) return this.exitCode;
     await k.start();
     if (k.exiting) return this.exitCode;
@@ -188,7 +175,7 @@ export class App {
     await k.resume();
     if (k.exiting) return this.exitCode;
     // 远程访问 on: the console's server (and its tunnel) is brought up again by any session that starts
-    if (!this.driven && !this.selfCheck && !this.host) { // (in the console's process it is up already)
+    if (!this.driven && !this.selfCheck) {
       import('../web/remote-access.js')
         .then((ra) => (ra.readRemote().enabled ? import('../web/server.js').then((w) => w.ensureWebServer()) : null))
         .catch(() => { /* /web remote says what is wrong */ });
@@ -628,10 +615,10 @@ export class App {
 
 // What the terminal shows and the web console reads of the session: the session's own.
 for (const name of ['agent', 'config', 'runtime', 'store', 'exiting', 'dialogs', 'queue', 'control', 'controller', 'rateWait', 'turnStart', 'status', 'open', 'verb', 'turnTokens',
-  'pendingToolBlocks', 'active', 'restartRequest', 'verbose', 'peers', 'liveFeed', 'commands', 'sessionName', 'hidden']) {
+  'pendingToolBlocks', 'active', 'restartRequest', 'verbose']) {
   Object.defineProperty(App.prototype, name, { get() { return this.kernel[name]; }, configurable: true });
 }
-for (const name of ['isTurnRunning', 'interrupt', 'flash', 'notice', 'logError', 'sessionLabel', 'working', 'runningShells', 'flushUnsavedConversation', 'peerLabel', 'inUse', 'backgroundWork']) {
+for (const name of ['isTurnRunning', 'interrupt', 'flash', 'logError', 'sessionLabel', 'working']) {
   Object.defineProperty(App.prototype, name, { value(...args) { return this.kernel[name](...args); }, configurable: true, writable: true });
 }
 // App's other part (see the imports): its methods are its own, as if written in the class.

@@ -11,7 +11,7 @@
 //   host                         the web console's SessionHost, or null (io.host)
 //   endable                      the page may end the session
 //   canRestart()                 whether it can restart (to load new code, or for /cd)
-//   restart(kernel, request)     restart now: request {reason, then, continueTurn, cwd, alone} (see handover.js)
+//   restartSession(kernel, req)  restart it now: req {reason, then, continueTurn, cwd, alone} (see handover.js)
 //   end(kernel, code)            the session ends (/exit, the page's end): the holder closes it
 //   idle(kernel)                 nothing is left to do (a chance to load new code)
 //   turnInterrupted?(kernel)     the user stopped a turn

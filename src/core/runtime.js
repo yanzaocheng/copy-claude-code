@@ -225,9 +225,9 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   if (process.env.CLAUDE_PRO_SELF_CHECK !== '1') {
     setTimeout(() => {
       if (io?.exiting) return;
-      // Read live state at the deletion point, also covering local Apps still in startup.
-      const isOwned = (id) => id === config.sessionId || id === io?.store?.id || [...(io?.host?.apps || [])].some((app) =>
-        !app.exiting && (id === app.store?.id || (!app.runtime && (id === app.flags?.resumeId || id === app.flags?.restart?.sessionId))));
+      // Read live state at the deletion point, also covering the console's sessions still in startup.
+      const isOwned = (id) => id === config.sessionId || id === io?.store?.id || [...(io?.host?.sessions || [])].some((s) =>
+        !s.exiting && (id === s.store?.id || (!s.runtime && (id === s.flags?.resumeId || id === s.flags?.restart?.sessionId))));
       sweepOldData({ days: config.setting('cleanupPeriodDays'), isOwned })
         .then((done) => { if (done.files) trace.append('cleanup', { conversations: done.conversations, files: done.files, bytes: done.bytes }); })
         .catch(() => {})

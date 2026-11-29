@@ -711,9 +711,9 @@ async function launchSession(cwd, { resumeFile = null, resumeId = null, initialC
   if (!host) throw httpError(503, '控制台还在启动，请稍后再试');
   if (host.updating) throw httpError(409, '正在安装更新，请稍后再试');
   if (host.restarting || host.recovering) throw httpError(409, '控制台正在恢复会话，请稍后再试');
-  const app = await host.launch({ cwd, resumeFile, resumeId, initialChoices });
-  if (app.exiting || !app.runtime) throw httpError(500, '会话没能启动（详情在 ~/.claude-pro/web-errors.log）');
-  return { opened: true, peerId: app.peers?.id || null, sessionId: app.store?.id || null };
+  const session = await host.launch({ cwd, resumeFile, resumeId, initialChoices });
+  if (session.exiting || !session.runtime) throw httpError(500, '会话没能启动（详情在 ~/.claude-pro/web-errors.log）');
+  return { opened: true, peerId: session.peers?.id || null, sessionId: session.store?.id || null };
 }
 
 // claude-pro in `cwd` in a new terminal tab (Windows Terminal when there is one, else a console window), with `args`
@@ -917,7 +917,7 @@ export const routes = [
   ['POST', /^\/api\/live\/new$/, (req, m, body) => newSession(body)],
   ['POST', /^\/api\/live\/([0-9a-f]{12})\/(send|interrupt|dialog|options|suggest|list|output|end)$/, async (req, [peerId, type], body) => {
     if (host?.updating && type === 'send') throw httpError(409, '正在安装更新，请稍后再试');
-    if (type === 'end' && ![...(host?.apps || [])].some((app) => !app.exiting && app.peers?.id === peerId)) {
+    if (type === 'end' && ![...(host?.sessions || [])].some((s) => !s.exiting && s.peers?.id === peerId)) {
       throw httpError(409, '请在对应的终端结束这个会话');
     }
     const peer = findPeerById(peerId);
