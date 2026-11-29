@@ -27,7 +27,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Cdp } from '../browser/cdp.js';
-import { ownBrowserUrl, safeUrl } from '../browser/session.js';
+import { ownBrowserUrl, restartOwnBrowser, safeUrl } from '../browser/session.js';
 import { onOwnBrowserSelect, onPanelChange, panelState, setUserControl, noteUserInput, userActive, logPanel, noteDownload, setPanelShownTab } from '../browser/panel.js';
 import { CONFIG_DIR } from '../config.js';
 import { runAsync } from '../utils/shell.js';
@@ -51,6 +51,7 @@ const v = {
   dialog: null, // {type, message, defaultPrompt}: an alert, confirm or prompt open in the page shown
   chooser: null, // {multiple, backendNodeId}: the page shown asks for files (its file field was clicked)
   onScreen: false, error: '', starting: false,
+  marked: false, // its pages see it as automated (navigator.webdriver): an older claude-pro started it, see session.js
 };
 let switching = Promise.resolve();
 let want = null; // the page to show: the newest choice (the switches in a row show the last one)
@@ -74,6 +75,7 @@ function state() {
     shown: v.shown, url: v.pages.get(v.shown)?.url || '', title: v.pages.get(v.shown)?.title || '',
     back: v.history.back, forward: v.history.forward, dialog: v.dialog, onScreen: v.onScreen,
     control: panelState(),
+    marked: v.marked,
     chooser: v.chooser ? { multiple: v.chooser.multiple } : null,
     downloads: [...downloads.values()].map((d) => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error })),
   };
@@ -107,6 +109,7 @@ function reset(reason = '') {
   v.pages.clear();
   v.shown = v.session = v.cast = v.frame = v.dialog = v.chooser = null;
   v.history = { back: false, forward: false };
+  v.marked = false;
   v.error = reason;
 }
 
@@ -265,6 +268,7 @@ async function showPage(targetId, { again = false } = {}) {
   await onPage('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
   refreshHistory();
   await placeKnown();
+  v.marked = (await inPage('() => navigator.webdriver')) === true;
   broadcast(state());
   if (viewers.size) { setPanelShownTab(targetId); await startCast(); }
 }
@@ -657,6 +661,15 @@ export function addressOf(text) {
 export async function viewAction(body = {}) {
   const what = body.do;
   if (what === 'start') return startBrowser();
+  if (what === 'restart') {
+    logPanel(null, 'restarted the browser (its tabs were closed)');
+    v.starting = true;
+    broadcast(state());
+    try { await restartOwnBrowser(); } catch (e) { v.error = `重新启动不了浏览器：${e.message}`; } finally { v.starting = false; }
+    disconnect();
+    await connect({ keep: true });
+    return state();
+  }
   if (what === 'control') { setUserControl(Boolean(body.on)); return state(); }
   if (what === 'open') return openPage(body.url);
   if (what === 'reveal') {

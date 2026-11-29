@@ -113,6 +113,10 @@ export const ownBrowserOptions = { panel: false };
 // It goes on drawing and running its pages when its window is behind others or off the screen (else the page the agent
 // works in, and the panel's view of it, stood still): measured, a window at -32000 then draws at the screen's rate,
 // a minimized one not at all.
+// It is not marked as automated to the sites: Chrome (157, measured 2026-11-29) sets navigator.webdriver in a browser
+// started with --remote-debugging-port, and Google's sign-in then refuses it ("此浏览器或应用可能不安全"), so the user
+// could not log in to their own account there. --disable-blink-features=AutomationControlled takes the mark away (the
+// same sign-in then goes on), and --test-type the warning bar Chrome shows for that flag (56 px of the page).
 async function ownEndpoint(signal) {
   const dir = OWN.dir;
   const running = await readEndpoint(dir);
@@ -122,8 +126,9 @@ async function ownEndpoint(signal) {
   fs.mkdirSync(dir, { recursive: true });
   try { fs.unlinkSync(path.join(dir, 'DevToolsActivePort')); } catch { /* none yet */ }
   const awake = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-features=CalculateNativeWinOcclusion'];
+  const unmarked = ['--disable-blink-features=AutomationControlled', '--test-type'];
   const placed = ownBrowserOptions.panel ? ['--window-position=-32000,-32000', '--window-size=1280,860'] : [];
-  const child = spawn(exe, ['--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', ...awake, ...placed, 'about:blank'], { detached: true, stdio: 'ignore' });
+  const child = spawn(exe, ['--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', ...awake, ...unmarked, ...placed, 'about:blank'], { detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
   const until = Date.now() + 20_000;
@@ -138,6 +143,29 @@ async function ownEndpoint(signal) {
 // The address of claude-pro's own browser when it runs (null when not); started first when `start`.
 export async function ownBrowserUrl({ start = false, signal } = {}) {
   return start ? ownEndpoint(signal) : readEndpoint(OWN.dir);
+}
+
+// claude-pro's own browser closed and started again (its profile, logins included, stays): one an older claude-pro
+// started still has the flags of then (the panel offers this when the sites see it as automated). Waits until the old
+// one has let go of its profile: a Chrome started while it still holds it hands its flags to it and goes.
+export async function restartOwnBrowser(signal) {
+  const url = await readEndpoint(OWN.dir);
+  if (url) {
+    try {
+      const cdp = await Cdp.connect(url, { timeoutMs: 5000 });
+      await cdp.send('Browser.close', {}, { timeoutMs: 5000 }).catch(() => {});
+      cdp.close();
+    } catch { /* gone already */ }
+    const lock = path.join(OWN.dir, 'lockfile'); // (Windows: held open while it runs)
+    const until = Date.now() + 15_000;
+    while (Date.now() < until) {
+      await sleep(300, signal);
+      if (await readEndpoint(OWN.dir)) continue;
+      if (process.platform !== 'win32') { await sleep(1500, signal); break; }
+      try { fs.rmSync(lock, { force: true }); break; } catch { /* still held */ }
+    }
+  }
+  return ownEndpoint(signal);
 }
 
 // (the tab the agent works in, for the web console's panel: panel.js)

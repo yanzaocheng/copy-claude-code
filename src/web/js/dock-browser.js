@@ -152,7 +152,11 @@ export function browserPane(ctx) {
         back: () => act({ do: "control", on: false }),
       });
     } else if (s.error) showNote(`<span>${esc(s.error)}</span>`);
-    else if (doneNote) {
+    else if (s.marked) {
+      showNote(`<span class="bv-dialog">网站会把这个浏览器当成自动化程序，Google 等会拒绝登录：它是旧版 claude-pro 启动的。重新启动一次就好，登录状态会保留，打开的标签页会关掉。</span><button type="button" class="button small" data-n="restart">重新启动浏览器</button>`, {
+        restart: (b) => { b.disabled = true; act({ do: "restart" }); },
+      });
+    } else if (doneNote) {
       const d = doneNote;
       showNote(`<span>已下载 ${esc(d.name)}（${fmtBytes(d.total)}）${LOCAL ? `到 ${esc(d.path.replace(/[\\/][^\\/]*$/, ""))}` : ""}</span><button type="button" class="button small" data-n="open">${LOCAL ? "打开文件夹" : "保存到这台设备"}</button><button type="button" class="button secondary small" data-n="close">关闭</button>`, {
         open: () => { doneNote = null; paintState(); openDownload(d); },
