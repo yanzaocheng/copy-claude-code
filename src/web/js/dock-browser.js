@@ -74,7 +74,7 @@ export function browserPane(ctx) {
   function connect() {
     if (es || disposed) return;
     const { w, h } = pixels();
-    const source = new EventSource(`/api/browser/events?w=${w}&h=${h}`);
+    const source = new EventSource(`/api/browser/events?w=${w}&h=${h}&dpr=${window.devicePixelRatio || 1}`);
     es = source;
     source.onmessage = (e) => {
       if (source !== es) return;
@@ -98,7 +98,7 @@ export function browserPane(ctx) {
     clearTimeout(sizeTimer);
     sizeTimer = setTimeout(() => {
       if (!viewerId) return;
-      api("/api/browser/view", { method: "POST", body: { id: viewerId, ...pixels() } }).catch(() => {});
+      api("/api/browser/view", { method: "POST", body: { id: viewerId, ...pixels(), dpr: window.devicePixelRatio || 1 } }).catch(() => {});
     }, 250);
   }
 

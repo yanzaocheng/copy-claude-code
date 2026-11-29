@@ -832,7 +832,7 @@ export const routes = [
   ['POST', /^\/api\/update$/, (req, m, body) => startWebUpdate(body?.version)],
   // the 浏览器 panel (browser-view.js; its frames: GET /api/browser/events in server.js)
   ['POST', /^\/api\/browser\/input$/, (req, m, body) => viewInput(body?.events)],
-  ['POST', /^\/api\/browser\/view$/, (req, m, body) => viewSize(body?.id, body?.w, body?.h)],
+  ['POST', /^\/api\/browser\/view$/, (req, m, body) => viewSize(body?.id, body?.w, body?.h, body?.dpr)],
   ['POST', /^\/api\/browser\/action$/, (req, m, body) => viewAction(body || {})],
   ['GET', /^\/api\/browser\/servers$/, async () => ({ servers: await localServers({ skipPorts: [ptyHostPort()] }) })],
 

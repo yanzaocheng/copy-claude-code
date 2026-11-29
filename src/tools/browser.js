@@ -122,15 +122,18 @@ function findTab(spec) {
   throw new BrowserError(`${hits.length} tabs match ${JSON.stringify(want)}: ${hits.slice(0, 8).map((t) => `${t.id} ${cut(t.title || '', 40)} — ${safeUrl(t.url)}`).join('; ')}; pass the id`);
 }
 
-// No tab selected yet in claude-pro's own browser: the one the user has in the panel, the page they mean ("click this",
-// an element they quoted from it). Named in the result.
+// No tab selected yet in claude-pro's own browser: the error names the tab the user has open in the panel (the page
+// they likely mean, "click this"), for the agent to switch to. Not taken by itself: the sessions of the console share
+// this browser, and a session's navigate went into the page the user was watching.
 async function step(input, ctx) {
   const s = session();
-  const shown = !s.current && s.browser?.own && !['tabs', 'open', 'switch', 'close', 'disconnect'].includes(input.action) ? s.tabs.get(panelShownTab()) : null;
-  if (!shown) return act(input, ctx);
-  await s.select(shown);
-  const r = await act(input, ctx);
-  return { ...r, line: `(No tab was selected: working in ${shown.id}, the one the user has open in the panel.) ${r.line}` };
+  try {
+    return await act(input, ctx);
+  } catch (e) {
+    const shown = e instanceof BrowserError && !s.current && s.browser?.own && /^no tab is selected/.test(e.message) ? s.tabs.get(panelShownTab()) : null;
+    if (!shown) throw e;
+    throw new BrowserError(`${e.message}. The user has ${shown.id} open in the 浏览器 panel (${cut(shown.title || '(no title)', 60)} — ${safeUrl(shown.url)}): switch to it if that is the page they mean (an element they quoted names its tab)`);
+  }
 }
 
 async function act(input, ctx) {

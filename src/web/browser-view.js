@@ -5,9 +5,15 @@
 // webview would let a page reach the console: Cursor's built-in browser had that hole, EMBRACE, 2026-10).
 //
 // One view for every panel open on it: one page is shown at a time (the one the agent selected last, a tab that was
-// just opened, or the one the user picked), and frames are made only while a panel shows it, at the size of the
-// largest one, at most frameMs apart (Chrome makes the next one only once the last is acknowledged). A panel that
-// cannot take frames as fast (远程访问 from a phone) gets the newest when it is ready, never a queue. Input comes as
+// just opened, or the one the user picked), and frames are made only while a panel shows it, at most frameMs apart
+// (Chrome makes the next one only once the last is acknowledged). A panel that cannot take frames as fast (远程访问
+// from a phone) gets the newest when it is ready, never a queue.
+// The page is laid out at the panel's size, at its pixel density (Emulation.setDeviceMetricsOverride on the page shown,
+// the largest panel's when several look): it fills the panel, one pixel of the page to one of the screen, as a page in a
+// window of that size would be, not a 1280-wide one shrunk into it. The override is the panel's session's: it goes
+// with the panel (the page is then as wide as the browser's window again, for the agent), and is let go while the
+// window is on the desktop (the page then fits that window, the panel shrinks it). Frames are of better quality while
+// no panel is 远程访问 (no bandwidth to spare there). Input comes as
 // ordered batches (POST), as the terminals' does: the tunnel of 远程访问 carries no WebSocket.
 //
 // The user and the agent share the browser (browser/panel.js): the user can take it (the agent's calls wait), the
@@ -34,18 +40,19 @@ import { runAsync } from '../utils/shell.js';
 import { spawn } from '../utils/proc.js';
 
 export const browserViewTiming = { frameMs: 66, closeMs: 30_000, pollMs: 2000, resizeMs: 200, stateMs: 150 };
-const MAX_W = 2560, MAX_H = 1600;
+const MAX_W = 2560, MAX_H = 1600; // CSS pixels
+const QUALITY = { local: 85, remote: 70 };
 const OFFSCREEN = -32000;
 // macOS takes editing shortcuts from its text system, which synthetic key events do not reach (as in session.js)
 const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' };
 
-const viewers = new Set(); // {id, res, w, h, writing, frame (newest not sent yet)}
+const viewers = new Set(); // {id, res, w, h (device pixels), dpr, remote, writing, frame (newest not sent yet)}
 let viewerSeq = 0;
 const v = {
   cdp: null, connecting: null, url: null,
   pages: new Map(), // targetId -> {id, title, url, at (when it was last shown or selected)}
   shown: null, session: null, // the page shown and the DevTools session attached to it
-  cast: null, // the size frames are made at: {w, h}
+  cast: null, // how frames are made: {w, h, dpr, quality, fit (the page laid out at the panel's size)}
   frame: null, // the newest: {d, w, h}
   history: { back: false, forward: false },
   dialog: null, // {type, message, defaultPrompt}: an alert, confirm or prompt open in the page shown
@@ -273,26 +280,37 @@ async function showPage(targetId, { again = false } = {}) {
   if (viewers.size) { setPanelShownTab(targetId); await startCast(); }
 }
 
-// The size frames are made at: the largest panel's, in device pixels.
+// How frames are made: the largest panel's size (CSS pixels) and pixel density, and their quality.
 function wanted() {
-  let w = 0, h = 0;
-  for (const viewer of viewers) { w = Math.max(w, viewer.w || 0); h = Math.max(h, viewer.h || 0); }
-  return { w: Math.round(Math.min(MAX_W, Math.max(320, w || 1280))), h: Math.round(Math.min(MAX_H, Math.max(200, h || 800))) };
+  let big = null;
+  for (const viewer of viewers) if (!big || viewer.w * viewer.h > big.w * big.h) big = viewer;
+  const dpr = Math.min(3, Math.max(1, Number(big?.dpr) || 1));
+  const w = Math.round(Math.min(MAX_W, Math.max(320, (big?.w || 1280 * dpr) / dpr)));
+  const h = Math.round(Math.min(MAX_H, Math.max(200, (big?.h || 800 * dpr) / dpr)));
+  const remote = [...viewers].some((x) => x.remote);
+  return { w, h, dpr, quality: remote ? QUALITY.remote : QUALITY.local, fit: !v.onScreen };
 }
 
 async function startCast() {
   if (!v.session) return;
-  const size = wanted();
-  if (v.cast && v.cast.w === size.w && v.cast.h === size.h) return;
-  if (v.cast) await onPage('Page.stopScreencast').catch(() => {});
-  v.cast = size;
-  await onPage('Page.startScreencast', { format: 'jpeg', quality: 72, maxWidth: size.w, maxHeight: size.h }).catch((e) => { v.cast = null; v.error = `画面取不到：${e.message}`; broadcast(state()); });
+  const want = wanted();
+  const c = v.cast;
+  if (c && c.w === want.w && c.h === want.h && c.dpr === want.dpr && c.quality === want.quality && c.fit === want.fit) return;
+  if (c) await onPage('Page.stopScreencast').catch(() => {});
+  v.cast = want;
+  if (want.fit) await onPage('Emulation.setDeviceMetricsOverride', { width: want.w, height: want.h, deviceScaleFactor: want.dpr, mobile: false }).catch(() => {});
+  else if (c?.fit) await onPage('Emulation.clearDeviceMetricsOverride').catch(() => {});
+  await onPage('Page.startScreencast', { format: 'jpeg', quality: want.quality, maxWidth: Math.round(want.w * want.dpr), maxHeight: Math.round(want.h * want.dpr) }).catch((e) => { v.cast = null; v.error = `画面取不到：${e.message}`; broadcast(state()); });
 }
 
+// (nobody looks: no frames, and the page as wide as the window again, for the agent)
 async function stopCast() {
   if (!v.cast) return;
+  const fitted = v.cast.fit;
   v.cast = null;
-  if (v.session) await onPage('Page.stopScreencast').catch(() => {});
+  if (!v.session) return;
+  await onPage('Page.stopScreencast').catch(() => {});
+  if (fitted) await onPage('Emulation.clearDeviceMetricsOverride').catch(() => {});
 }
 
 function frameCame(p) {
@@ -311,8 +329,9 @@ function frameCame(p) {
 // ---------------------------------------------------------------- the panels
 
 // A panel's event stream: the state, the newest frame, then the changes and the frames as they come.
-export function openView(res, { w = 0, h = 0 } = {}) {
-  const viewer = { id: `v${++viewerSeq}`, res, w: Number(w) || 0, h: Number(h) || 0, writing: false, frame: null };
+// `remote`: through 远程访问.
+export function openView(res, { w = 0, h = 0, dpr = 1, remote = false } = {}) {
+  const viewer = { id: `v${++viewerSeq}`, res, w: Number(w) || 0, h: Number(h) || 0, dpr: Number(dpr) || 1, remote, writing: false, frame: null };
   res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.write('retry: 2000\n\n');
   viewers.add(viewer);
@@ -350,12 +369,13 @@ function resized() {
   resizeTimer = setTimeout(() => { if (viewers.size) startCast(); }, browserViewTiming.resizeMs);
 }
 
-// The panel's size changed (device pixels).
-export function viewSize(id, w, h) {
+// The panel's size changed (device pixels, and how many of them a CSS pixel is).
+export function viewSize(id, w, h, dpr) {
   const viewer = [...viewers].find((x) => x.id === id);
   if (!viewer) return { ok: false };
   viewer.w = Number(w) || 0;
   viewer.h = Number(h) || 0;
+  if (Number(dpr) > 0) viewer.dpr = Number(dpr);
   resized();
   return { ok: true };
 }
@@ -812,6 +832,7 @@ async function placeWindow(show) {
   if (bounds.windowState === 'minimized' || bounds.windowState === 'maximized') await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
   await send('Browser.setWindowBounds', { windowId, bounds: show ? { left: 80, top: 60 } : { left: OFFSCREEN, top: OFFSCREEN } });
   v.onScreen = show;
+  if (viewers.size) await startCast(); // (on the desktop the page fits its window; off it again, the panel)
 }
 
 async function placeKnown() {

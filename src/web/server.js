@@ -392,7 +392,7 @@ async function serve() {
         const bv = await import('./browser-view.js');
         streams++;
         res.once('close', () => { streams--; lastActivity = Date.now(); });
-        return bv.openView(res, { w: url.searchParams.get('w'), h: url.searchParams.get('h') });
+        return bv.openView(res, { w: url.searchParams.get('w'), h: url.searchParams.get('h'), dpr: url.searchParams.get('dpr'), remote });
       }
       // its downloads, to the device; and files from the device for a page's file field (streamed: they can be large)
       const browserDownload = /^\/api\/browser\/download\/([\w-]{1,64})$/.exec(url.pathname);
