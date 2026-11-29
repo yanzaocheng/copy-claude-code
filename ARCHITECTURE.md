@@ -381,8 +381,7 @@ flowchart TD
 - **Browser**：经 DevTools 操作用户自己的 Edge/Chrome，或 claude-pro 自己的浏览器。
   - 连接由 `browser/broker.js` 替所有会话保持，每个浏览器只需点一次"允许"。
   - 标签页 ID 是 `t` 加 targetId 的前缀，重连、重启后不变。
-  - 不是 agent 自己打开的标签页（以及这些标签页又打开的）算用户的：在里面 `navigate`、`back`、`forward`、`reload` 和 `close` 一样要 `force`，免得替换掉用户正在看的页面。
-  - 浏览器自己的页面和扩展的页面（`chrome://`、`edge://`、`chrome-extension://`、DevTools，`session.js` 的 `offLimits`）不算标签页，也不能打开或跳转过去：网页脚本碰不到它们，经 DevTools 的 agent 却能操作，包括钱包、密码管理器这类扩展。
+  - 不设代码层面的限制（用户 2026-11-30 的要求：agent 操作浏览器要和用户自己一样）：用户的标签页、浏览器和扩展的页面都能打开、跳转、关闭。工具说明里只有判断上的提醒（只碰自己开的和用户指定的标签页，发布、发送、购买、删除前先问）。
   - claude-pro 自己的浏览器启动时带 `--disable-blink-features=AutomationControlled --test-type`：Chrome 给开了远程调试的浏览器设 `navigator.webdriver`，Google 登录会因此拒绝（2026-11-29 实测）。
 - **MCP**（`core/mcp.js`）：支持 stdio 和 streamable HTTP 两种 server，配置来自 `.mcp.json` 或 settings 的 `mcpServers`。
 - **Hooks**（`core/hooks.js`）：settings 里的 command hooks。事件 JSON 经 stdin 和 `CLAUDE_PRO_HOOK_INPUT` 传入。退出码 0 表示通过，stdout 作为额外上下文；2 表示阻断，stderr 返回给模型；其他非零只警告。

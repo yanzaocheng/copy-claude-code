@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { browserSessionFor, BrowserError, CdpError, refId, safeUrl, offLimits } from '../browser/session.js';
+import { browserSessionFor, BrowserError, CdpError, refId, safeUrl } from '../browser/session.js';
 import { snapshotLines, renderLines, diffLines, renderDiff, findLines } from '../browser/snapshot.js';
 import { CONFIG_DIR } from '../config.js';
 import { resolvePath } from '../utils/paths.js';
@@ -133,14 +133,6 @@ async function step(input, ctx) {
   if (current?.dialog && !['dialog', 'tabs', 'switch', 'open', 'close', 'disconnect'].includes(a)) {
     throw new BrowserError(`a ${current.dialog.type} dialog is open (${JSON.stringify(current.dialog.message)}): answer it first with dialog (accept: true or false${current.dialog.type === 'prompt' ? ', text' : ''})`);
   }
-  // A tab the agent did not open is the user's page: going elsewhere in it loses what they had there, as closing it
-  // would (the same rule as close). Tabs the agent's own tabs opened are its too (session.js).
-  const ownTab = (verb) => {
-    const tab = s.tab();
-    if (!tab.ours && !input.force) throw new BrowserError(`${tab.id} is one of the user's tabs, not one you opened: ${verb} there replaces the page they have. Open a tab of your own (open), or pass force: true when the user asked for this tab to go elsewhere`);
-    return tab;
-  };
-  if ((a === 'open' || a === 'navigate') && offLimits(input.url)) throw new BrowserError(`${input.url} is a page of the browser itself or of an extension: off limits`);
   switch (a) {
     case 'tabs': {
       const list = [...s.tabs.values()];
@@ -155,18 +147,18 @@ async function step(input, ctx) {
       await s.select(tab);
       return { line: `Switched to ${tab.id}.`, report: 'page' };
     }
-    case 'navigate': await s.navigate(ownTab('going to another page'), need('url')); return { line: `Went to ${cut(String(input.url), 100)}.`, report: 'page' };
-    case 'back': await s.history(ownTab('going back'), -1); return { line: 'Went back.', report: 'page' };
-    case 'forward': await s.history(ownTab('going forward'), 1); return { line: 'Went forward.', report: 'page' };
+    case 'navigate': await s.navigate(s.tab(), need('url')); return { line: `Went to ${cut(String(input.url), 100)}.`, report: 'page' };
+    case 'back': await s.history(s.tab(), -1); return { line: 'Went back.', report: 'page' };
+    case 'forward': await s.history(s.tab(), 1); return { line: 'Went forward.', report: 'page' };
     case 'reload': {
-      const tab = ownTab('reloading');
+      const tab = s.tab();
       tab.loading = true;
       await s.send(tab, 'Page.reload', {});
       return { line: 'Reloaded.', report: 'page' };
     }
     case 'close': {
       const tab = input.tab ? findTab(input.tab) : s.tab();
-      await s.closeTab(tab, input.force);
+      await s.closeTab(tab);
       return { line: `Closed ${tab.id}.` };
     }
     case 'snapshot': {

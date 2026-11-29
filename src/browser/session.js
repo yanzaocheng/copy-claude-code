@@ -102,12 +102,6 @@ async function explicitEndpoint(spec, signal) {
 // (where a Chrome or Edge is: executables.js, also for render.js, which this file imports)
 export { browserExecutables };
 
-// The browser's own pages and its extensions' (settings, DevTools, a wallet such as MetaMask, a password manager):
-// never tabs of the agent's, nor places it goes. A site's script cannot reach them; through DevTools the agent could,
-// with everything the extension holds. (2026-11-30: claude-pro's own browser had two wallets installed in it.)
-const OFF_LIMITS = /^(chrome|edge|brave|vivaldi|opera|chrome-extension|extension|moz-extension|devtools|chrome-untrusted|edge-untrusted|chrome-search):/i;
-export const offLimits = (url) => OFF_LIMITS.test(String(url || '').trim());
-
 // claude-pro's own browser: a Chrome (or Edge) with its own profile under the config directory, started with
 // --remote-debugging-port, so nobody is asked anything; it stays open when claude-pro exits, logins included.
 // It is not marked as automated to the sites: Chrome (157, measured 2026-11-29) sets navigator.webdriver in a browser
@@ -247,17 +241,20 @@ export async function browserInstances() {
 // The instance the session used last (the one before a restart, too), when it is still there and
 // the call asks for no browser in particular or for one of its kind (`w`, the call's own browser field: the user's
 // pick wins over the configured default): its tab ids are the ones the conversation knows.
+// claude-pro's own browser only when the call asks for it: the user wants the agent in their browser (2026-11-30), and a
+// session that used the own one before (the web console's sessions did by default for a while) would stay there.
 async function preferredTarget(preferred, w) {
   if (!preferred?.dir) return null;
   if (w && w !== 'auto' && w !== preferred.name) return null;
+  if (preferred.own && w !== 'own') return null;
   const url = await readEndpoint(preferred.dir);
   return url ? instance(preferred.own ? 'own' : preferred.name, preferred.dir, url) : null;
 }
 
 // The browser to connect to: the one used last when it is still there (see preferredTarget), else `spec` (the
 // call's browser field), else CLAUDE_PRO_BROWSER, else the first known browser that allows remote debugging, else
-// one on a profile directory of its own, else claude-pro's own when it is running. `spec` may also be a profile
-// directory.
+// one on a profile directory of its own. claude-pro's own only when asked for (browser: "own"), never in place of the
+// user's: the user wants the agent in their browser. `spec` may also be a profile directory.
 export async function resolveBrowser(spec, env, signal, preferred = null) {
   const wanted = String(spec || env?.CLAUDE_PRO_BROWSER || '').trim();
   const w = wanted.toLowerCase();
@@ -297,8 +294,6 @@ export async function resolveBrowser(spec, env, signal, preferred = null) {
   if (found.length) return { ...found[0], others: found.slice(1).map((b) => b.name) };
   const elsewhere = (await browserInstances()).filter((i) => !i.own);
   if (elsewhere.length) return { ...elsewhere[0], others: elsewhere.slice(1).map((i) => i.dir) };
-  const own = await readEndpoint(OWN.dir);
-  if (own) return { ...OWN, dir: OWN.dir, url: own, own: true };
   const installed = knownBrowsers().filter((b) => fs.existsSync(b.dir));
   throw new BrowserError(`no browser allows remote debugging. The user can turn it on in theirs (${(installed.length ? installed : knownBrowsers().slice(0, 2)).map((b) => `${b.label}: ${b.inspect}`).join('; ')}: allow remote debugging for this browser instance; the browser then asks once per session to allow the connection). Or use browser: "own" for claude-pro's own browser (its own profile: nothing to allow, but sites need a login there once).`);
 }
@@ -436,7 +431,6 @@ class BrowserSession {
 
   track(info) {
     if (info.type !== 'page') return null;
-    if (offLimits(info.url)) { this.forget(info.targetId, 'went to a page of the browser itself'); return null; }
     let tab = this.tabs.get(info.targetId);
     if (!tab) {
       const hex = /^[0-9a-f]{8,}$/i.test(info.targetId) ? info.targetId.toLowerCase() : null;
@@ -449,7 +443,7 @@ class BrowserSession {
     return tab;
   }
 
-  // A tab no longer there for the agent (closed, or on a page of the browser itself, see offLimits).
+  // A tab that was closed.
   forget(targetId, why) {
     const tab = this.tabs.get(targetId);
     if (!tab) return;
@@ -634,8 +628,7 @@ class BrowserSession {
     await this.send(tab, 'Page.navigateToHistoryEntry', { entryId: entry.id });
   }
 
-  async closeTab(tab, force) {
-    if (!tab.ours && !force) throw new BrowserError(`${tab.id} is one of the user's tabs, not one you opened: close it only when the user asks for it, with force: true`);
+  async closeTab(tab) {
     await this.cdp.send('Target.closeTarget', { targetId: tab.targetId }, { signal: this.signal });
     this.tabs.delete(tab.targetId);
     this.relabel();
