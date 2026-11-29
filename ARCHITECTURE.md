@@ -378,11 +378,10 @@ flowchart TD
 
 - **WebFetch**：先发普通请求，带 Cookie jar、手动跟随跳转。拿不到页面时交给无头 Chrome（`browser/render.js`），例如反爬验证页、403/429/503、JS 空壳页。Cloudflare 的托管验证过不去，这时报错，让模型改用 Browser。
 - **WebSearch**：用会话的模型加服务端工具 `web_search`。模型请求失败时才自己抓 DuckDuckGo/Bing 的搜索页，并在结果前注明。
-- **Browser**：经 DevTools 操作用户自己的 Edge/Chrome，或 claude-pro 自己的浏览器。
+- **Browser**：经 DevTools 操作用户自己的 Edge/Chrome，带着用户的登录状态。claude-pro 不再有自己的浏览器（2026-11-30 删掉，用户要用自己的登录态）；以前那个 profile 目录里还在运行的实例不会被当成用户的。
   - 连接由 `browser/broker.js` 替所有会话保持，每个浏览器只需点一次"允许"。
   - 标签页 ID 是 `t` 加 targetId 的前缀，重连、重启后不变。
   - 不设代码层面的限制（用户 2026-11-30 的要求：agent 操作浏览器要和用户自己一样）：用户的标签页、浏览器和扩展的页面都能打开、跳转、关闭。工具说明里只有判断上的提醒（只碰自己开的和用户指定的标签页，发布、发送、购买、删除前先问）。
-  - claude-pro 自己的浏览器启动时带 `--disable-blink-features=AutomationControlled --test-type`：Chrome 给开了远程调试的浏览器设 `navigator.webdriver`，Google 登录会因此拒绝（2026-11-29 实测）。
 - **MCP**（`core/mcp.js`）：支持 stdio 和 streamable HTTP 两种 server，配置来自 `.mcp.json` 或 settings 的 `mcpServers`。
 - **Hooks**（`core/hooks.js`）：settings 里的 command hooks。事件 JSON 经 stdin 和 `CLAUDE_PRO_HOOK_INPUT` 传入。退出码 0 表示通过，stdout 作为额外上下文；2 表示阻断，stderr 返回给模型；其他非零只警告。
 - **Skills 与自定义 Agent**（`core/agents.js`）：从 `.claude/agents`、`.claude/skills`、`.claude-pro/skills` 和用户级目录加载。

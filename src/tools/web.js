@@ -386,7 +386,7 @@ Usage notes:
       }
       const size = page.bytes > 1024 ? `${(page.bytes / 1024).toFixed(1)}KB` : `${page.bytes}B`;
       const display = { summary: `Received ${size} (${`${page.status} ${page.statusText || ''}`.trim()}${page.rendered ? ', in a headless browser' : ''})` };
-      const useBrowser = 'Open it with the Browser tool: in the user\'s browser, which may be logged in or past the check already, or with browser: "own", where the user can pass the check if it asks.';
+      const useBrowser = 'Open it with the Browser tool, in the user\'s browser, which may be logged in or past the check already (and where the user can pass the check if it asks).';
       if (page.blocked === 'check') {
         return { isError: true, content: `${url.href} shows a browser check ("${page.title || 'Just a moment...'}") that a headless browser does not get past: it wants a person. ${useBrowser}`, display };
       }

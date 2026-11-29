@@ -347,7 +347,7 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 
 ## 浏览器
 
-`Browser` 工具操作你自己的 Edge/Chrome（带着你的登录状态），也可以用 claude-pro 自己的浏览器（`browser: "own"`）。先在 Edge 的 `edge://inspect/#remote-debugging`（Chrome 是 `chrome://inspect/#remote-debugging`）里打开允许远程调试。浏览器对每个新连接都会弹窗问“是否允许远程调试”（没有“始终允许”），所以连接由一个后台小进程（`src/browser/broker.js`）替所有 claude-pro 会话保持：每个浏览器实例只需点一次“允许”，claude-pro 重启、新开会话都沿用这个连接，不再弹窗。最后一个用它的会话退出 10 分钟后，后台进程才断开连接并退出；之后再用浏览器会重新问一次。
+`Browser` 工具操作你自己的 Edge/Chrome，带着你的登录状态，网站不用再登录一次。先在 Edge 的 `edge://inspect/#remote-debugging`（Chrome 是 `chrome://inspect/#remote-debugging`）里打开允许远程调试。浏览器对每个新连接都会弹窗问“是否允许远程调试”（没有“始终允许”），所以连接由一个后台小进程（`src/browser/broker.js`）替所有 claude-pro 会话保持：每个浏览器实例只需点一次“允许”，claude-pro 重启、新开会话都沿用这个连接，不再弹窗。最后一个用它的会话退出 10 分钟后，后台进程才断开连接并退出；之后再用浏览器会重新问一次。
 
 **指定标签页**：在消息里写网址或标题里的字（例如“操作 YouTube 那个标签页”），模型在当前连着的浏览器里按标题和网址找到它。标签页 ID 是 `t` 加浏览器内部 ID 的前几位，只要标签页没关就不变：重新连接或 claude-pro 重启后，同一个 ID 还是同一个标签页，所以也可以直接在消息里写“用 t3f9a”。标签页关了，ID 就失效并报错，不会落到别的标签页上。
 

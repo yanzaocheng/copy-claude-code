@@ -1,6 +1,5 @@
-// Where a Chrome or Edge is on this machine: the Browser tool's own browser (session.js), the headless renderer of
-// WebFetch (render.js) and the web console's app window (web/server.js) start one of these. Apart from both of them,
-// which import each other's other parts.
+// Where a Chrome or Edge is on this machine: the headless renderer of WebFetch (render.js) and the web console's app
+// window (web/server.js) start one of these. Kept apart from session.js and render.js, which import each other.
 
 import fs from 'node:fs';
 import os from 'node:os';

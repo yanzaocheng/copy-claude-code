@@ -27,7 +27,7 @@ const cut = cutText; // (never between the halves of an emoji: see utils/text.js
 // The browser tool is left out when CLAUDE_PRO_BROWSER=off.
 export const browserToolEnabled = (config) => String(config?.env?.CLAUDE_PRO_BROWSER ?? '').trim().toLowerCase() !== 'off';
 
-const DESCRIPTION = `Drives a real browser (Edge, Chrome or another Chromium) through its DevTools protocol: the user's own browser, logged in as them, or claude-pro's own (browser: "own"). Use it for pages that need clicks, typing, a login or JavaScript; to read a public page, WebFetch is cheaper.
+const DESCRIPTION = `Drives a real browser (Edge, Chrome or another Chromium) through its DevTools protocol: the user's own browser, logged in as them. Use it for pages that need clicks, typing, a login or JavaScript; to read a public page, WebFetch is cheaper.
 
 Actions, with their fields:
 - tabs; open (url): a new tab; switch (tab: its id, or words of its title or address); navigate (url), back, forward, reload; close (tab)
@@ -37,7 +37,7 @@ Actions, with their fields:
 - steps: [{action, …}, …] runs several actions in one call and stops at the first that fails
 After actions you get what changed in the snapshot (+ added, ~ changed), or the new snapshot when the page changed a lot or is another page. A ref that is gone needs a new snapshot.
 
-- The first call connects. The user's browser then asks them to allow remote debugging (once per session, the connection stays): tell them before. When no browser allows it, the error says how to turn it on; or offer browser: "own" (nothing to allow, but sites need a login there once).
+- The first call connects. The user's browser then asks them to allow remote debugging (once per session, the connection stays): tell them before. When no browser allows it, the error says how to turn it on.
 - Work in tabs you opened or the one the user points to: do not read or change their other tabs.
 - Before you publish, send, buy, delete or change settings, ask, unless the user asked for exactly that.`;
 
@@ -229,9 +229,8 @@ async function step(input, ctx) {
       return { line: `Answered the ${d?.type || ''} dialog: ${input.accept === false ? 'dismissed' : 'accepted'}.`.replace(/ {2}/g, ' '), report: 'changes' };
     }
     case 'disconnect': {
-      const own = s.browser?.own;
       s.close();
-      return { line: `Disconnected (the tabs stay as they are; the next call connects again${own ? '' : ', and the user is asked again to allow it'}).` };
+      return { line: 'Disconnected (the tabs stay as they are; the next call connects again, and the user is asked again to allow it).' };
     }
     default:
       throw new BrowserError(`unknown action ${JSON.stringify(a)}: use one of ${ACTIONS.join(', ')}`);

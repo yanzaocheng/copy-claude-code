@@ -7,8 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { spawn } from '../utils/proc.js';
-import { Cdp, CdpError, abortError } from './cdp.js';
+import { CdpError, abortError } from './cdp.js';
 import { closeRenderer } from './render.js';
 import { CONFIG_DIR } from '../config.js';
 import { runText } from '../utils/shell.js';
@@ -60,7 +59,9 @@ export function knownBrowsers({ platform = process.platform, home = os.homedir()
   ];
 }
 
-const OWN = { name: 'own', label: "claude-pro's own browser", get dir() { return path.join(CONFIG_DIR, 'browser-profile'); } };
+// Where claude-pro kept a browser of its own until 2026-11-30 (the user wants the agent in their browser, logged in as
+// them): one still running from there is never taken for the user's.
+const RETIRED_DIR = () => path.join(CONFIG_DIR, 'browser-profile');
 
 function portOpen(port, ms = 400) {
   return new Promise((resolve) => {
@@ -102,33 +103,7 @@ async function explicitEndpoint(spec, signal) {
 // (where a Chrome or Edge is: executables.js, also for render.js, which this file imports)
 export { browserExecutables };
 
-// claude-pro's own browser: a Chrome (or Edge) with its own profile under the config directory, started with
-// --remote-debugging-port, so nobody is asked anything; it stays open when claude-pro exits, logins included.
-// It is not marked as automated to the sites: Chrome (157, measured 2026-11-29) sets navigator.webdriver in a browser
-// started with --remote-debugging-port, and Google's sign-in then refuses it ("此浏览器或应用可能不安全"), so the user
-// could not log in there. --disable-blink-features=AutomationControlled takes the mark away (the same sign-in then goes
-// on), and --test-type the warning bar Chrome shows for that flag.
-async function ownEndpoint(signal) {
-  const dir = OWN.dir;
-  const running = await readEndpoint(dir);
-  if (running) return running;
-  const exe = browserExecutables().find((p) => p && fs.existsSync(p));
-  if (!exe) throw new BrowserError('no Chrome or Edge is installed to start claude-pro\'s own browser with');
-  fs.mkdirSync(dir, { recursive: true });
-  try { fs.unlinkSync(path.join(dir, 'DevToolsActivePort')); } catch { /* none yet */ }
-  const child = spawn(exe, ['--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--disable-blink-features=AutomationControlled', '--test-type', 'about:blank'], { detached: true, stdio: 'ignore' });
-  child.on('error', () => {});
-  child.unref();
-  const until = Date.now() + 20_000;
-  while (Date.now() < until) {
-    await sleep(250, signal);
-    const url = await readEndpoint(dir);
-    if (url) return url;
-  }
-  throw new BrowserError(`${path.basename(exe)} did not open its DevTools port within 20 s`);
-}
-
-const howToTurnOn = (b) => `${b.label} does not allow remote debugging now. The user turns it on at ${b.inspect} (allow remote debugging for this browser instance; ${b.label} then asks once per session to allow the connection). Or use browser: "own".`;
+const howToTurnOn = (b) => `${b.label} does not allow remote debugging now. The user turns it on at ${b.inspect} (allow remote debugging for this browser instance; ${b.label} then asks once per session to allow the connection).`;
 
 // ---- Every browser instance that allows remote debugging
 //
@@ -209,22 +184,20 @@ function shortDir(dir) {
   return dir;
 }
 
-// An instance found at `dir`, for the Browser tool: {name, label, dir, url, port, isDefault, own?}.
+// An instance found at `dir`, for the Browser tool: {name, label, dir, url, port, isDefault}.
 function instance(kind, dir, url) {
-  if (kind === 'own' || samePath(dir, OWN.dir)) return { ...OWN, dir: OWN.dir, url, port: portOf(url), own: true };
   const base = knownBrowsers().find((b) => b.name === kind) || { name: kind || 'chrome', label: 'Chromium browser', inspect: 'chrome://inspect/#remote-debugging' };
   const isDefault = Boolean(base.dir) && samePath(dir, base.dir);
   return { ...base, dir, url, port: portOf(url), isDefault, label: isDefault ? base.label : `${base.label} · ${shortDir(dir)}` };
 }
 
 // The browser instances that allow remote debugging now, each once: the usual profiles of Edge, Chrome, Brave and
-// Chromium first, then the running ones on profile directories of their own, then claude-pro's own browser. The
-// process list takes about a second on Windows (PowerShell); without it, the usual places only.
+// Chromium first, then the running ones on profile directories of their own. The process list takes about a second on
+// Windows (PowerShell); without it, the usual places only.
 export async function browserInstances() {
   const candidates = knownBrowsers().map((b) => ({ kind: b.name, dir: b.dir }));
   try { candidates.push(...await runningBrowserDirs()); } catch { /* the usual places only */ }
-  candidates.push({ kind: 'own', dir: OWN.dir });
-  const seen = new Set();
+  const seen = new Set([process.platform === 'win32' ? RETIRED_DIR().toLowerCase() : RETIRED_DIR()]);
   const unique = candidates.filter((c) => {
     const key = process.platform === 'win32' ? c.dir.toLowerCase() : c.dir;
     if (seen.has(key)) return false;
@@ -241,20 +214,17 @@ export async function browserInstances() {
 // The instance the session used last (the one before a restart, too), when it is still there and
 // the call asks for no browser in particular or for one of its kind (`w`, the call's own browser field: the user's
 // pick wins over the configured default): its tab ids are the ones the conversation knows.
-// claude-pro's own browser only when the call asks for it: the user wants the agent in their browser (2026-11-30), and a
-// session that used the own one before (the web console's sessions did by default for a while) would stay there.
+// (the browser claude-pro had of its own, which a session may remember from before 2026-11-30: not gone back to)
 async function preferredTarget(preferred, w) {
-  if (!preferred?.dir) return null;
+  if (!preferred?.dir || preferred.own || samePath(preferred.dir, RETIRED_DIR())) return null;
   if (w && w !== 'auto' && w !== preferred.name) return null;
-  if (preferred.own && w !== 'own') return null;
   const url = await readEndpoint(preferred.dir);
-  return url ? instance(preferred.own ? 'own' : preferred.name, preferred.dir, url) : null;
+  return url ? instance(preferred.name, preferred.dir, url) : null;
 }
 
 // The browser to connect to: the one used last when it is still there (see preferredTarget), else `spec` (the
 // call's browser field), else CLAUDE_PRO_BROWSER, else the first known browser that allows remote debugging, else
-// one on a profile directory of its own. claude-pro's own only when asked for (browser: "own"), never in place of the
-// user's: the user wants the agent in their browser. `spec` may also be a profile directory.
+// one on a profile directory of its own: always the user's, logged in as them. `spec` may also be a profile directory.
 export async function resolveBrowser(spec, env, signal, preferred = null) {
   const wanted = String(spec || env?.CLAUDE_PRO_BROWSER || '').trim();
   const w = wanted.toLowerCase();
@@ -262,7 +232,7 @@ export async function resolveBrowser(spec, env, signal, preferred = null) {
   const again = await preferredTarget(preferred, String(spec || '').trim().toLowerCase());
   if (again) return again;
   if (w && w !== 'auto') {
-    if (w === 'own') return { ...OWN, dir: OWN.dir, url: await ownEndpoint(signal), own: true };
+    if (w === 'own') throw new BrowserError('claude-pro has no browser of its own: the agent works in the user\'s browser (edge, chrome…), where they are logged in');
     const known = knownBrowsers().find((b) => b.name === w);
     if (known) {
       const url = await readEndpoint(known.dir);
@@ -284,7 +254,7 @@ export async function resolveBrowser(spec, env, signal, preferred = null) {
       try { where = new URL(url).host; } catch { /* as given */ }
       return { name: wanted, label: `the browser at ${where}`, url };
     }
-    throw new BrowserError(`unknown browser "${wanted}": use edge, chrome, brave, chromium, own, or a DevTools address (ws://…, http://host:port, a port)`);
+    throw new BrowserError(`unknown browser "${wanted}": use edge, chrome, brave, chromium, or a DevTools address (ws://…, http://host:port, a port)`);
   }
   const found = [];
   for (const b of knownBrowsers()) {
@@ -292,10 +262,10 @@ export async function resolveBrowser(spec, env, signal, preferred = null) {
     if (url) found.push({ ...b, url, port: portOf(url), isDefault: true });
   }
   if (found.length) return { ...found[0], others: found.slice(1).map((b) => b.name) };
-  const elsewhere = (await browserInstances()).filter((i) => !i.own);
+  const elsewhere = await browserInstances();
   if (elsewhere.length) return { ...elsewhere[0], others: elsewhere.slice(1).map((i) => i.dir) };
   const installed = knownBrowsers().filter((b) => fs.existsSync(b.dir));
-  throw new BrowserError(`no browser allows remote debugging. The user can turn it on in theirs (${(installed.length ? installed : knownBrowsers().slice(0, 2)).map((b) => `${b.label}: ${b.inspect}`).join('; ')}: allow remote debugging for this browser instance; the browser then asks once per session to allow the connection). Or use browser: "own" for claude-pro's own browser (its own profile: nothing to allow, but sites need a login there once).`);
+  throw new BrowserError(`no browser allows remote debugging. The user can turn it on in theirs (${(installed.length ? installed : knownBrowsers().slice(0, 2)).map((b) => `${b.label}: ${b.inspect}`).join('; ')}: allow remote debugging for this browser instance; the browser then asks once per session to allow the connection).`);
 }
 
 // ---- Keys
@@ -400,24 +370,17 @@ class BrowserSession {
     }
     const target = given || await resolveBrowser(spec, env, this.signal, this.preferred);
     if (this.connected && sameBrowser(target, this.browser)) return null; // the same one, by another name
-    const options = { signal: this.signal, timeoutMs: browserLimits.connectMs, onWaiting: target.own ? null : () => onWaiting?.(target) };
-    const cdp = target.own ? await Cdp.connect(target.url, options) : await connectShared(target.url, options);
+    const cdp = await connectShared(target.url, { signal: this.signal, timeoutMs: browserLimits.connectMs, onWaiting: () => onWaiting?.(target) });
     this.close(); // the one before, now that the new one is there
     this.reset();
     this.cdp = cdp;
     this.browser = target;
     // the one to go back to after a reconnect or a restart (App keeps it in its restart state)
-    this.preferred = target.dir ? { name: target.own ? 'own' : target.name, dir: target.dir, own: Boolean(target.own) } : null;
+    this.preferred = target.dir ? { name: target.name, dir: target.dir } : null;
     cdp.on((method, params, sessionId) => this.onEvent(method, params, sessionId));
     await cdp.send('Target.setDiscoverTargets', { discover: true }, { signal: this.signal });
     const { targetInfos } = await cdp.send('Target.getTargets', {}, { signal: this.signal });
     for (const t of targetInfos) this.track(t);
-    if (target.own) {
-      // claude-pro's own browser: its tabs are all the agent's
-      for (const tab of this.tabs.values()) tab.ours = true;
-      const pages = [...this.tabs.values()];
-      if (pages.length === 1) await this.select(pages[0]);
-    }
     return target;
   }
 
