@@ -79,7 +79,7 @@ export const restartMethods = {
     const blockers = this.restartBlockers();
     if (blockers.length && !force) return { ok: false, message: `${cwd ? 'Changing the directory restarts the session, which would stop' : 'A restart would kill'}: ${blockers.join('; ')}.` };
     this.restartRequest = { reason, then, continueTurn, cwd, alone };
-    this.screen.schedule();
+    this.changed();
     if (!this.isTurnRunning()) this.restartNow();
     return { ok: true };
   },
@@ -206,7 +206,7 @@ export const restartMethods = {
     if (state.changedDirectory) {
       // /cd: the line it answers with, here and on the remote page (which starts again from the conversation)
       const line = `Working directory: ${this.cwd}`;
-      this.screen.log(line, '');
+      this.print(line, '');
       this.seedOutput = [line];
       return;
     }
@@ -226,8 +226,8 @@ export const restartMethods = {
       }
     }
     const line = c.dim(count > 1 ? `${text} (×${count})` : text);
-    if (this.collapsedRestart) this.screen.queueLog([line, '']); // drawn by the repaint in start()
-    else this.screen.log(line, '');
+    if (this.collapsedRestart) { this.screen.queueLog([line, '']); this.pageOutput([line, '']); } // drawn by the repaint in start()
+    else this.print(line, '');
     this.restartNote = { text, count, line };
   },
 
@@ -280,7 +280,7 @@ export const restartMethods = {
     if (wait > 0) {
       this.reloadTimer = setTimeout(() => this.maybeAutoReload(), wait + 50);
       this.reloadTimer.unref?.();
-      this.screen.schedule();
+      this.changed();
       return;
     }
     const changed = this.sourceChanged;
@@ -316,7 +316,7 @@ export const restartMethods = {
     if (r.status === 'available') {
       if (this.pendingUpdate !== r.version) {
         this.pendingUpdate = r.version;
-        this.screen.schedule();
+        this.changed();
       }
       if (this.working()) this.notice(`${APP_NAME} ${r.version} is out: it is installed as soon as this session's work is done.`);
       await this.maybeInstallUpdate({ force: true });
@@ -345,7 +345,7 @@ export const restartMethods = {
     if (busy.length) {
       if (this.updateWaitingFor !== busy.join(',')) {
         this.updateWaitingFor = busy.join(',');
-        this.screen.schedule();
+        this.changed();
         if (force) this.notice(`${APP_NAME} ${version} is installed once @${busy.join(', @')} ${busy.length === 1 ? 'is' : 'are'} done working.`);
       }
       clearTimeout(this.updateRetry);
@@ -356,7 +356,7 @@ export const restartMethods = {
     if (this.working()) return;
     this.updateWaitingFor = null;
     this.updating = version;
-    this.screen.schedule();
+    this.changed();
     let r;
     try {
       r = await installUpdate(version);
@@ -364,7 +364,7 @@ export const restartMethods = {
       r = { status: 'failed', version, error: e.message };
     } finally {
       this.updating = null;
-      this.screen.schedule();
+      this.changed();
     }
     if (this.exiting) return;
     if (r.status === 'locked') return; // another window is installing it: its files changing tell this one

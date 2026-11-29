@@ -131,11 +131,12 @@ flowchart TB
 - 归约函数 `applyEvent`、`hydrate` 只有一份，在 `web/js/transcript-model.js`。它不 import 任何模块：页面直接加载它，`remote/remote.js` 把它转出给 Node 端使用。
 - 页面连上、`/clear`、`/resume`、`/rewind` 之后，`transcriptItems` 按 `agent.messages` 重建条目。
 
-**终端打印怎么到页面**
+**会话的输出怎么到页面**
 
-- 每次 `Screen.log` 都经 `screen.onLog` 转成一个 `output` 事件。
-- 已经有专门事件的打印改走 `App.logLocal()`：用户消息回显、流式 Markdown、思考、工具头和结果、欢迎框、恢复会话时重印的历史。`logLocal` 在打印期间把 `remoteMuted` 加一，页面就不会看到两遍。
-- **约定**：新增会改变对话显示的地方时，要么发事件，要么重建条目，同时把对应的终端打印改成 `logLocal`。
+- 对话本身（用户消息、模型的文字和思考、工具调用）以事件到页面。
+- 其余的会话输出（提示、命令的回答、回合结束那行）走 `App.print()`：在终端打印，同时作为 `output` 事件给页面。
+- `Screen.log` 只画终端，页面看不到：用户消息回显、流式 Markdown、工具头和结果、欢迎框、恢复会话时重印的历史。
+- **约定**：会话要让用户看到的话用 `print()`；只有终端界面自己的东西（它已经有事件的那部分对话的画法）才直接用 `Screen.log`。
 
 **页面指令**（`App.pageCommand`，`ui/app-remote.js`）
 

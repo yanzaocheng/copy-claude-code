@@ -179,7 +179,6 @@ export class Screen {
     this.resizeTimer = null;
     this.resizeSince = 0;
     this.closed = false;
-    this.onLog = null;
     this.titleProvider = null; // () => the terminal title (tab label) to show now
     this.title = null; // what was last sent
     this.titleInherited = false; // the process before this one in the session already saved the shell's title
@@ -255,8 +254,7 @@ export class Screen {
     return Math.max(0, Math.min(this.pinned, this.height) - above - liveRows);
   }
 
-  // Append lines (strings, may contain \n) to the static log. `onLog(items)` is told about each call (the remote
-  // control mirrors what the terminal prints).
+  // Append lines (strings, may contain \n) to the static log.
   log(...items) {
     this.queueLog(items);
     this.flush();
@@ -270,7 +268,6 @@ export class Screen {
   }
 
   queueLog(items) {
-    if (this.onLog) { try { this.onLog(items); } catch { /* the listener's problem */ } }
     for (const item of items) {
       if (Array.isArray(item)) this.staticQueue.push(...item);
       else this.staticQueue.push(String(item));
@@ -466,7 +463,7 @@ export class Screen {
 }
 
 // A session with no terminal (one the web console runs, see web/host.js): what it logs is only kept (the history,
-// carried over by a restart) and passed to onLog (the live view); nothing is drawn.
+// carried over by a restart); nothing is drawn.
 export class HeadlessScreen extends Screen {
   constructor(out) {
     super(out, { pin: false });

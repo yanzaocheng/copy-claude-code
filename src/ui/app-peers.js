@@ -51,7 +51,7 @@ export const peerMethods = {
     this.customTitle = got;
     this.store.setName(got);
     this.remote?.flush();
-    this.screen.schedule();
+    this.changed();
     return got;
   },
 
@@ -157,7 +157,7 @@ export const peerMethods = {
     try { choice = await this.showDialog(dialog); } finally { clearTimeout(timer); }
     if (choice === 'once') return true;
     const timedOut = choice === 'timeout';
-    this.screen.log(c.dim(`  ✉ ${timedOut ? 'Nobody answered: declined' : 'Declined'} the task from @${f.name}`), '');
+    this.print(c.dim(`  ✉ ${timedOut ? 'Nobody answered: declined' : 'Declined'} the task from @${f.name}`), '');
     this.replyToPeer(msg, timedOut ? `Nobody at ${me} allowed this task within ${PEER_AUTH_TIMEOUT_MS / 60_000} minutes: it was not run.` : `The user of ${me} declined this task.`);
     return false;
   },
@@ -169,14 +169,14 @@ export const peerMethods = {
       // nothing else: taken as it comes, it would be a task that nobody was asked about.
       const key = `${msg.from.id}:${msg.inReplyTo}`;
       if (!this.sentToRemote.has(key)) {
-        this.screen.log(c.dim(`  ✉ Left out ${msg.kind === 'reply' ? 'an answer' : 'a notice'} from @${msg.from.name} to nothing this session sent it`), '');
+        this.print(c.dim(`  ✉ Left out ${msg.kind === 'reply' ? 'an answer' : 'a notice'} from @${msg.from.name} to nothing this session sent it`), '');
         return;
       }
       if (msg.kind === 'reply') this.sentToRemote.delete(key);
     }
     if (msg.kind === 'notice') {
       // about a task this session sent: it waits for the user over there (the text is ours, not the other side's)
-      this.screen.log(`${c.blue('✉')} ${c.bold(`@${msg.from.name}`)} ${c.dim('got the task: it waits for its user to allow it')}`, '');
+      this.print(`${c.blue('✉')} ${c.bold(`@${msg.from.name}`)} ${c.dim('got the task: it waits for its user to allow it')}`, '');
       if (!this.userSentToPeers.has(`${msg.from.id}:${msg.inReplyTo}`)) this.agent.addReminder(`The claude-pro session ${msg.from.name} on another computer got your message; its user has to allow the task there before it runs, and its answer comes once it is done (or a refusal).`);
       return;
     }
@@ -188,7 +188,7 @@ export const peerMethods = {
     const width = this.width - 1;
     if (msg.kind === 'reply' && this.userSentToPeers.delete(`${msg.from.id}:${msg.inReplyTo}`)) {
       // the answer to something the user sent: shown, and noted for the model, without a turn of its own
-      this.screen.log(`${c.blue('✉')} ${from} ${c.dim('answered:')}`, ...renderMarkdown(shown(msg.text), { width: width - 2 }).map((l) => '  ' + l), '');
+      this.print(`${c.blue('✉')} ${from} ${c.dim('answered:')}`, ...renderMarkdown(shown(msg.text), { width: width - 2 }).map((l) => '  ' + l), '');
       this.agent.addReminder(`The user sent a message to another claude-pro session, ${msg.from.name} (${msg.from.cwd}), which answered:\n${msg.text}`);
       return;
     }
@@ -200,7 +200,7 @@ export const peerMethods = {
 
   // Send `text` as the answer to `msg`, a message of another session: here, or through the relay.
   replyToPeer(msg, text) {
-    const done = () => this.screen.log(c.dim(`  ⎿  Answer sent to @${msg.from.name}`));
+    const done = () => this.print(c.dim(`  ⎿  Answer sent to @${msg.from.name}`));
     const failed = (e) => this.notice(`Could not send the answer to @${msg.from.name}: ${e.message}`, 'warn');
     if (msg.from.remote) { // from a paired computer: back through the relay (it waits there for a session that is restarting)
       if (!this.remote) { this.notice(`This session is not connected to the relay: the answer to @${msg.from.name} was not sent.`, 'warn'); return; }
@@ -252,7 +252,7 @@ export const peerMethods = {
     this.sendToPeer(found.peer || m[1], task).then(
       ({ peer }) => {
         const where = peer.remote ? `on ${peer.machine}: ${peer.cwd}` : displayPath(peer.cwd, this.cwd);
-        this.screen.log(c.dim(`  ⎿  Sent to @${peer.label || peer.name} (${where}); its answer will be shown here`), '');
+        this.print(c.dim(`  ⎿  Sent to @${peer.label || peer.name} (${where}); its answer will be shown here`), '');
       },
       (e) => this.notice(e.message, 'warn'),
     );
@@ -282,7 +282,7 @@ export const peerMethods = {
       this.refreshRemotePeers().then(() => {
         if (!/(^|\s)@(?:"[^"@]*|[^\s@"]*)$/u.test(this.editor.text.slice(0, this.editor.cursor))) return;
         this.editor.refreshSuggestions();
-        this.screen.schedule();
+        this.changed();
       });
     }
     const items = this.peerSuggestionItems(q);

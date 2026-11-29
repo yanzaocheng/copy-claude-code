@@ -207,7 +207,7 @@ export class App {
     this.driven = noProcessExit;
     this.screen = host ? new HeadlessScreen(stdout) : new Screen(stdout);
     // the session's work: what runs, what stops it, what was queued, the questions open (see session-control.js)
-    this.control = new SessionControl({ onChange: () => this.screen.schedule(), onIdle: () => this.sendWhatWaited() });
+    this.control = new SessionControl({ onChange: () => this.changed(), onIdle: () => this.sendWhatWaited() });
     // Some terminals turn Ctrl+V into a bracketed-paste sequence. Keep its raw text as a fallback
     // when the platform clipboard helper is unavailable, while still preferring clipboard images.
     this.bracketedPaste = null;
@@ -246,7 +246,6 @@ export class App {
     });
     // run by the web console (a 后台会话): only the console shows it, and ends it
     this.hidden = Boolean(host);
-    this.remoteMuted = 0; // > 0 while printing something the page is told about in its own terms
     this.remoteDialogs = 0;
     this.remoteStarting = null;
     this.seedOutput = []; // lines the page is shown after the conversation when it starts from it (see resumeAfterRestart)
@@ -274,12 +273,6 @@ export class App {
     this.storeError = (e, store) => this.notice(`Could not save the conversation to ${store.file} (${e.code || e.message}): it is written again whole before a restart, but /resume may miss what was not saved.`, 'warn');
     this.store = new SessionStore(cwd);
     this.store.onError = this.storeError;
-    // What the terminal prints goes to the remote page too, except what it is told about as events.
-    this.screen.onLog = (items) => {
-      const lines = () => items.flatMap((i) => (Array.isArray(i) ? i : [i])).flatMap((l) => String(l).split(/\r?\n/));
-      if (this.remoteMuted || !this.liveFeed?.active) return;
-      this.liveFeed.output(lines());
-    };
     this.editor = new Editor({
       history: loadHistory(cwd),
       onSubmit: (value, raw, images, display, parts) => { try { this.onSubmit(value, raw, images, display, parts); } catch (e) { this.logError(e); } },
@@ -354,13 +347,13 @@ export class App {
     this.runtime.config.onCost = (usd) => {
       this.cost += usd;
       this.store.setCost(this.cost);
-      this.screen.schedule();
+      this.changed();
     };
     this.commands = buildCommands(this);
     // The window of the model in use may come from the gateway's model list (see Config.resolveModel): asked for now,
     // so that the footer shows it before the first request.
     // not in the self-check a restart runs first: that would ask the gateway once more for every restart
-    if (!this.driven && !this.selfCheck) loadGatewayModels(this.runtime.config).then(() => this.screen.schedule());
+    if (!this.driven && !this.selfCheck) loadGatewayModels(this.runtime.config).then(() => this.changed());
     // background shells nobody took up (a session that crashed, or was never opened again): ended after a while
     if (!this.selfCheck) setTimeout(() => sweepShells().catch(() => {}), 30_000).unref?.();
     // What the session showed before a restart: repainted after a resize.
@@ -410,7 +403,7 @@ export class App {
     else if (initialPrompt?.trim()) this.onSubmit(initialPrompt, initialPrompt);
     // Nothing configured yet (no gateway login, no provider): /connect, where the gateway comes first.
     else if (!gatewayLogin(this.config.gatewayUrl) && !connectedProviders().length) {
-      Promise.resolve(this.commands.get('connect').run('')).catch((e) => this.logError(e)).finally(() => { this.screen.schedule(); this.sendWhatWaited(); });
+      Promise.resolve(this.commands.get('connect').run('')).catch((e) => this.logError(e)).finally(() => { this.changed(); this.sendWhatWaited(); });
     }
     this.startSourceWatch();
     if (!this.driven) {
@@ -466,7 +459,7 @@ export class App {
       if (title === this.topic) return;
       this.topic = title;
       store.setTopic(title);
-      this.screen.schedule();
+      this.changed();
     }, () => { /* only the title: not worth a word */ });
   }
 
@@ -554,17 +547,27 @@ export class App {
 
   // ---------------------------------------------------------------- remote control (see remote.js)
 
-  // Print to the terminal only: the remote page is told about this as an event of its own.
-  // `{soon: true}` first: drawn with the next frame (streamed text, see Screen.logSoon).
-  logLocal(...items) {
-    const soon = items[0]?.soon === true && items.shift();
-    this.remoteMuted++;
-    try { if (soon) this.screen.logSoon(...items); else this.screen.log(...items); } finally { this.remoteMuted--; }
+  // What the session says that is not the conversation itself (a notice, a command's answer, the line under a turn):
+  // printed in the terminal, and shown on the web console's page as it is. (The conversation, the user's messages,
+  // the model's text and the tool calls, reaches the page as events of its own: see liveFeed.emit.)
+  print(...items) {
+    this.screen.log(...items);
+    this.pageOutput(items);
+  }
+
+  pageOutput(items) {
+    if (!this.liveFeed?.active) return;
+    this.liveFeed.output(items.flatMap((i) => (Array.isArray(i) ? i : [i])).flatMap((l) => String(l).split(/\r?\n/)));
+  }
+
+  // The session's state changed (busy, a dialog, the cost…): what shows it is drawn again.
+  changed() {
+    this.screen.schedule();
   }
 
   // A message of the user in the transcript (typed here, on the remote page, or sent by another session).
   echoUser(text) {
-    this.logLocal(renderUserMessage(text, this.width));
+    this.screen.log(renderUserMessage(text, this.width));
     this.liveFeed.emit({ t: 'user', text: String(text) });
   }
 
@@ -592,7 +595,7 @@ export class App {
       lines.push(c.dim(` MCP: ${ok}/${mcp.length} servers connected${ok < mcp.length ? ' · /mcp for details' : ''}`));
     }
     lines.push('');
-    this.logLocal(lines);
+    this.screen.log(lines);
   }
 
   // ---------------------------------------------------------------- input
@@ -764,7 +767,7 @@ export class App {
   // `display`: how the message shows in the transcript when that is not `value` (a quote shows its first lines).
   onSubmit(value, raw, images = [], display = undefined, parts = null) {
     const text = value.trim();
-    if (!text) { this.screen.schedule(); return; }
+    if (!text) { this.changed(); return; }
     appendHistory(this.cwd, raw, parts);
     if (this.sendTypedToPeer(text)) return;
     if (this.isTurnRunning() && !this.modelSwitchAtPause(text)) {
@@ -773,7 +776,7 @@ export class App {
       return;
     }
     if (images.length) { this.startTurn(value, { images, display }); return; }
-    if (text === '?') { this.screen.log(this.shortcutsHelp()); return; }
+    if (text === '?') { this.print(this.shortcutsHelp()); return; }
     if (raw.startsWith('!')) { this.runBashMode(value.slice(1).trim()); return; }
     if (raw.startsWith('#')) { this.addMemory(value.slice(1).trim()); return; }
     if (text.startsWith('/')) {
@@ -783,7 +786,7 @@ export class App {
       if (cmd) {
         this.echoUser(text);
         // (what was typed during a command's checks goes out when the command is over: see SessionControl.run's idle)
-        Promise.resolve(cmd.run(args, rest)).catch((e) => this.logError(e)).finally(() => { this.screen.schedule(); this.sendWhatWaited(); });
+        Promise.resolve(cmd.run(args, rest)).catch((e) => this.logError(e)).finally(() => { this.changed(); this.sendWhatWaited(); });
         return;
       }
       if (!/^\/[\w:-]+$/.test(text.split(/\s/)[0])) { this.startTurn(value, { display }); return; } // e.g. a path like /usr/bin
@@ -842,7 +845,7 @@ export class App {
     const blocks = [];
     const seen = new Set();
     const read = this.runtime.tools.find((t) => t.name === 'Read');
-    const skipped = (file, why) => this.screen.log(c.dim(`  ⎿  Skipped ${displayPath(file, this.cwd)}: ${why}`));
+    const skipped = (file, why) => this.print(c.dim(`  ⎿  Skipped ${displayPath(file, this.cwd)}: ${why}`));
     const localPeers = this.peers?.peers() || [];
     for (const m of text.matchAll(/(?:^|\s)@("[^"]+"|[^\s"]+)/g)) {
       const token = m[1];
@@ -862,7 +865,7 @@ export class App {
           if (all.length > 200) entries.push(`(${all.length - 200} more entries not shown)`);
         } catch (e) { skipped(file, e.message); continue; }
         blocks.push({ type: 'text', text: `<system-reminder>Called the Bash tool with the following input: {"command":"ls ${file}"}\nResult:\n${entries.join('\n')}</system-reminder>` });
-        this.screen.log(c.dim(`  ⎿  Listed directory ${displayPath(file, this.cwd)}/`));
+        this.print(c.dim(`  ⎿  Listed directory ${displayPath(file, this.cwd)}/`));
         continue;
       }
       if (!read || !st.isFile()) continue;
@@ -876,7 +879,7 @@ export class App {
         ? { type: 'text', text: `<system-reminder>Called the Read tool with the following input: ${JSON.stringify(input)}\nResult of calling the Read tool:\n${result.content}</system-reminder>` }
         : { type: 'text', text: `<system-reminder>The user attached ${file}:</system-reminder>` });
       if (typeof result.content !== 'string') blocks.push(...result.content);
-      this.screen.log(c.dim(`  ⎿  ${result.display?.summary || 'Read'}: ${displayPath(file, this.cwd)}`));
+      this.print(c.dim(`  ⎿  ${result.display?.summary || 'Read'}: ${displayPath(file, this.cwd)}`));
     }
     return blocks;
   }
@@ -960,7 +963,7 @@ export class App {
         if (result.interrupted) {
           this.flushStreaming();
           this.flushActive(true);
-          this.screen.log(resultLines([c.red('Interrupted by user')]), '');
+          this.print(resultLines([c.red('Interrupted by user')]), '');
           if (this.restartRequest) {
             this.restartRequest = null;
             this.notice('The restart was cancelled with the turn. Run /restart to load the new code.');
@@ -978,7 +981,7 @@ export class App {
         // with what there is no footer for: the cost, the context in use, the model.
         if (result && !result.interrupted && !error) {
           const text = this.doneText();
-          this.screen.log(c.dim(text), '');
+          this.print(c.dim(text), '');
           this.markTurn(text);
         }
         this.answerPeers(result, error);
@@ -1013,14 +1016,14 @@ export class App {
   backgroundTaskDone(task) {
     const secs = Math.round((task.ended - task.started) / 1000);
     const color = task.status === 'completed' ? c.green : c.red;
-    this.screen.log(`${color(DOT)} ${c.bold('Background agent')} ${task.id} ${c.dim(`"${task.description}"`)} ${task.status} ${c.dim(`(${formatDuration(secs * 1000)})`)}`, '');
+    this.print(`${color(DOT)} ${c.bold('Background agent')} ${task.id} ${c.dim(`"${task.description}"`)} ${task.status} ${c.dim(`(${formatDuration(secs * 1000)})`)}`, '');
     if (!this.isTurnRunning() && !this.exiting && this.agent.notifications.length) this.runAgent(this.agent.drainNotifications());
-    else this.screen.schedule();
+    else this.changed();
   }
 
   async runBashMode(command) {
     if (!command) return;
-    this.screen.log(c.magenta('! ') + command);
+    this.print(c.magenta('! ') + command);
     const tool = this.runtime.tools.find((t) => t.name === 'Bash');
     await this.control.run({ status: 'Running' }, (signal) => this.bashModeCommand(tool, command, signal)).catch((e) => this.logError(e));
   }
@@ -1041,7 +1044,7 @@ export class App {
     const out = typeof result.content === 'string' ? result.content : '';
     let lines = out.split('\n');
     if (lines.length > 40) lines = [...lines.slice(0, 20), c.dim(`… +${lines.length - 40} lines`), ...lines.slice(-20)];
-    this.screen.log(resultLines(lines.map((l) => (result.isError && l === lines[lines.length - 1] ? c.red(l) : c.dim(l)))), '');
+    this.print(resultLines(lines.map((l) => (result.isError && l === lines[lines.length - 1] ? c.red(l) : c.dim(l)))), '');
     this.agent.pushMessage({
       role: 'user',
       content: [{ type: 'text', text: `<bash-input>${command}</bash-input>\n<bash-stdout>${out}</bash-stdout>\n<system-reminder>The user ran this command directly in bash mode. Take its output into account in later answers.</system-reminder>` }],
@@ -1077,7 +1080,7 @@ export class App {
         // The system prompt stays as it is until the conversation starts over (/clear or a compaction): a prompt
         // that changes in the middle of it cannot be read from the prompt cache.
         this.runtime.deferSystemPromptRefresh();
-        this.screen.log(resultLines([c.dim(`Saved to ${displayPath(file, this.cwd)} · the model sees it from the next /clear or /compact`)]));
+        this.print(resultLines([c.dim(`Saved to ${displayPath(file, this.cwd)} · the model sees it from the next /clear or /compact`)]));
       } catch (e) {
         this.notice(`Could not save the memory to ${displayPath(file, this.cwd)}: ${e.message}`, 'error');
       }
@@ -1128,9 +1131,8 @@ export class App {
     });
     const contextNote = hasSummary ? 'including the saved compaction summary' : 'including the saved conversation history';
     const omitted = restoredCount - shown.length;
-    this.logLocal(c.dim(`Resumed session ${id}: restored ${restoredCount} messages to model context, ${contextNote}; showing the ${shown.length} most recent${omitted ? ` (${omitted} older messages not printed)` : ''}.`), '');
-    this.remoteMuted++;
-    try { this.printTranscript(shown); } finally { this.remoteMuted--; }
+    this.screen.log(c.dim(`Resumed session ${id}: restored ${restoredCount} messages to model context, ${contextNote}; showing the ${shown.length} most recent${omitted ? ` (${omitted} older messages not printed)` : ''}.`), '');
+    this.printTranscript(shown);
   }
 
   printTranscript(messages) {
@@ -1240,7 +1242,7 @@ export class App {
         this.turnTokens += estimateTokens(ev.text);
         if (this.md) {
           const lines = this.md.write(ev.text);
-          if (lines.length) this.logLocal({ soon: true }, lines);
+          if (lines.length) this.screen.logSoon(lines);
           this.emitEvent({ t: 'delta', kind: 'text', text: ev.text });
         }
         break;
@@ -1249,7 +1251,7 @@ export class App {
         if (this.thinking) {
           this.emitEvent({ t: 'delta', kind: 'thinking', text: ev.text });
           const lines = this.thinking.write(ev.text);
-          if (lines.length) this.logLocal({ soon: true }, lines);
+          if (lines.length) this.screen.logSoon(lines);
         }
         break;
       case 'tool_input': {
@@ -1261,8 +1263,8 @@ export class App {
       case 'block_stop':
         if (ev.block.type === 'text' && this.md) {
           const lines = this.md.end();
-          if (lines.length) this.logLocal(lines);
-          this.logLocal('');
+          if (lines.length) this.screen.log(lines);
+          this.screen.log('');
           this.md = null;
           this.emitEvent({ t: 'stop' });
         } else if (ev.block.type === 'thinking') {
@@ -1287,7 +1289,7 @@ export class App {
       default:
         break;
     }
-    this.screen.schedule();
+    this.changed();
   }
 
   // A rate limit pause or its end, from a model request of the main agent (a turn or a compaction).
@@ -1301,7 +1303,7 @@ export class App {
     const prev = this.rateWait;
     this.rateWait = { resumeAt: ev.resumeAt, label: ev.label, polling: ev.polling, overloaded: Boolean(ev.overloaded) };
     if (shouldAnnounce(prev, ev)) this.notice(`${describePause(ev)} Esc cancels${!ev.overloaded && this.agent.pauseControl ? '; /model goes on with another model at once' : ''}.`, 'warn');
-    this.screen.schedule();
+    this.changed();
   }
 
   flushThinking() {
@@ -1310,15 +1312,15 @@ export class App {
     this.thinking = null;
     this.emitEvent({ t: 'stop' });
     const lines = t.end();
-    if (lines.length) this.logLocal(lines);
-    if (t.emittedAny) this.logLocal('');
+    if (lines.length) this.screen.log(lines);
+    if (t.emittedAny) this.screen.log('');
   }
 
   flushStreaming() {
     this.flushThinking();
     if (this.md) {
       const lines = this.md.end();
-      if (lines.length) this.logLocal(lines, '');
+      if (lines.length) this.screen.log(lines, '');
       this.md = null;
       this.emitEvent({ t: 'stop' });
     }
@@ -1334,13 +1336,13 @@ export class App {
     const entry = { tu, tool, input, status: 'running', progress: '', sub: [], subCount: 0, ctx: agent.makeCtx(), started: Date.now() };
     this.active.push(entry);
     this.emitEvent({ t: 'tool', id: tu.id, head: toolHeader(tool, input, entry.ctx, { width: REMOTE_WIDTH, dot: false }) });
-    this.screen.schedule();
+    this.changed();
     return {
       progress: (p, meta) => {
         // `all`: the whole output so far (the progress is its end), for the page's "the whole output"
         if (typeof p === 'string') { entry.progress = p; entry.progressLines = meta?.lines; entry.progressAll = meta?.all; this.liveFeed.toolProgress(tu.id, entry); }
         else if (p?.type === 'subtool') { entry.sub.push(p.header); entry.subCount++; this.emitEvent({ t: 'sub', id: tu.id, head: p.header }); }
-        this.screen.schedule();
+        this.changed();
       },
       done: (result) => {
         entry.result = result;
@@ -1359,7 +1361,7 @@ export class App {
       this.emitEvent({ t: 'tool', id: tu.id, head: toolHeader(tool, tu.input, ctx, { width: REMOTE_WIDTH, dot: false }) });
       this.remoteToolDone(entry);
     }
-    this.logLocal(toolHeader(tool, tu.input, ctx, { status: 'rejected', width: this.width }), renderToolResult(entry, { width: this.width, cwd: this.cwd }), '');
+    this.screen.log(toolHeader(tool, tu.input, ctx, { status: 'rejected', width: this.width }), renderToolResult(entry, { width: this.width, cwd: this.cwd }), '');
   }
 
   // Move finished tool entries (in call order) from the live region to the transcript.
@@ -1369,9 +1371,9 @@ export class App {
       if (e.status === 'running') { e.status = 'error'; e.result = { isError: true, content: 'Interrupted', interrupted: true }; }
       const status = e.result?.isError ? 'error' : 'done';
       this.remoteToolDone(e);
-      this.logLocal(toolHeader(e.tool, e.input, e.ctx, { status, width: this.width }), renderToolResult(e, { verbose: this.verbose, width: this.width, cwd: this.cwd }), '');
+      this.screen.log(toolHeader(e.tool, e.input, e.ctx, { status, width: this.width }), renderToolResult(e, { verbose: this.verbose, width: this.width, cwd: this.cwd }), '');
     }
-    this.screen.schedule();
+    this.changed();
   }
 
   // IO object for a sub-agent: reports its tool calls into the parent's Task entry.
@@ -1450,18 +1452,18 @@ export class App {
   }
   usage(_u, agent) {
     if (this.isMain(agent)) this.store.setCacheUntil(agent.cache.clockUntil, agent.cacheState()); // for a resumed or restarted conversation
-    this.screen.schedule();
+    this.changed();
   }
 
   compactStart(auto, agent) {
     if (!this.isMain(agent)) return;
     this.flushStreaming();
     this.status = auto ? 'Auto-compacting conversation' : 'Compacting conversation';
-    this.screen.schedule();
+    this.changed();
   }
 
   compactProgress(ev) {
-    if (ev.type === 'text' || ev.type === 'thinking') { this.turnTokens += estimateTokens(ev.text); this.screen.schedule(); }
+    if (ev.type === 'text' || ev.type === 'thinking') { this.turnTokens += estimateTokens(ev.text); this.changed(); }
     // A compaction can hit the limit too: say so instead of sitting on "Compacting conversation" for hours.
     else if (ev.type === 'rate_limit_wait' || ev.type === 'rate_limit_resume') this.rateLimitEvent(ev);
   }
@@ -1472,7 +1474,7 @@ export class App {
     if (err) return;
     this.store.setCacheUntil(agent.cache.clockUntil, agent.cacheState());
     const what = part === 'before' ? 'The earlier part of the conversation was summarized' : part === 'after' ? 'The conversation from that message on was summarized' : 'Conversation compacted';
-    this.screen.log(c.dim(`✻ ${what} (the summary is in context; /context to see usage)`), '');
+    this.print(c.dim(`✻ ${what} (the summary is in context; /context to see usage)`), '');
   }
 
   // esc esc on an empty prompt: the rewind menu, as in Claude Code (/rewind). Not while a turn runs (esc stops it).
@@ -1487,13 +1489,13 @@ export class App {
     // Long notices (the rate limit ones are) break between words, not wherever the terminal width falls.
     // A notice of several lines (a hook's warning, say) keeps its lines, each one indented and wrapped.
     const width = Math.max(20, this.width - 4);
-    this.screen.log(String(text).split('\n').flatMap((line) => wordWrap(line, width)).map((line) => color(`  ${line.trimEnd()}`)));
+    this.print(String(text).split('\n').flatMap((line) => wordWrap(line, width)).map((line) => color(`  ${line.trimEnd()}`)));
   }
 
   logError(e) {
     const msg = e?.message || String(e);
-    this.screen.log(c.red(`${DOT} API Error: ${msg}`), '');
-    if (process.env.CLAUDE_PRO_DEBUG && e?.stack) this.screen.log(c.dim(e.stack));
+    this.print(c.red(`${DOT} API Error: ${msg}`), '');
+    if (process.env.CLAUDE_PRO_DEBUG && e?.stack) this.print(c.dim(e.stack));
   }
 
   // ---------------------------------------------------------------- live region

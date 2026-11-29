@@ -106,7 +106,7 @@ export const remoteMethods = {
         }),
         message: (frame) => (this.exiting ? false : this.onRelayMessage(frame)),
         changed: () => {
-          this.screen.schedule();
+          this.changed();
           if (remote.online && Date.now() - this.remotePeersAt > 10_000) this.refreshRemotePeers();
         },
       },
@@ -115,7 +115,7 @@ export const remoteMethods = {
     this.remote = remote;
     this.remotePeersTimer ??= setInterval(() => { if (this.remote?.online) this.refreshRemotePeers(); }, 60_000);
     this.remotePeersTimer.unref?.();
-    this.screen.schedule();
+    this.changed();
     return remote;
   },
 
@@ -123,7 +123,7 @@ export const remoteMethods = {
     this.remote?.close();
     this.remote = null;
     this.remotePeers = [];
-    this.screen.schedule();
+    this.changed();
   },
 
   // A message from a paired computer: opened with the key only the two of them have (a message that does not open is
@@ -220,7 +220,7 @@ export const remoteMethods = {
     const ready = this.runtime.systemPromptReady?.() ?? true;
     const key = `${a.messages.length}|${this.runtime.tools.length}|${ready}`;
     if (this.contextGuess?.key !== key) {
-      if (!ready) this.runtime.prepareSnapshot().then(() => this.screen.schedule());
+      if (!ready) this.runtime.prepareSnapshot().then(() => this.changed());
       let used = 0;
       try { used = (ready ? estimateTokens(this.runtime.systemPrompt()) : 0) + estimateTokens(a.toolSchemas()) + estimateTokens(a.messages); } catch { /* 0 */ }
       this.contextGuess = { key, used };
@@ -260,7 +260,7 @@ export const remoteMethods = {
     } else {
       d.resolve(valueAt(index));
     }
-    this.screen.schedule();
+    this.changed();
     return {};
   },
 
@@ -281,7 +281,7 @@ export const remoteMethods = {
     if (this.dialogs.length && !this.isTurnRunning()) throw new Error('A question is open: answer it first.');
     const queued = this.isTurnRunning();
     this.onSubmit(value, value, pictures);
-    this.screen.schedule();
+    this.changed();
     return { queued };
   },
 
@@ -289,7 +289,7 @@ export const remoteMethods = {
   remoteInterrupt() {
     this.control.cancelDialogs();
     this.interrupt();
-    this.screen.schedule();
+    this.changed();
     return {};
   },
 

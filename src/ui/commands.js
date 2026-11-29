@@ -183,7 +183,7 @@ export async function effortChoices(cfg, { cached = false } = {}) {
 export function buildCommands(app) {
   const commands = new Map();
   const add = (cmd) => commands.set(cmd.name, cmd);
-  const log = (...lines) => app.screen.log(...lines);
+  const log = (...lines) => app.print(...lines);
   const out = (lines) => log(resultLines(Array.isArray(lines) ? lines : [lines]), '');
 
   // /model and /effort choices are kept for later sessions (rememberChoice), for the provider in use; say so, or why
@@ -1104,7 +1104,7 @@ export function buildCommands(app) {
           c.dim(`On the other computer: /pair ${code}, or in its web console 我的电脑 → 添加电脑. A wrong code may be tried three times. /pair cancel cancels it.`),
         ]),
       }).then((d) => {
-        app.screen.log(resultLines([`${c.green('✔')} Paired with ${c.bold(d.name)}.`, c.dim('Its sessions and the sessions here can send each other tasks now. /devices lists your paired computers, and sets which ones ask you first.')]), '');
+        app.print(resultLines([`${c.green('✔')} Paired with ${c.bold(d.name)}.`, c.dim('Its sessions and the sessions here can send each other tasks now. /devices lists your paired computers, and sets which ones ask you first.')]), '');
         app.syncRemote();
       }, (e) => {
         if (e.name !== 'AbortError') app.notice(`Not paired: ${e.message}`, 'warn');
