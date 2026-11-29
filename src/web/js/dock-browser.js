@@ -5,10 +5,15 @@
 // The page comes as pictures (its own frames, drawn on a canvas, fitted to the room there is); nothing of it runs in
 // this page. Input goes back in order, gathered while a request is on its way (through 远程访问 a request takes a
 // while), mouse moves and wheel turns merged into the newest. Typing goes through a hidden text box, so that an input
-// method (拼音) composes here and its text goes into the page when committed. Only a browser tab shown keeps its stream
-// (a browser opens at most six connections to the console, see dock-terminal.js).
+// method (拼音) composes here and its text goes into the page when committed; the box sits where the page's caret is
+// (the console looks it up after input), so the input method's window shows by the field, and shows what is being
+// composed. Copying (Ctrl+C, or the menu on a phone) puts the page's selected text on this device's clipboard too, for
+// 远程访问 (on this machine the page's copy is already there). Only a browser tab shown keeps its stream (a browser opens
+// at most six connections to the console, see dock-terminal.js).
+//
+// 我来操作 takes the browser from the agent: its calls wait until the user hands it back (browser/panel.js).
 
-import { api, fail, esc, $ } from "./util.js";
+import { api, fail, esc, $, toast } from "./util.js";
 import { menuAt } from "./dock-util.js";
 import { popMenu } from "./composer.js";
 
@@ -19,6 +24,9 @@ const FORWARD = svg('<path d="M5 12h14M13 6l6 6-6 6"/>');
 const RELOAD = svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>');
 const PLUS = svg('<path d="M12 5v14M5 12h14"/>');
 const MORE = svg('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>');
+const HAND = svg('<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>');
+// (the page's own copy lands on this machine's clipboard: only a console reached from elsewhere copies again here)
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const BUTTONS = ["left", "middle", "right"];
 const modsOf = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 const pressedButton = (b) => (b & 1 ? "left" : b & 2 ? "right" : b & 4 ? "middle" : "none");
@@ -31,6 +39,7 @@ export function browserPane(ctx) {
       <button type="button" class="icon-btn" data-b="back" title="后退" aria-label="后退" disabled>${BACK}</button>
       <button type="button" class="icon-btn" data-b="forward" title="前进" aria-label="前进" disabled>${FORWARD}</button>
       <button type="button" class="icon-btn" data-b="reload" title="刷新" aria-label="刷新">${RELOAD}</button>
+      <button type="button" class="icon-btn bv-control" data-b="control" title="我来操作：agent 先不用浏览器，等你交还" aria-label="我来操作" aria-pressed="false">${HAND}</button>
       <form class="bv-url"><input type="text" spellcheck="false" autocomplete="off" placeholder="输入网址或要搜索的字" aria-label="地址"></form>
       <button type="button" class="icon-btn bv-tabs" data-b="tabs" title="标签页" aria-label="标签页" aria-haspopup="menu" aria-expanded="false"><span class="bv-count">0</span></button>
       <button type="button" class="icon-btn" data-b="new" title="新标签页" aria-label="新标签页">${PLUS}</button>
@@ -44,6 +53,8 @@ export function browserPane(ctx) {
   let es = null, viewerId = null, st = null, shown = false, disposed = false, idleTimer = 0, sizeTimer = 0, lost = false;
   let bitmap = null, meta = null, rect = null, frameSeq = 0, drawnSeq = 0;
   let queue = [], sending = false;
+  let caretAt = null; // where the page's caret is (page CSS pixels): the hidden text box goes there
+  const selectionWaiters = []; // copies waiting for the page's selected text, in the order asked
   const pressed = new Set();
 
   // ---- what the console says
@@ -95,6 +106,13 @@ export function browserPane(ctx) {
     $('[data-b="reload"]', el).disabled = !running || !s.shown;
     $('[data-b="tabs"]', el).disabled = !running;
     $('[data-b="new"]', el).disabled = !running;
+    const control = s.control || {};
+    const handBtn = $('[data-b="control"]', el);
+    handBtn.disabled = !running && !control.user;
+    handBtn.setAttribute("aria-pressed", control.user ? "true" : "false");
+    handBtn.classList.toggle("on", Boolean(control.user));
+    handBtn.title = control.user ? "还给 agent" : "我来操作：agent 先不用浏览器，等你交还";
+    handBtn.setAttribute("aria-label", control.user ? "还给 agent" : "我来操作");
     $(".bv-count", el).textContent = String((s.pages || []).length);
     if (document.activeElement !== urlInput) urlInput.value = s.url && s.url !== "about:blank" ? s.url : "";
     ctx.setTitle(s.title && s.url !== "about:blank" ? `浏览器 · ${s.title}` : "浏览器", s.url && s.url !== "about:blank" ? s.url : "claude-pro 的浏览器");
@@ -105,8 +123,13 @@ export function browserPane(ctx) {
         ok: () => act({ do: "dialog", accept: true, ...(prompt ? { text: $(".bv-prompt", note)?.value || "" } : {}) }),
         cancel: () => act({ do: "dialog", accept: false }),
       });
+    } else if (control.user) {
+      showNote(`<span class="bv-dialog">${control.waiting ? "agent 在等你交还浏览器。" : "你在操作这个浏览器，agent 用到它时会等你交还。"}</span><button type="button" class="button small" data-n="back">还给 agent</button>`, {
+        back: () => act({ do: "control", on: false }),
+      });
     } else if (s.error) showNote(`<span>${esc(s.error)}</span>`);
     else showNote("");
+    note.classList.toggle("control", Boolean(control.user) && !s.dialog && !(lost && st));
     empty.hidden = running && Boolean(s.shown) && Boolean(bitmap);
     if (!running && st) {
       empty.innerHTML = s.starting
@@ -157,6 +180,18 @@ export function browserPane(ctx) {
     rect = { x: (cw - w) / 2, y: (ch - h) / 2, w, h, scale };
     g.imageSmoothingQuality = "high";
     g.drawImage(bitmap, rect.x * dpr, rect.y * dpr, w * dpr, h * dpr);
+    placeKeys();
+  }
+  // the hidden text box at the page's caret, as high as its line
+  function placeKeys(caret = caretAt) {
+    caretAt = caret;
+    if (!caret || !rect || !meta) return;
+    const h = Math.max(12, caret.h * rect.scale);
+    const x = rect.x + caret.x * rect.scale, y = rect.y + (caret.y + meta.top) * rect.scale;
+    keys.style.left = `${Math.max(0, Math.min(view.clientWidth - 8, x))}px`;
+    keys.style.top = `${Math.max(0, Math.min(view.clientHeight - h, y))}px`;
+    keys.style.height = `${h}px`;
+    keys.style.fontSize = `${Math.max(12, Math.round(h * 0.75))}px`;
   }
   new ResizeObserver(() => { paint(); sendSize(); }).observe(view);
 
@@ -166,7 +201,14 @@ export function browserPane(ctx) {
     sending = true;
     while (queue.length && !disposed) {
       const events = queue.splice(0);
-      try { await api("/api/browser/input", { method: "POST", body: { events } }); } catch (e) { if (e.status === 409) { queue = []; break; } }
+      const asked = events.filter((e) => e.type === "selection").length;
+      let r = null;
+      try { r = await api("/api/browser/input", { method: "POST", body: { events } }); } catch (e) { if (e.status === 409) queue = []; }
+      if (r?.caret) placeKeys(r.caret);
+      for (let i = 0; i < asked; i++) {
+        const w = selectionWaiters.shift();
+        if (typeof r?.selection === "string" && r.selection) w?.resolve(r.selection); else w?.reject(new Error("nothing selected"));
+      }
     }
     sending = false;
   }
@@ -195,6 +237,7 @@ export function browserPane(ctx) {
     if (!p || e.button > 2) return;
     e.preventDefault();
     // the hidden text box goes where the click was: an input method's window shows there, near the field
+    caretAt = null;
     keys.style.left = `${Math.max(0, e.clientX - canvas.getBoundingClientRect().left)}px`;
     keys.style.top = `${Math.max(0, e.clientY - canvas.getBoundingClientRect().top)}px`;
     keys.focus({ preventScroll: true });
@@ -231,6 +274,7 @@ export function browserPane(ctx) {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v") return; // (the paste brings the text)
     e.preventDefault();
+    if (mod && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "x") && !LOCAL) copySelection();
     const printable = [...e.key].length === 1 && !mod && !e.altKey;
     pressed.add(e.code);
     push({ type: "key", kind: "down", key: e.key, code: e.code, keyCode: e.keyCode, mods: modsOf(e), ...(printable ? { text: e.key } : e.key === "Enter" ? { text: "\r" } : {}) });
@@ -240,8 +284,20 @@ export function browserPane(ctx) {
     e.preventDefault();
     push({ type: "key", kind: "up", key: e.key, code: e.code, keyCode: e.keyCode, mods: modsOf(e) });
   });
-  keys.addEventListener("compositionend", (e) => { if (e.data) push({ type: "text", text: e.data }); keys.value = ""; });
-  keys.addEventListener("input", (e) => { if (e.isComposing || !keys.value) return; push({ type: "text", text: keys.value }); keys.value = ""; });
+  // (while an input method composes, the box shows what it has, at the caret)
+  keys.addEventListener("compositionstart", () => keys.classList.add("composing"));
+  keys.addEventListener("compositionend", (e) => {
+    keys.classList.remove("composing");
+    keys.style.width = "";
+    if (e.data) push({ type: "text", text: e.data });
+    keys.value = "";
+  });
+  keys.addEventListener("input", (e) => {
+    if (e.isComposing) { keys.style.width = `${Math.max(2, [...keys.value].length + 1)}em`; return; }
+    if (!keys.value) return;
+    push({ type: "text", text: keys.value });
+    keys.value = "";
+  });
   keys.addEventListener("paste", (e) => {
     e.preventDefault();
     const text = e.clipboardData?.getData("text/plain");
@@ -252,6 +308,34 @@ export function browserPane(ctx) {
     for (const code of pressed) push({ type: "key", kind: "up", key: code.replace(/^(Key|Digit)|(Left|Right)$/g, ""), code, keyCode: 0, mods: 0 });
     pressed.clear();
   });
+
+  // ---- the clipboard
+  // The page's selected text onto this device's clipboard. Asked for in the order of the input (before a cut takes it
+  // away); the clipboard is written with a promise of it, which keeps the user's gesture (Safari wants one), and left
+  // as it was when nothing is selected.
+  function copySelection(viaMenu = false) {
+    const text = new Promise((resolve, reject) => {
+      if (viaMenu) act({ do: "selection" }).then((r) => (r?.text ? resolve(r.text) : reject(new Error("nothing selected"))));
+      else { selectionWaiters.push({ resolve, reject }); push({ type: "selection" }); }
+    });
+    text.catch(() => {});
+    (async () => {
+      try {
+        if (window.ClipboardItem && navigator.clipboard?.write) {
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+        } else await navigator.clipboard.writeText(await text);
+        if (viaMenu) toast("已复制选中的文字");
+      } catch (e) {
+        if (viaMenu) toast(await text.then(() => "复制不了：浏览器不允许写剪贴板", () => "页面里没有选中的文字"), "error");
+      }
+    })();
+  }
+  async function pasteFromClipboard() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) { push({ type: "text", text }); keys.focus({ preventScroll: true }); } else toast("剪贴板里没有文字");
+    } catch { toast("读不了剪贴板：请在页面里点一下要粘贴的位置，再按 Ctrl+V", "error"); }
+  }
 
   // ---- the toolbar
   async function act(body) {
@@ -277,6 +361,7 @@ export function browserPane(ctx) {
     if (!b || b.disabled) return;
     const what = b.dataset.b;
     if (what === "back" || what === "forward" || what === "reload") act({ do: what });
+    else if (what === "control") act({ do: "control", on: !st?.control?.user });
     else if (what === "new") newTab();
     else if (what === "tabs") {
       const pages = st?.pages || [];
@@ -286,12 +371,18 @@ export function browserPane(ctx) {
       const running = Boolean(st?.running);
       const items = running ? [
         st.onScreen ? { label: "收起桌面上的窗口", value: "hide", description: "只在这里显示" } : { label: "在桌面窗口中打开", value: "show", description: "拖文件进网页、看视频时用" },
-        ...(st.shown ? [{ label: "关闭这个标签页", value: "close" }] : []),
+        ...(st.shown ? [
+          { label: "复制选中的文字", value: "copy", description: "到这台设备的剪贴板" },
+          { label: "粘贴到页面", value: "paste", description: "这台设备剪贴板里的文字" },
+          { label: "关闭这个标签页", value: "close" },
+        ] : []),
         { label: "关闭浏览器", value: "quit", danger: true, description: "登录状态会保留" },
       ] : [{ label: "启动浏览器", value: "start" }];
       menuAt(r.right - 230, r.bottom + 4, items, (v) => {
         if (v === "show" || v === "hide") act({ do: "window", show: v === "show" });
         else if (v === "close") act({ do: "close", id: st.shown });
+        else if (v === "copy") copySelection(true);
+        else if (v === "paste") pasteFromClipboard();
         else if (v === "quit") { if (confirm("关闭 claude-pro 的浏览器？正在用它的 agent 下次会重新启动它。")) act({ do: "quit" }); }
         else if (v === "start") act({ do: "start" });
       });

@@ -154,8 +154,12 @@ flowchart TB
 - xterm.js 终端：后端是 `web/pty.js` → `web/pty-host.js`。
 - 浏览器（编辑区的一个标签，`web/js/dock-browser.js`）：实时显示 claude-pro 自己的浏览器，后端是 `web/browser-view.js`。
   - 画面是页面自己的帧（`Page.startScreencast`），画在 canvas 上：网页脚本不在控制台页面里运行（iframe、webview 会给网页一条通向控制台的路，Cursor 的 EMBRACE 漏洞就是这样）。
-  - 一次显示一个页面：agent 最近选中的标签页（`session.js` 的 `announceOwnTab`）、刚打开的标签页，或用户在面板里选的。只在有面板显示时出帧，按最大的那个面板的尺寸，帧间隔至少 `frameMs`；跟不上的面板（远程访问）只拿最新的一帧，不排队。
-  - 输入（鼠标、滚轮、按键、粘贴、输入法提交的文字）是按顺序批量 POST 的 DevTools 输入事件；输入法在页面这边的隐藏文本框里合成。
+  - 一次显示一个页面：agent 最近选中的标签页（`browser/panel.js` 的 `announceOwnTab`）、刚打开的标签页，或用户在面板里选的。用户正在面板里操作时（`userActive`），画面不跟着 agent 跳走。只在有面板显示时出帧，按最大的那个面板的尺寸，帧间隔至少 `frameMs`；跟不上的面板（远程访问）只拿最新的一帧，不排队。
+  - 输入（鼠标、滚轮、按键、粘贴、输入法提交的文字）是按顺序批量 POST 的 DevTools 输入事件。点击、按键之后，控制台在页面里查一次光标位置（`CARET`），面板把隐藏文本框挪到那里：输入法的候选窗跟着出现在输入框旁边，合成中的拼音显示在这个文本框里。页面弹出 alert/confirm 时，输入请求立刻返回（`pageInput`），不等对话框关掉。
+  - 复制：远程访问时，Ctrl+C/X 或菜单"复制选中的文字"把页面里选中的文字（密码框除外）写到用户这台设备的剪贴板；在本机打开控制台时，页面自己的复制已经进了系统剪贴板，不再重复写。
+  - 用户和 agent 共用这个浏览器（`browser/panel.js`，同一进程里的共享状态）：
+    - 「我来操作」把浏览器从 agent 手里拿过来，agent 的 Browser 调用在 `waitForPanel` 里等，直到用户交还（最多 `maxWaitMs`，超时返回错误让模型去问用户）；没拿过来时，用户最近 `graceMs` 内在面板里操作过，agent 也先等一等，不在用户输密码时去点别处。等的时候转录里显示进度。
+    - 用户在面板里做的事记在 `logPanel`：点了什么（按页面里的元素描述）、在哪个输入框打了几个字（不记内容）、去了哪个网址、切换和关闭标签页、怎么回答对话框。agent 下一次用浏览器时，这些作为一条说明放在工具结果最前面（`panelNote`，每个会话从它连上浏览器之后算起）。
   - 控制台进程设 `ownBrowserOptions.panel`：它的会话在调用不指定浏览器时用 claude-pro 自己的浏览器；控制台启动的这个浏览器窗口放在屏幕外（实测：屏幕外的窗口照常按屏幕刷新率出帧，最小化的不出），面板菜单可以把它挪到桌面上。
   - agent 开始在这个浏览器里工作时（会话状态里的 `browser`），实时页面自动打开面板显示它，每个会话一次。
 - CodeMirror 和 xterm.js 由 `scripts/build-vendor.mjs` 打包到 `web/vendor/`，不要手改。

@@ -14,6 +14,7 @@ import { CONFIG_DIR } from '../config.js';
 import { runText } from '../utils/shell.js';
 import { connectShared } from './broker.js';
 import { browserExecutables } from './executables.js';
+import { panelSeq, announceOwnTab } from './panel.js';
 
 export const browserLimits = {
   connectMs: 120_000, // the user may take a while to click Allow
@@ -139,16 +140,8 @@ export async function ownBrowserUrl({ start = false, signal } = {}) {
   return start ? ownEndpoint(signal) : readEndpoint(OWN.dir);
 }
 
-// The tab a session's Browser tool works in now, in claude-pro's own browser: the web console's panel shows it.
-const selectListeners = new Set();
-export function onOwnBrowserSelect(fn) {
-  selectListeners.add(fn);
-  return () => selectListeners.delete(fn);
-}
-export function announceOwnTab(s) {
-  if (!s?.browser?.own || !s.current) return;
-  for (const fn of selectListeners) { try { fn(s.current.targetId); } catch { /* only a view */ } }
-}
+// (the tab the agent works in, for the web console's panel: panel.js)
+export { onOwnBrowserSelect, announceOwnTab } from './panel.js';
 
 const howToTurnOn = (b) => `${b.label} does not allow remote debugging now. The user turns it on at ${b.inspect} (allow remote debugging for this browser instance; ${b.label} then asks once per session to allow the connection). Or use browser: "own".`;
 
@@ -383,6 +376,7 @@ class BrowserSession {
     this.cdp = null;
     this.browser = null;
     this.preferred = null; // {name, dir, own}: the instance to connect to again (see resolveBrowser)
+    this.panelSeen = 0; // what the user did in the web console's panel was told up to there (panel.js panelSeq)
     this.lock = Promise.resolve();
     this.signal = null;
     this.reset();
@@ -435,6 +429,7 @@ class BrowserSession {
     const { targetInfos } = await cdp.send('Target.getTargets', {}, { signal: this.signal });
     for (const t of targetInfos) this.track(t);
     if (target.own) {
+      this.panelSeen = panelSeq(); // (what the user did there before is not this connection's news)
       // claude-pro's own browser: its tabs are all the agent's
       for (const tab of this.tabs.values()) tab.ours = true;
       const pages = [...this.tabs.values()];

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { browserSessionFor, BrowserError, CdpError, refId, safeUrl, ownBrowserOptions, announceOwnTab } from '../browser/session.js';
+import { waitForPanel, panelNote, panelSeq, panelTiming } from '../browser/panel.js';
 import { snapshotLines, renderLines, diffLines, renderDiff, findLines } from '../browser/snapshot.js';
 import { CONFIG_DIR } from '../config.js';
 import { resolvePath } from '../utils/paths.js';
@@ -265,6 +266,15 @@ async function quietState(tab, unsettled) {
   return header(tab);
 }
 
+const keptBrowser = `The user has kept the browser (taken over in the 浏览器 panel) for ${panelTiming.maxWaitMs / 60_000} minutes: ask them to hand it back there, or what to do.`;
+
+// What the user did in the web console's 浏览器 panel since the last call: a note of the call's result.
+function takePanelNote(s) {
+  const note = panelNote(s.panelSeen, (targetId) => s.tabs.get(targetId)?.id || `t${String(targetId).slice(0, 4).toLowerCase()}`);
+  s.panelSeen = panelSeq();
+  if (note) s.notes.push(note);
+}
+
 async function run(input, ctx) {
   const s = session();
   const steps = Array.isArray(input.steps) && input.steps.length ? input.steps : [input];
@@ -280,14 +290,21 @@ async function run(input, ctx) {
       ctx.onProgress?.(`Waiting for the user to allow remote debugging in ${b.label} ("Allow remote debugging?" → Allow)…`);
     }, { defaultOwn: panel });
     if (target) {
-      const seen = panel && target.own ? ': the user sees it in the 浏览器 panel of the web console and can act in it (log in, solve a check); for a site that needs their own login, they log in there once, or you pass browser: "edge" or "chrome" for theirs' : '';
+      const seen = panel && target.own ? ': the user sees it in the 浏览器 panel of the web console and can act in it (log in, solve a check) or take it over (your calls then wait until they hand it back, and you are told what they did); for a site that needs their own login, they log in there once, or you pass browser: "edge" or "chrome" for theirs' : '';
       out.push(`Connected to ${target.label}${seen}${target.others?.length ? ` (${target.others.join(', ')} allow${target.others.length === 1 ? 's' : ''} it too: pass browser to use ${target.others.length === 1 ? 'it' : 'one of them'})` : ''}.`);
     }
-    announceOwnTab(s);
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     return { isError: true, content: `Cannot use the browser: ${e.message}` };
   }
+  // claude-pro's own browser in the web console: the user may have taken it in the 浏览器 panel, or be acting there
+  const own = Boolean(s.browser?.own);
+  if (own && (await waitForPanel({ signal: ctx.signal, onProgress: ctx.onProgress })).gaveUp) {
+    takePanelNote(s);
+    return { isError: true, content: [...s.takeNotes(), keptBrowser].join('\n') };
+  }
+  if (own) takePanelNote(s);
+  announceOwnTab(s);
   let failed = false;
   let pending = null; // what to show of the page at the end: 'page' | 'changes'
   let unsettled = false; // a step changed the page, and it has not settled since
@@ -298,6 +315,7 @@ async function run(input, ctx) {
     try {
       // what a step started (a page loading, a menu opening) is done before the next step reads or acts on the page
       if (unsettled && s.current) { await s.settle(s.current); unsettled = false; }
+      if (own && i > 0 && (await waitForPanel({ signal: ctx.signal, onProgress: ctx.onProgress })).gaveUp) throw new BrowserError(keptBrowser);
       const r = await step(x, ctx);
       out.push(`${n}${r.line}`);
       if (r.images) images.push(...r.images);
@@ -323,6 +341,7 @@ async function run(input, ctx) {
   }
   if (tab && !tab.dialog) await s.release(tab);
   announceOwnTab(s);
+  if (own) takePanelNote(s);
   const text = [...s.takeNotes(), ...out].join('\n');
   const last = out.find((l) => /failed:/.test(l)) || out[out.length - 1] || '';
   return {

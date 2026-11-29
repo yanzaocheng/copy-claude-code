@@ -929,7 +929,10 @@ body.dock-dragging iframe, body.dock-dragging .xterm, body.dock-dragging .cm-edi
 .bv-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--surface-3); }
 .bv-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: default; touch-action: none; }
 .bv-view:focus-within { box-shadow: inset 0 0 0 2px var(--accent-line); }
-.bv-keys { position: absolute; left: 0; top: 0; width: 2px; height: 18px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; font-size: 14px; }
+.bv-keys { position: absolute; left: 0; top: 0; width: 2px; height: 18px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; font-size: 14px; line-height: 1.15; }
+.bv-keys.composing { opacity: 1; z-index: 2; min-width: 2em; max-width: 60%; padding: 0 3px; border-radius: 3px; background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--accent-line), 0 2px 8px rgba(0, 0, 0, .18); }
+.bv-control.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.bv-note.control { background: var(--accent-soft); }
 .bv-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 24px; background: var(--main-bg); color: var(--text-2); font-size: 13.5px; text-align: center; }
 .bv-empty[hidden] { display: none; }
 .bv-empty p { margin: 0; max-width: 420px; line-height: 1.6; }
