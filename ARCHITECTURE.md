@@ -162,6 +162,9 @@ flowchart TB
     - 用户在面板里做的事记在 `logPanel`：点了什么（按页面里的元素描述）、在哪个输入框打了几个字（不记内容）、去了哪个网址、切换和关闭标签页、怎么回答对话框。agent 下一次用浏览器时，这些作为一条说明放在工具结果最前面（`panelNote`，每个会话从它连上浏览器之后算起）。
   - 控制台进程设 `ownBrowserOptions.panel`：它的会话在调用不指定浏览器时用 claude-pro 自己的浏览器；控制台启动的这个浏览器窗口放在屏幕外（实测：屏幕外的窗口照常按屏幕刷新率出帧，最小化的不出），面板菜单可以把它挪到桌面上。
   - agent 开始在这个浏览器里工作时（会话状态里的 `browser`），实时页面自动打开面板显示它，每个会话一次。
+  - 选取元素：面板发 `hover`、`pick` 两种输入（不传给页面）。`FIND_AT` 在页面里找点到的元素（进同源 iframe；小的按钮、链接里点到的子元素算作那个按钮），`pickAt` 用它的 backendNodeId 作 ref（就是 Browser 工具快照里的 `e…`，各个连接通用）、按 `session.js` 同样的规则算标签页 ID。面板把描述作为引用加进实时页面的输入框（`dock.js` 的 `setDockQuote`）。agent 还没选标签页时，Browser 工具就用面板正在显示的那个（`panelShownTab`），引用里的 ref 直接能用。
+  - 本机的网页：对话里指向本机地址的链接（`markdown.js` 的 `localLinks`，工具输出里被颜色码断开的地址先接上）由 `dock.js` 拦下，用 `open` 动作在面板里打开（同一地址的标签页重新加载，浏览器没启动就先启动，`connect({keep})` 在没有面板连上时也连着）。地址栏列出本机的网页服务（`localServers`：netstat/lsof 找监听本机或全部地址的端口，逐个 GET /，留下回 HTTP 的；排除控制台自己、终端宿主、浏览器调试端口、Node inspector，非常见服务程序只留有页面标题的）。
+  - 文件：面板连着时，浏览器的下载由控制台接管（`Browser.setDownloadBehavior` 的 allowAndName 到暂存目录，完成后按网站给的文件名移到"下载"文件夹，重名加序号），列在状态里，`/api/browser/download/<id>` 给设备取，agent 从 `panelNote` 得知存放位置。实测：设下载方式的那个连接断开后浏览器恢复默认，所以面板关掉后的下载由浏览器自己存。页面的文件选择框被拦下（`Page.setInterceptFileChooserDialog`，否则会在屏幕外弹一个看不见的窗口），面板请用户从设备选文件，文件经 `/api/browser/upload` 流式传到 `browser-uploads/`（保留一天），再用 `DOM.setFileInputFiles` 交给页面；拖到面板上的文件用 `Input.dispatchDragEvent` 放进页面。上传是唯一不发 JSON 的请求，要带 `x-claude-pro-upload` 头（跨站页面不能不经预检发这个头）。
 - CodeMirror 和 xterm.js 由 `scripts/build-vendor.mjs` 打包到 `web/vendor/`，不要手改。
 
 ### 3.4 会话之间的消息与配对的电脑

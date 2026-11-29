@@ -1,6 +1,6 @@
 // claude-pro's own browser shared by the agent (the Browser tool) and the user (the web console's 浏览器 panel,
 // web/browser-view.js), in one process: which tab the agent works in (the panel shows it), who has the browser now, and
-// what the user did in it, told to the agent at its next call.
+// what the user did in it and the files it downloaded, told to the agent at its next call.
 //
 // The user can take the browser (我来操作): the agent's calls then wait until they hand it back, or until they have
 // kept it maxWaitMs. Without taking it, a call also waits while the user is acting in the panel (input in the last
@@ -9,7 +9,7 @@
 export const panelTiming = { graceMs: 8000, maxWaitMs: 20 * 60_000, pollMs: 250, keep: 60, told: 25 };
 
 const panel = { user: false, lastInput: 0, waiting: 0 };
-const log = []; // {seq, targetId, text, chars?, field?}
+const log = []; // {seq, targetId, text, chars?, field?, kind?: 'download'}
 let seq = 0;
 
 const changeListeners = new Set();
@@ -47,6 +47,12 @@ export function logPanel(targetId, text, { chars = 0, field = '' } = {}) {
   if (log.length > panelTiming.keep) log.splice(0, log.length - panelTiming.keep);
 }
 
+// A file the browser downloaded (while a panel was open: browser-view.js keeps the downloads then), whoever started it.
+export function noteDownload(text) {
+  log.push({ seq: ++seq, targetId: null, kind: 'download', text });
+  if (log.length > panelTiming.keep) log.splice(0, log.length - panelTiming.keep);
+}
+
 export const panelSeq = () => seq;
 
 // What the user did since `since` (a panelSeq), as a note for the agent; `tabName(targetId)` names a tab the way the
@@ -58,13 +64,18 @@ export function panelNote(since, tabName) {
   fresh = fresh.slice(-panelTiming.told);
   const dropped = missed ? ` (the last ones; ${missed} before them left out)` : '';
   const parts = [];
+  const files = [];
   let tab;
   for (const e of fresh) {
+    if (e.kind === 'download') { files.push(e.text); continue; }
     const where = e.targetId && e.targetId !== tab ? `in tab ${tabName(e.targetId)}: ` : '';
     if (e.targetId) tab = e.targetId;
     parts.push(where + e.text);
   }
-  return `The user acted in the browser panel since your last call${dropped} (names and text in quotes come from the page): ${parts.join('; ')}. The pages may have changed: refs from before may be gone.`;
+  const out = [];
+  if (parts.length) out.push(`The user acted in the browser panel since your last call${dropped} (names and text in quotes come from the page): ${parts.join('; ')}. The pages may have changed: refs from before may be gone.`);
+  if (files.length) out.push(`Files the browser downloaded since your last call (names come from the sites): ${files.join('; ')}.`);
+  return out.join(' ') || null;
 }
 
 // Before the agent acts in claude-pro's own browser: waits while the user has it or is acting in it. `onProgress`
@@ -95,6 +106,12 @@ export async function waitForPanel({ signal, onProgress } = {}) {
     changed();
   }
 }
+
+// The tab the panel shows while one is open (null: none open): where the agent works when it has selected none, the
+// page the user is looking at (an element they quoted from it, "this page").
+let panelTab = null;
+export const panelShownTab = () => panelTab;
+export function setPanelShownTab(targetId) { panelTab = targetId || null; }
 
 // The tab a session's Browser tool works in now, in claude-pro's own browser: the panel shows it.
 const selectListeners = new Set();

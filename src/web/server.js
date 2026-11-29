@@ -297,7 +297,9 @@ async function serve() {
       if (!remote && !bearer && req.method !== 'GET' && req.method !== 'HEAD') {
         // a change only from the console's own page
         if (!origins().has(String(req.headers.origin || '').toLowerCase())) return send(res, 403, { error: 'cross-site request refused' });
-        if (req.headers['content-length'] && req.headers['content-length'] !== '0' && !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return send(res, 415, { error: 'JSON body required' });
+        // (a file sent up for a page's file field comes as it is, with a header no page of another site sends unasked)
+        const upload = url.pathname === '/api/browser/upload' && req.headers['x-claude-pro-upload'] === '1';
+        if (!upload && req.headers['content-length'] && req.headers['content-length'] !== '0' && !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return send(res, 415, { error: 'JSON body required' });
       }
       // a log-in link (see /?c=), for claude-pro on this computer
       if (url.pathname === '/api/link' && req.method === 'POST') {
@@ -391,6 +393,12 @@ async function serve() {
         streams++;
         res.once('close', () => { streams--; lastActivity = Date.now(); });
         return bv.openView(res, { w: url.searchParams.get('w'), h: url.searchParams.get('h') });
+      }
+      // its downloads, to the device; and files from the device for a page's file field (streamed: they can be large)
+      const browserDownload = /^\/api\/browser\/download\/([\w-]{1,64})$/.exec(url.pathname);
+      if (browserDownload && req.method === 'GET') return (await import('./browser-view.js')).pipeDownload(browserDownload[1], res);
+      if (url.pathname === '/api/browser/upload' && req.method === 'POST') {
+        return send(res, 200, await (await import('./browser-view.js')).receiveUpload(req, url.searchParams.get('name')));
       }
       // a terminal of the page's panel: its screen, then its output, from the terminal host (pty.js)
       const termEvents = /^\/api\/terminals\/([0-9a-f]{12})\/events$/.exec(url.pathname);

@@ -8,7 +8,7 @@
 // hides the panel and keeps it. The header holds the folder's path, what shows and hides the tree and the terminals,
 // and the panel's close button.
 
-import { api, $, $$ } from "./util.js";
+import { api, $, $$, fail } from "./util.js";
 import { workbench } from "./dock-workbench.js";
 import { GLOBE_ICON } from "./dock-browser.js";
 import { workspaceKey } from "./dock-util.js";
@@ -137,6 +137,7 @@ function spaceFor(cwd) {
     changed: () => { if (state.space === s && s.wb) paintHead(); },
     terminalsInfo,
     windowsPty: () => state.terminals?.windowsPty || null,
+    quote: (text) => (quoteTarget ? (quoteTarget(text), true) : false),
   }, savedOf(key));
   s.wb.el.hidden = true;
   body.appendChild(s.wb.el);
@@ -168,6 +169,30 @@ export function toggleDock(open = !(state.open && state.space), { focus = true }
   wb.setShown(open);
   if (open && focus) wb.focus();
 }
+
+// What the browser of the panel quotes into the conversation (选取元素): the message being written on the session page
+// shown (page-live.js sets it while it is open). Returns what undoes it.
+let quoteTarget = null;
+export function setDockQuote(fn) {
+  quoteTarget = fn;
+  return () => { if (quoteTarget === fn) quoteTarget = null; };
+}
+
+// A link to a page of this machine (a dev server the agent started, see localLinks in markdown.js) opens in the panel's
+// browser: from a phone, the device's own localhost would be another machine, and here it is the page beside the
+// conversation, in the tab that has it already. Ctrl+click and the like open it as a link.
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[href]");
+  if (!a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.closest("#dock") || !state.space) return;
+  let u;
+  try { u = new URL(a.href); } catch { return; }
+  if (!/^https?:$/.test(u.protocol) || !LOCAL_HOSTS.has(u.hostname)) return;
+  if (LOCAL_HOSTS.has(location.hostname) && (u.port || "80") === (location.port || "80")) return; // (the console itself)
+  e.preventDefault();
+  showBrowser();
+  api("/api/browser/action", { method: "POST", body: { do: "open", url: u.href } }).catch(fail);
+});
 
 // The browser shown in the panel. `auto` (an agent began to work in claude-pro's own browser, see page-live.js): once
 // per session (`key`) while the page is open, the cursor left where it was, and not on a phone (no room beside it).

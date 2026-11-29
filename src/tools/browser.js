@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { browserSessionFor, BrowserError, CdpError, refId, safeUrl, ownBrowserOptions, announceOwnTab } from '../browser/session.js';
-import { waitForPanel, panelNote, panelSeq, panelTiming } from '../browser/panel.js';
+import { waitForPanel, panelNote, panelSeq, panelTiming, panelShownTab } from '../browser/panel.js';
 import { snapshotLines, renderLines, diffLines, renderDiff, findLines } from '../browser/snapshot.js';
 import { CONFIG_DIR } from '../config.js';
 import { resolvePath } from '../utils/paths.js';
@@ -122,7 +122,18 @@ function findTab(spec) {
   throw new BrowserError(`${hits.length} tabs match ${JSON.stringify(want)}: ${hits.slice(0, 8).map((t) => `${t.id} ${cut(t.title || '', 40)} — ${safeUrl(t.url)}`).join('; ')}; pass the id`);
 }
 
+// No tab selected yet in claude-pro's own browser: the one the user has in the panel, the page they mean ("click this",
+// an element they quoted from it). Named in the result.
 async function step(input, ctx) {
+  const s = session();
+  const shown = !s.current && s.browser?.own && !['tabs', 'open', 'switch', 'close', 'disconnect'].includes(input.action) ? s.tabs.get(panelShownTab()) : null;
+  if (!shown) return act(input, ctx);
+  await s.select(shown);
+  const r = await act(input, ctx);
+  return { ...r, line: `(No tab was selected: working in ${shown.id}, the one the user has open in the panel.) ${r.line}` };
+}
+
+async function act(input, ctx) {
   const s = session();
   const a = input.action;
   const need = (field) => {

@@ -11,8 +11,24 @@ function color256(value) {
   const scale = [0, 95, 135, 175, 215, 255];
   return `rgb(${scale[Math.floor(n / 36)]},${scale[Math.floor(n / 6) % 6]},${scale[n % 6]})`;
 }
+// A page of this machine in the text (http://localhost:5173 that a dev server printed, or the agent wrote): a link, which
+// the console opens in its browser panel (dock.js). On escaped text, without tags.
+const LOCAL_URL = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:\/[^\s<>"'`]*)?/g;
+export function localLinks(html) {
+  return html.replace(LOCAL_URL, (url) => {
+    const trail = /[.,;:!?)\]}，。；：！？）】]+$/.exec(url)?.[0] || "";
+    const u = url.slice(0, url.length - trail.length);
+    return `<a class="local-link" href="${u}" target="_blank" rel="noopener noreferrer" title="在浏览器面板中打开">${u}</a>${trail}`;
+  });
+}
+// (only outside the links there are)
+const linkLocal = (html) => html.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/).map((part, i) => (i % 2 ? part : localLinks(part))).join("");
+
 export function ansi(line) {
   line = String(line == null ? "" : line);
+  // (the colours changed inside an address, as a dev server prints its port in bold, are let go: the address stays one)
+  // eslint-disable-next-line no-control-regex
+  if (line.includes("://")) for (let prev = ""; prev !== line;) { prev = line; line = line.replace(/(https?:\/\/[^\s\x1b]*)\x1b\[[0-9;]*m(?=[^\s\x1b])/g, "$1"); }
   let out = "";
   let style = {};
   // eslint-disable-next-line no-control-regex
@@ -36,7 +52,7 @@ export function ansi(line) {
     const classes = [tone, style.bold && "a-b", style.dim && !tone && "a-d", style.italic && "a-i", style.underline && "a-u", style.strike && "a-s"].filter(Boolean);
     const css = (fg ? `color:${fg};` : "") + (bg ? `background:${bg};` : "");
     const attrs = (classes.length ? ` class="${classes.join(" ")}"` : "") + (css ? ` style="${esc(css)}"` : "");
-    out += attrs ? `<span${attrs}>${esc(text)}</span>` : esc(text);
+    out += attrs ? `<span${attrs}>${localLinks(esc(text))}</span>` : localLinks(esc(text));
   };
   let last = 0, m;
   while ((m = re.exec(line))) {
@@ -103,6 +119,7 @@ function codeBlock(code) {
 function inlineCode(code) {
   const run = runnable(code);
   // (with its arguments: a /command alone in a sentence is named, not asked for: "`/cd` 是只能由你输入的命令")
+  if (new RegExp(`^${LOCAL_URL.source}$`).test(String(code).trim())) return localLinks(esc(String(code).trim())).replace(/(<a[^>]*>)(.*?)(<\/a>)/, "$1<code>$2</code>$3");
   if (!run || !run.startsWith("/") || !/\s\S/.test(run)) return `<code>${esc(code)}</code>`;
   return `<code>${esc(code)}</code><span class="cmd-acts">${runButton(run, "")}${copyButton(run)}</span>`;
 }
@@ -126,6 +143,7 @@ function inline(source) {
     .replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?!\*)/g, "$1<em>$2</em>")
     .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/[^]*/, linkLocal)
     .replace(/\u0000(\d+)\u0000/g, (_, i) => inlineCode(codes[Number(i)]));
 }
 export function md(source) {

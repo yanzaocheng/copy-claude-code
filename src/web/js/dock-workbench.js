@@ -129,7 +129,7 @@ export function workbench(ctx, saved = {}) {
   function paneOf(f) {
     if (!f.pane) {
       f.pane = f.browser
-        ? browserPane({ setTitle: (title, tip) => { if (title === f.title && tip === f.tip) return; f.title = title; f.tip = tip; drawTabs(); } })
+        ? browserPane({ setTitle: (title, tip) => { if (title === f.title && tip === f.tip) return; f.title = title; f.tip = tip; drawTabs(); }, quote: (text) => ctx.quote?.(text) })
         : f.diff
         ? diffPane({ cwd: ctx.cwd, setTitle: (title) => { f.title = title; drawTabs(); }, openFile: (p) => openFile(p) }, { cwd: ctx.cwd, ...f.diff })
         : editorPane({
