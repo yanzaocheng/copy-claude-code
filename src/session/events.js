@@ -23,6 +23,8 @@ export const EVENTS = {
   'tool-done': '{entry} it ended: done, failed, refused or interrupted (sent at most once that matters: the views keep track)',
   'tool-settled': '{entry} it ended and so did the calls before it: its place in the transcript is final',
   image: '{n} the n-th image of the conversation came with a message',
+  conversation: '{reason: "clear"|"resume"|"rewind", quiet} the conversation was replaced: the views show it again from the session (quiet: a restart, whose terminal still shows it)',
+  draft: '{text, ifEmpty} text for the input box (a rewound prompt, to send again or edit); ifEmpty: not over what was typed meanwhile',
   // ---- what the session says besides the conversation
   notice: '{text, kind} something to tell the user; kind "warn" or "error" for a warning',
   output: '{items} lines the session prints (a command\'s answer, the line under a turn), laid out for session.width',
@@ -30,8 +32,8 @@ export const EVENTS = {
 
 // What each view must handle.
 export const VIEW_REQUIRED = {
-  terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'notice', 'output'],
-  page: ['user', 'start', 'delta', 'stop', 'tool', 'tool-progress', 'tool-sub', 'tool-done', 'tool-settled', 'image', 'notice', 'output'],
+  terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'conversation', 'draft', 'notice', 'output'],
+  page: ['user', 'start', 'delta', 'stop', 'tool', 'tool-progress', 'tool-sub', 'tool-done', 'tool-settled', 'image', 'conversation', 'notice', 'output'],
 };
 
 // The handlers of `view` that `kind` (a name of VIEW_REQUIRED) needs and it lacks.

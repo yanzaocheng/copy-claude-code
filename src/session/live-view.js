@@ -41,6 +41,8 @@ export function liveView(session) {
     'tool-done': ({ entry }) => done(entry),
     'tool-settled': ({ entry }) => done(entry),
     image: ({ n }) => feed().emit({ t: 'image', n }),
+    // (the page starts again from the conversation)
+    conversation: () => feed().resync(),
     notice: ({ text, kind }) => { if (watched()) output(noticeLines(text, kind, REMOTE_WIDTH)); },
     output: ({ items }) => output(lines(items)),
   };

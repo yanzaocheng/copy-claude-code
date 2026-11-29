@@ -20,7 +20,7 @@ import { CONFIG_DIR, VERSION, APP_NAME, projectRisk, projectTrusted, trustProjec
 import { gatewayLogin, loadGatewayModels, formatUsd } from '../providers/gateway.js';
 import { connectedProviders } from '../providers/providers.js';
 import { TOPIC_TITLE_SYSTEM, topicTitlePrompt } from '../core/prompts.js';
-import { buildCommands } from './commands.js';
+import { buildCommands, shortcutsHelp } from './commands.js';
 import { canRestart } from '../restart.js';
 import { resolvePath, displayPath } from '../utils/paths.js';
 import { writeFileAtomic } from '../utils/jsonfile.js';
@@ -629,6 +629,13 @@ export class App {
         const opts = e.rejected ? { width: this.width, cwd: this.cwd } : { verbose: this.verbose, width: this.width, cwd: this.cwd };
         log(toolHeader(e.tool, e.input, e.ctx, { status, width: this.width }), renderToolResult(e, opts), '');
       },
+      conversation: ({ reason, quiet }) => {
+        if (reason === 'clear') { this.screen.clearScreen(); this.printWelcome(); } else if (reason === 'resume' && !quiet) this.printResumed();
+      },
+      draft: ({ text, ifEmpty }) => {
+        if (!ifEmpty || !this.editor.text.trim()) this.editor.set(text);
+        else log(resultLines([c.dim('The prompt was not put back in the input box: it holds what you typed meanwhile.')]), '');
+      },
       notice: ({ text, kind }) => log(noticeLines(text, kind, this.width)),
       output: ({ items }) => log(...items),
     };
@@ -844,7 +851,7 @@ export class App {
       return;
     }
     if (images.length) { this.startTurn(value, { images, display }); return; }
-    if (text === '?') { this.print(this.shortcutsHelp()); return; }
+    if (text === '?') { this.print(shortcutsHelp()); return; }
     if (raw.startsWith('!')) { this.runBashMode(value.slice(1).trim()); return; }
     if (raw.startsWith('#')) { this.addMemory(value.slice(1).trim()); return; }
     if (text.startsWith('/')) {
@@ -869,18 +876,6 @@ export class App {
   // the turn, change the model and say "go on" for that).
   modelSwitchAtPause(text) {
     return /^\/model(?:\s|$)/i.test(text) && this.agent.pausedForLimit;
-  }
-
-  shortcutsHelp() {
-    const rows = [
-      ['! for bash mode', 'double tap esc to clear input'],
-      ['/ for commands', 'tab to complete / and @'],
-      ['@ for files and sessions', '/verbose for detailed tool output'],
-      ['# to memorize', 'esc to interrupt'],
-      ['\\⏎ or alt+⏎ for newline', 'ctrl + l to clear, ctrl + d to exit'],
-      ['ctrl + v to paste text or an image', 'claude-pro web: the web console'],
-    ];
-    return rows.map(([a, b]) => c.dim('  ' + padEnd(a, 30) + b));
   }
 
   // ---------------------------------------------------------------- turns
@@ -1189,11 +1184,16 @@ export class App {
     // title request, until it is used)
     this.agent.restoreCacheState(loaded.cacheState);
     if (!this.topic && this.inUse()) this.refreshTopic(this.latestPrompt()); // a session from before topics were kept
-    this.liveFeed.resync();
-    if (quiet) return;
-    const restoredCount = loaded.messages.length;
-    const shown = loaded.messages.slice(-30);
-    const hasSummary = loaded.messages.some((message) => {
+    this.emit('conversation', { reason: 'resume', quiet });
+  }
+
+  // The terminal, after a conversation was taken up: which, and its last messages.
+  printResumed() {
+    const messages = this.agent.messages;
+    const id = this.store.id;
+    const restoredCount = messages.length;
+    const shown = messages.slice(-30);
+    const hasSummary = messages.some((message) => {
       const blocks = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : (message.content || []);
       return message.role === 'user' && blocks.some((block) => block?.type === 'text' && String(block.text || '').startsWith('This session is being continued'));
     });
@@ -1236,7 +1236,6 @@ export class App {
     this.customTitle = null;
     this.firstPrompt = null;
     this.cost = 0;
-    this.liveFeed.resync();
   }
 
   // ---------------------------------------------------------------- dialogs

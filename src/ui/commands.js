@@ -180,6 +180,19 @@ export async function effortChoices(cfg, { cached = false } = {}) {
   };
 }
 
+// The keys and prefixes of the input box, for /help and "?".
+export function shortcutsHelp() {
+  const rows = [
+    ['! for bash mode', 'double tap esc to clear input'],
+    ['/ for commands', 'tab to complete / and @'],
+    ['@ for files and sessions', '/verbose for detailed tool output'],
+    ['# to memorize', 'esc to interrupt'],
+    ['\\⏎ or alt+⏎ for newline', 'ctrl + l to clear, ctrl + d to exit'],
+    ['ctrl + v to paste text or an image', 'claude-pro web: the web console'],
+  ];
+  return rows.map(([a, b]) => c.dim('  ' + padEnd(a, 30) + b));
+}
+
 export function buildCommands(app) {
   const commands = new Map();
   const add = (cmd) => commands.set(cmd.name, cmd);
@@ -243,7 +256,7 @@ export function buildCommands(app) {
         `  Run ${c.bold(`${APP_NAME} -h`)} for all command line flags`,
         '',
         c.bold('Shortcuts:'),
-        ...app.shortcutsHelp(),
+        ...shortcutsHelp(),
         '',
         c.bold('Commands:'),
       ];
@@ -287,8 +300,7 @@ export function buildCommands(app) {
       app.newSession();
       if (previous) app.previousSession = previous;
       app.runtime.invalidateSystemPrompt();
-      app.screen.clearScreen();
-      app.printWelcome();
+      app.emit('conversation', { reason: 'clear' });
     },
   });
 
@@ -1233,12 +1245,9 @@ export function buildCommands(app) {
           try {
             await app.agent.summarizePart(index, { part, label: entry.label, signal });
             store.summarized(id, part, index);
-            app.remote?.resync();
+            app.emit('conversation', { reason: 'rewind' });
             // as Claude Code does: the prompt to send again or edit; not over what was typed while it summarized
-            if (part === 'after' && prompt) {
-              if (!app.editor.text.trim()) app.editor.set(prompt);
-              else out(c.dim('The prompt was not put back in the input box: it holds what you typed meanwhile.'));
-            }
+            if (part === 'after' && prompt) app.emit('draft', { text: prompt, ifEmpty: true });
           } catch (e) {
             if (!signal.aborted) out(c.red(`Could not summarize: ${e.message}`));
             else out(c.red('Summarizing interrupted'));
@@ -1256,9 +1265,9 @@ export function buildCommands(app) {
         lines.push(...r.skipped.slice(0, 5).map((f) => c.red(`  skipped: ${f}`)));
       }
       if (result.conversation) lines.push(`Conversation rewound to before: ${truncate(result.prompt, 60)}`);
-      if (result.conversation) app.remote?.resync();
+      if (result.conversation) app.emit('conversation', { reason: 'rewind' });
       out(lines);
-      if (result.conversation && result.prompt) app.editor.set(result.prompt);
+      if (result.conversation && result.prompt) app.emit('draft', { text: result.prompt });
     },
   });
 
