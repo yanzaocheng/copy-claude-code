@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { c, stripAnsi } from './ansi.js';
-import { renderToolResult, modelInfo } from './render.js';
+import { modelInfo } from './render.js';
 import { defaultEffort } from '../providers/api.js';
 import { CONFIG_DIR } from '../config.js';
 import { webModelChoices, effortChoices } from './commands.js';
@@ -14,7 +14,6 @@ import { formatClock } from '../providers/ratelimit.js';
 import { estimateTokens } from '../core/agent.js';
 import { imageSize } from '../utils/images.js';
 import { machineName } from '../remote/peers.js';
-import { REMOTE_WIDTH } from '../remote/remote.js';
 import { RelayClient, onlineEnabled, newSessionId } from '../remote/relay.js';
 import { pairedIds, pairedDevice, unseal, takeMessage, removePaired, notePairedSeen } from '../remote/devices.js';
 
@@ -187,7 +186,7 @@ export const remoteMethods = {
     }
     return {
       busy: this.isTurnRunning(),
-      verb: this.status || (this.thinking ? 'Thinking' : this.verb),
+      verb: this.status || (this.open.thinking ? 'Thinking' : this.verb),
       elapsed: this.isTurnRunning() ? Date.now() - this.turnStart : 0,
       tokens: this.turnTokens,
       aborting: Boolean(this.controller?.signal.aborted),
@@ -373,11 +372,6 @@ export const remoteMethods = {
     return cut(text);
   },
 
-  // An event of the transcript, for the gateway's page and the local web console's live view (each takes its own copy).
-  emitEvent(ev) {
-    this.liveFeed.emit({ ...ev });
-  },
-
   // What the local web console shows of this session: its list and the status under the live view.
   liveStatus() {
     let status = {};
@@ -414,14 +408,5 @@ export const remoteMethods = {
     if (!force && (this.working() || this.runningShells())) throw new Error('会话正在工作或有后台程序：先停止它们，或选择强制结束');
     this.exit(0);
     return { ending: true };
-  },
-
-  // A tool call finished (or was refused, or interrupted): its result on the remote page, once.
-  remoteToolDone(entry) {
-    if (!this.liveFeed.active || !entry.tu?.id || entry.remoteDone) return;
-    entry.remoteDone = true;
-    let lines = [];
-    try { lines = renderToolResult(entry, { width: REMOTE_WIDTH, cwd: this.cwd }); } catch { /* shown without */ }
-    this.emitEvent({ t: 'done', id: entry.tu.id, status: entry.result?.isError || entry.rejected ? 'error' : 'done', lines });
   },
 };

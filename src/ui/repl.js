@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from '../utils/proc.js';
-import { c, ESC, glyphs, stringWidth, stripAnsi, truncate, padEnd, wordWrap } from './ansi.js';
+import { c, ESC, glyphs, stringWidth, stripAnsi, truncate, padEnd } from './ansi.js';
 import { Screen, HeadlessScreen, queryCursorRow } from './screen.js';
 import { Editor, shownQuotes } from './editor.js';
 import { SelectDialog } from './dialogs.js';
@@ -35,8 +35,9 @@ import { readClipboardImage, imageFromFile, writeClipboard, readClipboardText } 
 import { fitImagesIn } from '../utils/images.js';
 import { resolvePeer } from '../remote/peers.js';
 import { LiveFeed } from '../remote/live.js';
+import { liveView, noticeLines } from '../session/live-view.js';
 import { SessionControl } from '../core/session-control.js';
-import { transcriptItems, REMOTE_WIDTH } from '../remote/remote.js';
+import { transcriptItems } from '../remote/remote.js';
 // the App's other parts, by what they do (their methods are App's: see the end of the class)
 import { peerMethods } from './app-peers.js';
 import { remoteMethods } from './app-remote.js';
@@ -213,8 +214,10 @@ export class App {
     this.bracketedPaste = null;
     this.active = []; // running tool entries, in call order
     this.pendingToolBlocks = new Map(); // streaming tool_use blocks, by index
-    this.md = null;
+    this.md = null; // the terminal's text and thinking being streamed (see terminalView)
     this.thinking = null;
+    this.open = { text: false, thinking: false }; // the blocks of the model's reply open now
+    this.views = []; // what is told about the session's events (see session/events.js)
     this.verbose = !!flags.verbose;
     this.verb = 'Thinking';
     this.exitArmed = 0;
@@ -285,6 +288,8 @@ export class App {
       getSuggestions: (text, cursor, opts) => this.suggest(text, cursor, opts),
       onChange: () => this.screen.schedule(),
     });
+    this.on(this.terminalView());
+    this.on(liveView(this));
   }
 
   get agent() { return this.runtime.agent; }
@@ -547,12 +552,34 @@ export class App {
 
   // ---------------------------------------------------------------- remote control (see remote.js)
 
-  // What the session says that is not the conversation itself (a notice, a command's answer, the line under a turn):
-  // printed in the terminal, and shown on the web console's page as it is. (The conversation, the user's messages,
-  // the model's text and the tool calls, reaches the page as events of its own: see liveFeed.emit.)
+  // ---------------------------------------------------------------- events (see session/events.js)
+
+  // `view`: handlers by event type. Returns what stops it.
+  on(view) {
+    this.views.push(view);
+    return () => { this.views = this.views.filter((v) => v !== view); };
+  }
+
+  // Each view in turn; one that fails is told about and does not stop the others, nor the session (a tool's result
+  // must not turn into an error because a view could not draw it).
+  emit(type, payload = {}) {
+    for (const view of this.views) {
+      const handler = view[type];
+      if (typeof handler !== 'function') continue;
+      try { handler.call(view, payload); } catch (e) { this.viewFailed(e, type); }
+    }
+  }
+
+  viewFailed(e, type) {
+    if (this.reportingViewError) return;
+    this.reportingViewError = true;
+    try { this.notice(`Could not show a ${type} event: ${e?.message || e}`, 'error'); } finally { this.reportingViewError = false; }
+  }
+
+  // What the session says that is not the conversation itself (a command's answer, the line under a turn), laid out
+  // for this.width: in the terminal, and on the web console's page.
   print(...items) {
-    this.screen.log(...items);
-    this.pageOutput(items);
+    this.emit('output', { items });
   }
 
   pageOutput(items) {
@@ -565,10 +592,51 @@ export class App {
     this.screen.schedule();
   }
 
+  // The terminal's view of the session: the conversation as it streams, at the terminal's width. (The live region,
+  // drawn from the session's state, shows what is still going on: see renderLive.)
+  terminalView() {
+    const log = (...items) => this.screen.log(...items);
+    return {
+      user: ({ text }) => log(renderUserMessage(text, this.width)),
+      start: ({ kind }) => {
+        const width = this.width - 1;
+        if (kind === 'text') this.md = new MarkdownStream({ width, firstPrefix: `${DOT} `, indent: '  ' });
+        else this.thinking = new MarkdownStream({ width, firstPrefix: c.dim('✻ '), indent: '  ', style: (s) => c.dim(c.italic(s)) });
+      },
+      delta: ({ kind, text }) => {
+        const lines = (kind === 'text' ? this.md : this.thinking)?.write(text) || [];
+        if (lines.length) this.screen.logSoon(lines);
+      },
+      stop: ({ kind, flushed, discard }) => {
+        if (discard) { this.md = this.thinking = null; return; }
+        if (kind === 'thinking') {
+          const t = this.thinking;
+          this.thinking = null;
+          if (!t) return;
+          const lines = t.end();
+          if (lines.length) log(lines);
+          if (t.emittedAny) log('');
+          return;
+        }
+        const md = this.md;
+        this.md = null;
+        if (!md) return;
+        const lines = md.end();
+        if (flushed) { if (lines.length) log(lines, ''); } else { if (lines.length) log(lines); log(''); }
+      },
+      'tool-settled': ({ entry: e }) => {
+        const status = e.rejected ? 'rejected' : e.result?.isError ? 'error' : 'done';
+        const opts = e.rejected ? { width: this.width, cwd: this.cwd } : { verbose: this.verbose, width: this.width, cwd: this.cwd };
+        log(toolHeader(e.tool, e.input, e.ctx, { status, width: this.width }), renderToolResult(e, opts), '');
+      },
+      notice: ({ text, kind }) => log(noticeLines(text, kind, this.width)),
+      output: ({ items }) => log(...items),
+    };
+  }
+
   // A message of the user in the transcript (typed here, on the remote page, or sent by another session).
   echoUser(text) {
-    this.screen.log(renderUserMessage(text, this.width));
-    this.liveFeed.emit({ t: 'user', text: String(text) });
+    this.emit('user', { text: String(text) });
   }
 
   // ---------------------------------------------------------------- the page's commands (see remote.js)
@@ -1223,16 +1291,15 @@ export class App {
 
   streamEvent(ev, agent) {
     if (!this.isMain(agent)) return;
-    const w = this.width - 1;
     switch (ev.type) {
       case 'block_start':
         if (ev.block.type === 'text') {
           this.flushThinking();
-          this.md = new MarkdownStream({ width: w, firstPrefix: `${DOT} `, indent: '  ' });
-          this.emitEvent({ t: 'start', kind: 'text' });
+          this.open.text = true;
+          this.emit('start', { kind: 'text' });
         } else if (ev.block.type === 'thinking') {
-          this.emitEvent({ t: 'start', kind: 'thinking' });
-          this.thinking = new MarkdownStream({ width: w, firstPrefix: c.dim('✻ '), indent: '  ', style: (s) => c.dim(c.italic(s)) });
+          this.open.thinking = true;
+          this.emit('start', { kind: 'thinking' });
         } else if (ev.block.type === 'tool_use') {
           this.flushThinking();
           this.pendingToolBlocks.set(ev.index, { name: ev.block.name, partial: '' });
@@ -1240,19 +1307,11 @@ export class App {
         break;
       case 'text':
         this.turnTokens += estimateTokens(ev.text);
-        if (this.md) {
-          const lines = this.md.write(ev.text);
-          if (lines.length) this.screen.logSoon(lines);
-          this.emitEvent({ t: 'delta', kind: 'text', text: ev.text });
-        }
+        if (this.open.text) this.emit('delta', { kind: 'text', text: ev.text });
         break;
       case 'thinking':
         this.turnTokens += estimateTokens(ev.text);
-        if (this.thinking) {
-          this.emitEvent({ t: 'delta', kind: 'thinking', text: ev.text });
-          const lines = this.thinking.write(ev.text);
-          if (lines.length) this.screen.logSoon(lines);
-        }
+        if (this.open.thinking) this.emit('delta', { kind: 'thinking', text: ev.text });
         break;
       case 'tool_input': {
         this.turnTokens += 1;
@@ -1261,12 +1320,9 @@ export class App {
         break;
       }
       case 'block_stop':
-        if (ev.block.type === 'text' && this.md) {
-          const lines = this.md.end();
-          if (lines.length) this.screen.log(lines);
-          this.screen.log('');
-          this.md = null;
-          this.emitEvent({ t: 'stop' });
+        if (ev.block.type === 'text' && this.open.text) {
+          this.open.text = false;
+          this.emit('stop', { kind: 'text' });
         } else if (ev.block.type === 'thinking') {
           this.flushThinking();
         } else if (ev.block.type === 'tool_use') {
@@ -1281,9 +1337,10 @@ export class App {
         this.rateLimitEvent(ev);
         break;
       case 'reset':
-        if (this.md || this.thinking) this.emitEvent({ t: 'stop' });
-        this.md = null;
-        this.thinking = null;
+        if (this.open.text || this.open.thinking) {
+          this.open.text = this.open.thinking = false;
+          this.emit('stop', { discard: true });
+        }
         this.pendingToolBlocks.clear();
         break;
       default:
@@ -1307,22 +1364,16 @@ export class App {
   }
 
   flushThinking() {
-    const t = this.thinking;
-    if (!t) return;
-    this.thinking = null;
-    this.emitEvent({ t: 'stop' });
-    const lines = t.end();
-    if (lines.length) this.screen.log(lines);
-    if (t.emittedAny) this.screen.log('');
+    if (!this.open.thinking) return;
+    this.open.thinking = false;
+    this.emit('stop', { kind: 'thinking' });
   }
 
   flushStreaming() {
     this.flushThinking();
-    if (this.md) {
-      const lines = this.md.end();
-      if (lines.length) this.screen.log(lines, '');
-      this.md = null;
-      this.emitEvent({ t: 'stop' });
+    if (this.open.text) {
+      this.open.text = false;
+      this.emit('stop', { kind: 'text', flushed: true });
     }
     this.pendingToolBlocks.clear();
   }
@@ -1335,19 +1386,19 @@ export class App {
     if (!this.isMain(agent)) return {};
     const entry = { tu, tool, input, status: 'running', progress: '', sub: [], subCount: 0, ctx: agent.makeCtx(), started: Date.now() };
     this.active.push(entry);
-    this.emitEvent({ t: 'tool', id: tu.id, head: toolHeader(tool, input, entry.ctx, { width: REMOTE_WIDTH, dot: false }) });
+    this.emit('tool', { entry });
     this.changed();
     return {
       progress: (p, meta) => {
         // `all`: the whole output so far (the progress is its end), for the page's "the whole output"
-        if (typeof p === 'string') { entry.progress = p; entry.progressLines = meta?.lines; entry.progressAll = meta?.all; this.liveFeed.toolProgress(tu.id, entry); }
-        else if (p?.type === 'subtool') { entry.sub.push(p.header); entry.subCount++; this.emitEvent({ t: 'sub', id: tu.id, head: p.header }); }
+        if (typeof p === 'string') { entry.progress = p; entry.progressLines = meta?.lines; entry.progressAll = meta?.all; this.emit('tool-progress', { entry }); }
+        else if (p?.type === 'subtool') { entry.sub.push(p.header); entry.subCount++; this.emit('tool-sub', { entry, head: p.header }); }
         this.changed();
       },
       done: (result) => {
         entry.result = result;
         entry.status = result.isError ? 'error' : 'done';
-        this.remoteToolDone(entry);
+        this.emit('tool-done', { entry });
         this.flushActive();
       },
     };
@@ -1355,23 +1406,19 @@ export class App {
 
   toolRejected(tu, tool, message, agent) {
     if (!this.isMain(agent)) return;
-    const ctx = agent.makeCtx();
-    const entry = { tu, tool, input: tu.input, status: 'rejected', rejected: true, rejectMessage: message, ctx };
-    if (this.liveFeed.active) {
-      this.emitEvent({ t: 'tool', id: tu.id, head: toolHeader(tool, tu.input, ctx, { width: REMOTE_WIDTH, dot: false }) });
-      this.remoteToolDone(entry);
-    }
-    this.screen.log(toolHeader(tool, tu.input, ctx, { status: 'rejected', width: this.width }), renderToolResult(entry, { width: this.width, cwd: this.cwd }), '');
+    const entry = { tu, tool, input: tu.input, status: 'rejected', rejected: true, rejectMessage: message, ctx: agent.makeCtx() };
+    this.emit('tool', { entry });
+    this.emit('tool-done', { entry });
+    this.emit('tool-settled', { entry });
   }
 
   // Move finished tool entries (in call order) from the live region to the transcript.
   flushActive(all = false) {
     while (this.active.length && (all || this.active[0].status !== 'running')) {
-      const e = this.active.shift();
-      if (e.status === 'running') { e.status = 'error'; e.result = { isError: true, content: 'Interrupted', interrupted: true }; }
-      const status = e.result?.isError ? 'error' : 'done';
-      this.remoteToolDone(e);
-      this.screen.log(toolHeader(e.tool, e.input, e.ctx, { status, width: this.width }), renderToolResult(e, { verbose: this.verbose, width: this.width, cwd: this.cwd }), '');
+      const entry = this.active.shift();
+      if (entry.status === 'running') { entry.status = 'error'; entry.result = { isError: true, content: 'Interrupted', interrupted: true }; }
+      this.emit('tool-done', { entry });
+      this.emit('tool-settled', { entry });
     }
     this.changed();
   }
@@ -1423,12 +1470,12 @@ export class App {
   messageAdded(msg, agent) {
     if (!this.isMain(agent)) return;
     this.store.message(msg);
-    if (!this.liveFeed.active || msg.role !== 'user' || !Array.isArray(msg.content)) return;
+    if (msg.role !== 'user' || !Array.isArray(msg.content)) return;
     const count = msg.content.filter((b) => b.type === 'image').length;
     if (!count) return;
-    // Publish after pushMessage adds the fitted images: the page can immediately fetch them via liveImage.
+    // Told after pushMessage adds the fitted images: the page can fetch them at once (liveImage).
     const end = this.conversationImages().length;
-    for (let n = end - count; n < end; n++) this.liveFeed.emit({ t: 'image', n });
+    for (let n = end - count; n < end; n++) this.emit('image', { n });
   }
   systemPrompt(text, agent) { if (this.isMain(agent)) this.store.setSystemPrompt(text); }
   messagesReplaced(msgs, agent) {
@@ -1485,11 +1532,7 @@ export class App {
   }
 
   notice(text, kind = 'info') {
-    const color = kind === 'warn' ? c.yellow : kind === 'error' ? c.red : c.dim;
-    // Long notices (the rate limit ones are) break between words, not wherever the terminal width falls.
-    // A notice of several lines (a hook's warning, say) keeps its lines, each one indented and wrapped.
-    const width = Math.max(20, this.width - 4);
-    this.print(String(text).split('\n').flatMap((line) => wordWrap(line, width)).map((line) => color(`  ${line.trimEnd()}`)));
+    this.emit('notice', { text: String(text), kind });
   }
 
   logError(e) {
@@ -1512,7 +1555,7 @@ export class App {
       return c.yellow(`${frame} ${w.overloaded ? label : `${label} reached`} · ${when}`) + ' ' + esc;
     }
     const secs = formatDuration(Date.now() - this.turnStart);
-    const verb = this.status || (this.thinking ? 'Thinking' : this.verb);
+    const verb = this.status || (this.open.thinking ? 'Thinking' : this.verb);
     const aborted = this.controller?.signal.aborted;
     const parts = [secs];
     if (this.turnTokens) parts.push(`↓ ${formatTokens(this.turnTokens)} tokens`);

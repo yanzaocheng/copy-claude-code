@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PassThrough, Writable } from 'node:stream';
 import { IO_METHODS, missingIo, ioCallsIn } from './core/io.js';
+import { EVENTS, missingHandlers, emitsIn } from './session/events.js';
 
 const STARTUP_LIMIT_MS = 30_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,6 +57,7 @@ async function check() {
     const prompt = app.runtime.systemPrompt();
     if (typeof prompt !== 'string' || prompt.length < 200) fail('The system prompt is empty.');
     for (const problem of await checkIo(app)) fail(problem);
+    for (const problem of await checkEvents(app)) fail(problem);
   } catch (e) {
     fail(`The check itself failed: ${e?.stack || e}`);
   } finally {
@@ -86,6 +88,26 @@ async function checkIo(app) {
   for (const file of callers.filter((f) => f.endsWith('.js'))) {
     const unknown = ioCallsIn(fs.readFileSync(path.join(here, file), 'utf8')).filter((name) => !(name in IO_METHODS));
     if (unknown.length) problems.push(`${file} calls io.${unknown.join(', io.')}, which io.js does not name: add it to IO_METHODS and to the kinds that need it.`);
+  }
+  return problems;
+}
+
+// The views of a session handle what they must (see session/events.js), and what the session emits is named in
+// EVENTS.
+async function checkEvents(app) {
+  const problems = [];
+  const { liveView } = await import('./session/live-view.js');
+  for (const [who, view, kind] of [['The terminal\'s view', app.terminalView(), 'terminal'], ['The live view', liveView(app), 'page']]) {
+    const missing = missingHandlers(view, kind);
+    if (missing.length) problems.push(`${who} lacks ${missing.join(', ')} (see session/events.js).`);
+  }
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const emitters = ['ui/repl.js', 'ui/app-peers.js', 'ui/app-remote.js', 'ui/app-restart.js', 'ui/commands.js'];
+  for (const file of emitters) {
+    let source;
+    try { source = fs.readFileSync(path.join(here, file), 'utf8'); } catch { continue; }
+    const unknown = emitsIn(source).filter((type) => !(type in EVENTS));
+    if (unknown.length) problems.push(`${file} emits ${unknown.join(', ')}, which session/events.js does not name.`);
   }
   return problems;
 }

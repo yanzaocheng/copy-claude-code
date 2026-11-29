@@ -133,10 +133,11 @@ flowchart TB
 
 **会话的输出怎么到页面**
 
-- 对话本身（用户消息、模型的文字和思考、工具调用）以事件到页面。
-- 其余的会话输出（提示、命令的回答、回合结束那行）走 `App.print()`：在终端打印，同时作为 `output` 事件给页面。
-- `Screen.log` 只画终端，页面看不到：用户消息回显、流式 Markdown、工具头和结果、欢迎框、恢复会话时重印的历史。
-- **约定**：会话要让用户看到的话用 `print()`；只有终端界面自己的东西（它已经有事件的那部分对话的画法）才直接用 `Screen.log`。
+- 会话发事件，不画任何东西：`emit(type, payload)`，事件表在 `session/events.js`（`user`、`start/delta/stop`、`tool`、`tool-progress`、`tool-sub`、`tool-done`、`tool-settled`、`image`、`notice`、`output`）。载荷是会话自己的对象（工具调用的 entry），不序列化。
+- 两个视图各自渲染：终端（`App.terminalView()`，按终端宽度）和页面（`session/live-view.js`，按 `REMOTE_WIDTH` 转成页面协议的事件）。一个视图抛错只记一条提示，不影响另一个，也不会变成工具的错误结果。
+- 命令的回答、回合结束那行等走 `print()`，就是 `output` 事件；提示走 `notice()`，就是 `notice` 事件，两个视图按各自宽度折行。
+- `Screen.log` 只画终端，只有终端界面自己的东西（欢迎框、恢复会话时重印的历史）直接用它。
+- **约定**：新的会话输出要么用现有事件，要么在 `events.js` 加一种并让两个视图都处理；自检会检查事件名都在表里、两个视图都有必需的处理函数。
 
 **页面指令**（`App.pageCommand`，`ui/app-remote.js`）
 
