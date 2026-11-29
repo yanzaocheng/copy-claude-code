@@ -59,9 +59,6 @@ function terminalEnv() {
 
 // ---------------------------------------------------------------- the host process
 
-// The terminal host's port (it listens on this machine's address: not a web server of the user's).
-export const ptyHostPort = () => readState()?.port || null;
-
 function readState() {
   try {
     const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));

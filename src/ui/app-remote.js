@@ -14,7 +14,6 @@ import { formatClock } from '../providers/ratelimit.js';
 import { estimateTokens } from '../core/agent.js';
 import { imageSize } from '../utils/images.js';
 import { machineName } from '../remote/peers.js';
-import { browserSessionFor } from '../browser/session.js';
 import { REMOTE_WIDTH } from '../remote/remote.js';
 import { RelayClient, onlineEnabled, newSessionId } from '../remote/relay.js';
 import { pairedIds, pairedDevice, unseal, takeMessage, removePaired, notePairedSeen } from '../remote/devices.js';
@@ -173,12 +172,6 @@ export const remoteMethods = {
     return { text: c.dim('not connected') };
   },
 
-  // claude-pro's own browser, when the session's Browser tool works in it (the web console's panel shows it then).
-  browserInUse() {
-    const s = this.owner ? browserSessionFor(this.owner) : null;
-    return s?.connected && s.browser?.own && s.current ? { own: true, tab: s.current.targetId } : null;
-  },
-
   // The state the page shows below the transcript; sent whenever it changes.
   remoteStatus() {
     const cfg = this.config;
@@ -214,7 +207,6 @@ export const remoteMethods = {
       conversationId: this.store.id,
       cost: Number(this.cost.toFixed(6)),
       context: { used: this.contextUsed(), window: cfg.model.contextWindow },
-      browser: this.browserInUse(),
       kind: 'terminal',
     };
   },

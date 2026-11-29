@@ -9,7 +9,7 @@ import { ws, loadWorkspace, archive, putAway } from "./workspace.js";
 import { composer, quoteSelection, popMenu, modelMenuItems } from "./composer.js";
 import { pendingFirstSends, browseProjectDirectories } from "./page-new.js";
 import { mobileLayout } from "./main.js";
-import { setDockWorkspace, dockButton, showBrowser, setDockQuote } from "./dock.js";
+import { setDockWorkspace, dockButton } from "./dock.js";
 import { findInConversation, FIND_ICON, takePendingFind } from "./find.js";
 
 // Where each conversation was being read, so that it opens there again (the user's request, 2026-11-28: switching
@@ -215,8 +215,6 @@ export function liveView(peerId) {
     status = next || {};
     statusAt = Date.now();
     if (status.cwd) setDockWorkspace(status.cwd);
-    // the agent works in claude-pro's own browser: the panel shows it, once per session (dock.js)
-    if (status.browser?.own && status.browser.tab) showBrowser({ auto: true, key: peerId });
     $("#ltitle", el).textContent = status.title || status.name || "claude-pro";
     const sub = `@${esc(status.name || "")}${status.cwd ? ` · ${pathButton(status.cwd)}` : ""}${status.hidden ? "" : " · 在终端窗口里运行"}`;
     if (sub !== subShown) { $("#lsub", el).innerHTML = sub; subShown = sub; }
@@ -338,7 +336,6 @@ export function liveView(peerId) {
   es.onerror = () => { conn.textContent = es.readyState === EventSource.CLOSED ? "连接已断开，请刷新页面" : "正在重新连接…"; conn.hidden = false; };
   const tick = setInterval(renderStatus, 250);
   const unquote = quoteSelection(log, (text) => c.quote(text));
-  const undockQuote = setDockQuote((text) => c.quote(text)); // (选取元素 in the browser panel)
   wireForks(log, () => status.sessionId);
   wireCopies(log, () => state.items);
   // 执行 beside a command in an answer (markdown.js): sent as if it were typed in the message box
@@ -367,6 +364,6 @@ export function liveView(peerId) {
   }
   const onFind = (e) => { if (e.detail?.sessionId && e.detail.sessionId === status.sessionId && state.items.length) findAsked(); };
   document.addEventListener("cp-find", onFind);
-  view.cleanup = () => { try { savePlace(); } catch { /* (the place is not kept) */ } es.close(); clearInterval(tick); c.dispose(); wholes.disconnect(); unquote(); undockQuote(); finder.dispose(); document.removeEventListener("cp-find", onFind); };
+  view.cleanup = () => { try { savePlace(); } catch { /* (the place is not kept) */ } es.close(); clearInterval(tick); c.dispose(); wholes.disconnect(); unquote(); finder.dispose(); document.removeEventListener("cp-find", onFind); };
   if (!mobileLayout.matches) c.input.focus();
 }

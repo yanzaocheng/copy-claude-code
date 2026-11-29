@@ -14,7 +14,6 @@ import { CONFIG_DIR } from '../config.js';
 import { runText } from '../utils/shell.js';
 import { connectShared } from './broker.js';
 import { browserExecutables } from './executables.js';
-import { panelSeq, announceOwnTab } from './panel.js';
 
 export const browserLimits = {
   connectMs: 120_000, // the user may take a while to click Allow
@@ -103,20 +102,18 @@ async function explicitEndpoint(spec, signal) {
 // (where a Chrome or Edge is: executables.js, also for render.js, which this file imports)
 export { browserExecutables };
 
-// `panel`: this process is the web console, whose 浏览器 panel shows claude-pro's own browser (web/browser-view.js).
-// Its sessions then use that browser when the call names none, and it is started with its window off the screen,
-// where nobody sees it but it draws as a shown one (the panel shows it, and can put it on the screen).
-export const ownBrowserOptions = { panel: false };
+// The browser's own pages and its extensions' (settings, DevTools, a wallet such as MetaMask, a password manager):
+// never tabs of the agent's, nor places it goes. A site's script cannot reach them; through DevTools the agent could,
+// with everything the extension holds. (2026-11-30: claude-pro's own browser had two wallets installed in it.)
+const OFF_LIMITS = /^(chrome|edge|brave|vivaldi|opera|chrome-extension|extension|moz-extension|devtools|chrome-untrusted|edge-untrusted|chrome-search):/i;
+export const offLimits = (url) => OFF_LIMITS.test(String(url || '').trim());
 
 // claude-pro's own browser: a Chrome (or Edge) with its own profile under the config directory, started with
 // --remote-debugging-port, so nobody is asked anything; it stays open when claude-pro exits, logins included.
-// It goes on drawing and running its pages when its window is behind others or off the screen (else the page the agent
-// works in, and the panel's view of it, stood still): measured, a window at -32000 then draws at the screen's rate,
-// a minimized one not at all.
 // It is not marked as automated to the sites: Chrome (157, measured 2026-11-29) sets navigator.webdriver in a browser
 // started with --remote-debugging-port, and Google's sign-in then refuses it ("此浏览器或应用可能不安全"), so the user
-// could not log in to their own account there. --disable-blink-features=AutomationControlled takes the mark away (the
-// same sign-in then goes on), and --test-type the warning bar Chrome shows for that flag (56 px of the page).
+// could not log in there. --disable-blink-features=AutomationControlled takes the mark away (the same sign-in then goes
+// on), and --test-type the warning bar Chrome shows for that flag.
 async function ownEndpoint(signal) {
   const dir = OWN.dir;
   const running = await readEndpoint(dir);
@@ -125,10 +122,7 @@ async function ownEndpoint(signal) {
   if (!exe) throw new BrowserError('no Chrome or Edge is installed to start claude-pro\'s own browser with');
   fs.mkdirSync(dir, { recursive: true });
   try { fs.unlinkSync(path.join(dir, 'DevToolsActivePort')); } catch { /* none yet */ }
-  const awake = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-features=CalculateNativeWinOcclusion'];
-  const unmarked = ['--disable-blink-features=AutomationControlled', '--test-type'];
-  const placed = ownBrowserOptions.panel ? ['--window-position=-32000,-32000', '--window-size=1280,860'] : [];
-  const child = spawn(exe, ['--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', ...awake, ...unmarked, ...placed, 'about:blank'], { detached: true, stdio: 'ignore' });
+  const child = spawn(exe, ['--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--disable-blink-features=AutomationControlled', '--test-type', 'about:blank'], { detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
   const until = Date.now() + 20_000;
@@ -139,37 +133,6 @@ async function ownEndpoint(signal) {
   }
   throw new BrowserError(`${path.basename(exe)} did not open its DevTools port within 20 s`);
 }
-
-// The address of claude-pro's own browser when it runs (null when not); started first when `start`.
-export async function ownBrowserUrl({ start = false, signal } = {}) {
-  return start ? ownEndpoint(signal) : readEndpoint(OWN.dir);
-}
-
-// claude-pro's own browser closed and started again (its profile, logins included, stays): one an older claude-pro
-// started still has the flags of then (the panel offers this when the sites see it as automated). Waits until the old
-// one has let go of its profile: a Chrome started while it still holds it hands its flags to it and goes.
-export async function restartOwnBrowser(signal) {
-  const url = await readEndpoint(OWN.dir);
-  if (url) {
-    try {
-      const cdp = await Cdp.connect(url, { timeoutMs: 5000 });
-      await cdp.send('Browser.close', {}, { timeoutMs: 5000 }).catch(() => {});
-      cdp.close();
-    } catch { /* gone already */ }
-    const lock = path.join(OWN.dir, 'lockfile'); // (Windows: held open while it runs)
-    const until = Date.now() + 15_000;
-    while (Date.now() < until) {
-      await sleep(300, signal);
-      if (await readEndpoint(OWN.dir)) continue;
-      if (process.platform !== 'win32') { await sleep(1500, signal); break; }
-      try { fs.rmSync(lock, { force: true }); break; } catch { /* still held */ }
-    }
-  }
-  return ownEndpoint(signal);
-}
-
-// (the tab the agent works in, for the web console's panel: panel.js)
-export { onOwnBrowserSelect, announceOwnTab } from './panel.js';
 
 const howToTurnOn = (b) => `${b.label} does not allow remote debugging now. The user turns it on at ${b.inspect} (allow remote debugging for this browser instance; ${b.label} then asks once per session to allow the connection). Or use browser: "own".`;
 
@@ -294,10 +257,9 @@ async function preferredTarget(preferred, w) {
 // The browser to connect to: the one used last when it is still there (see preferredTarget), else `spec` (the
 // call's browser field), else CLAUDE_PRO_BROWSER, else the first known browser that allows remote debugging, else
 // one on a profile directory of its own, else claude-pro's own when it is running. `spec` may also be a profile
-// directory. `defaultOwn`: claude-pro's own browser when nothing names one (a session of the web console, whose panel
-// shows that browser).
-export async function resolveBrowser(spec, env, signal, preferred = null, { defaultOwn = false } = {}) {
-  const wanted = String(spec || env?.CLAUDE_PRO_BROWSER || (defaultOwn ? 'own' : '')).trim();
+// directory.
+export async function resolveBrowser(spec, env, signal, preferred = null) {
+  const wanted = String(spec || env?.CLAUDE_PRO_BROWSER || '').trim();
   const w = wanted.toLowerCase();
   if (w === 'off') throw new BrowserError('the browser is turned off for claude-pro (CLAUDE_PRO_BROWSER=off)');
   const again = await preferredTarget(preferred, String(spec || '').trim().toLowerCase());
@@ -404,7 +366,6 @@ class BrowserSession {
     this.cdp = null;
     this.browser = null;
     this.preferred = null; // {name, dir, own}: the instance to connect to again (see resolveBrowser)
-    this.panelSeen = 0; // what the user did in the web console's panel was told up to there (panel.js panelSeq)
     this.lock = Promise.resolve();
     this.signal = null;
     this.reset();
@@ -436,13 +397,13 @@ class BrowserSession {
   // it once, not again at every restart and in every session. Another browser asked for is found and connected to
   // before the one there is let go: a request for one that is not there (chrome, when only Edge allows it) cost
   // the connection to Edge, and the user had to allow it again.
-  async connect(spec, env, onWaiting, { defaultOwn = false } = {}) {
+  async connect(spec, env, onWaiting) {
     const given = spec && typeof spec === 'object' ? spec : null;
     if (this.connected) {
       const w = given ? '' : String(spec || '').trim().toLowerCase();
       if (given ? sameBrowser(given, this.browser) : (!w || w === this.browser.name || (this.browser.dir && /[\\/]/.test(w) && samePath(w, this.browser.dir)))) return null;
     }
-    const target = given || await resolveBrowser(spec, env, this.signal, this.preferred, { defaultOwn });
+    const target = given || await resolveBrowser(spec, env, this.signal, this.preferred);
     if (this.connected && sameBrowser(target, this.browser)) return null; // the same one, by another name
     const options = { signal: this.signal, timeoutMs: browserLimits.connectMs, onWaiting: target.own ? null : () => onWaiting?.(target) };
     const cdp = target.own ? await Cdp.connect(target.url, options) : await connectShared(target.url, options);
@@ -457,7 +418,6 @@ class BrowserSession {
     const { targetInfos } = await cdp.send('Target.getTargets', {}, { signal: this.signal });
     for (const t of targetInfos) this.track(t);
     if (target.own) {
-      this.panelSeen = panelSeq(); // (what the user did there before is not this connection's news)
       // claude-pro's own browser: its tabs are all the agent's
       for (const tab of this.tabs.values()) tab.ours = true;
       const pages = [...this.tabs.values()];
@@ -476,6 +436,7 @@ class BrowserSession {
 
   track(info) {
     if (info.type !== 'page') return null;
+    if (offLimits(info.url)) { this.forget(info.targetId, 'went to a page of the browser itself'); return null; }
     let tab = this.tabs.get(info.targetId);
     if (!tab) {
       const hex = /^[0-9a-f]{8,}$/i.test(info.targetId) ? info.targetId.toLowerCase() : null;
@@ -486,6 +447,22 @@ class BrowserSession {
     tab.title = info.title || '';
     if (info.url) tab.url = info.url;
     return tab;
+  }
+
+  // A tab no longer there for the agent (closed, or on a page of the browser itself, see offLimits).
+  forget(targetId, why) {
+    const tab = this.tabs.get(targetId);
+    if (!tab) return;
+    this.tabs.delete(targetId);
+    this.relabel();
+    if (tab.sessionId) {
+      this.sessions.delete(tab.sessionId);
+      this.cdp?.send('Target.detachFromTarget', { sessionId: tab.sessionId }).catch(() => {}); // (gone already when closed)
+    }
+    if (this.current === tab) {
+      this.current = null;
+      this.notes.push(`Tab ${tab.id} ${why}.`);
+    }
   }
 
   // A tab's id is "t" and the start of its own id in the browser (its targetId, which it keeps while it is open),
@@ -525,18 +502,7 @@ class BrowserSession {
       }
       return;
     }
-    if (method === 'Target.targetDestroyed') {
-      const tab = this.tabs.get(params.targetId);
-      if (!tab) return;
-      this.tabs.delete(params.targetId);
-      this.relabel();
-      if (tab.sessionId) this.sessions.delete(tab.sessionId);
-      if (this.current === tab) {
-        this.current = null;
-        this.notes.push(`Tab ${tab.id} was closed.`);
-      }
-      return;
-    }
+    if (method === 'Target.targetDestroyed') { this.forget(params.targetId, 'was closed'); return; }
     if (method === 'Target.detachedFromTarget') {
       const tab = this.sessions.get(params.sessionId);
       if (tab) { this.sessions.delete(params.sessionId); tab.sessionId = null; }
@@ -634,7 +600,6 @@ class BrowserSession {
     await this.cdp.send('Target.activateTarget', { targetId: tab.targetId }, { signal: this.signal, timeoutMs: 5000 }).catch(() => {});
     await this.send(tab, 'Page.setWebLifecycleState', { state: 'active' }, { timeoutMs: 5000 }).catch(() => {});
     this.current = tab;
-    announceOwnTab(this);
     if (tab.dialog) return; // Page.enable reports a dialog that was already open: the page runs nothing until it is answered
     try {
       await this.send(tab, 'Runtime.evaluate', { expression: '1', returnByValue: true }, { timeoutMs: 5000 });

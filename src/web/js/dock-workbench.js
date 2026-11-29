@@ -12,7 +12,6 @@ import { explorer } from "./dock-files.js";
 import { editorPane, diffPane } from "./dock-editor.js";
 import { gitPanel } from "./dock-git.js";
 import { terminalPane } from "./dock-terminal.js";
-import { browserPane, GLOBE_ICON } from "./dock-browser.js";
 import { fileIcon, CLOSE_ICON, baseOf, samePath, within, relativeTo, copyText, menuAt, workspaceKey } from "./dock-util.js";
 
 const NARROW = 560; // px: narrower, the tree shows over the rest
@@ -67,8 +66,8 @@ export function workbench(ctx, saved = {}) {
       <div class="wb-hsplit" title="拖动调整高度"></div>
       <div class="wb-panel"><div class="wb-pbar"><div class="wb-ptabs" role="tablist"></div><button type="button" class="icon-btn" data-p="new" title="新建终端">${PLUS}</button><button type="button" class="icon-btn wb-shells" data-p="shells" title="选择 shell 新建终端">${CARET}</button><span class="wb-gap"></span><button type="button" class="icon-btn" data-p="hide" title="隐藏终端（Ctrl+\`）">${HIDE}</button></div><div class="wb-pbody"></div></div>
     </div>`;
-  // the editor's tabs: files {id, path, title, pane (made when first shown), dirty}, changes opened from 源代码管理
-  // (`diff`: {rel, staged}; not kept for the next visit), and the browser (`browser`: claude-pro's, live; one at most)
+  // the editor's tabs: files {id, path, title, pane (made when first shown), dirty}, and changes opened from 源代码管理
+  // (`diff`: {rel, staged}; not kept for the next visit)
   const files = [];
   let fileSeq = 0;
   const terms = []; // {id, title, pane}
@@ -100,8 +99,7 @@ export function workbench(ctx, saved = {}) {
   if (treeW) el.style.setProperty("--wb-tree", `${treeW}px`);
   const panelH = Number(store.get("cpDockPanelHeight")) || 0;
   if (panelH) el.style.setProperty("--wb-panel", `${panelH}px`);
-  const fileOf = (p) => files.find((f) => !f.diff && !f.browser && samePath(f.path, p));
-  const browserTab = () => files.find((f) => f.browser);
+  const fileOf = (p) => files.find((f) => !f.diff && samePath(f.path, p));
   const anyDirty = () => files.some((f) => f.dirty);
   const hasFiles = () => files.length > 0;
   const hasPanel = () => panelOpen && terms.length > 0;
@@ -123,14 +121,12 @@ export function workbench(ctx, saved = {}) {
 
   // ---- the editors
   function drawTabs() {
-    tabsEl.innerHTML = files.map((f) => `<div class="wb-tab${f === active ? " active" : ""}${f.dirty ? " dirty" : ""}${f.diff ? " diff" : ""}${f.browser ? " browser" : ""}" role="tab" aria-selected="${f === active}" data-f="${f.id}" title="${esc(f.browser ? f.tip || "浏览器" : f.diff ? `${f.diff.rel}（${f.diff.staged ? "已暂存的更改" : "工作区里的更改"}）` : f.path)}">${f.browser ? GLOBE_ICON : fileIcon(f.diff ? baseOf(f.diff.rel) : f.title)}<span class="wb-tab-label">${esc(f.title)}</span><button type="button" class="wb-tab-x" data-close title="关闭" aria-label="关闭">${CLOSE_ICON}</button></div>`).join("");
+    tabsEl.innerHTML = files.map((f) => `<div class="wb-tab${f === active ? " active" : ""}${f.dirty ? " dirty" : ""}${f.diff ? " diff" : ""}" role="tab" aria-selected="${f === active}" data-f="${f.id}" title="${esc(f.diff ? `${f.diff.rel}（${f.diff.staged ? "已暂存的更改" : "工作区里的更改"}）` : f.path)}">${fileIcon(f.diff ? baseOf(f.diff.rel) : f.title)}<span class="wb-tab-label">${esc(f.title)}</span><button type="button" class="wb-tab-x" data-close title="关闭" aria-label="关闭">${CLOSE_ICON}</button></div>`).join("");
     tabsEl.querySelector(".wb-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function paneOf(f) {
     if (!f.pane) {
-      f.pane = f.browser
-        ? browserPane({ setTitle: (title, tip) => { if (title === f.title && tip === f.tip) return; f.title = title; f.tip = tip; drawTabs(); }, quote: (text) => ctx.quote?.(text) })
-        : f.diff
+      f.pane = f.diff
         ? diffPane({ cwd: ctx.cwd, setTitle: (title) => { f.title = title; drawTabs(); }, openFile: (p) => openFile(p) }, { cwd: ctx.cwd, ...f.diff })
         : editorPane({
           cwd: ctx.cwd,
@@ -148,7 +144,7 @@ export function workbench(ctx, saved = {}) {
     paneOf(f).el.hidden = false;
     update();
     if (focus) f.pane.focus();
-    if (!f.diff && !f.browser) ex.select(f.path);
+    if (!f.diff) ex.select(f.path);
     drawTabs();
     ctx.save();
   }
@@ -170,16 +166,6 @@ export function workbench(ctx, saved = {}) {
     }
     treeOver = false;
     show(f, { focus: false });
-  }
-  // the browser's tab (one per workspace, all showing the same browser): opened, and shown
-  function openBrowser({ focus = true } = {}) {
-    let f = browserTab();
-    if (!f) {
-      f = { id: `f${++fileSeq}`, browser: true, title: "浏览器", tip: "", pane: null, dirty: false };
-      files.splice(active ? files.indexOf(active) + 1 : files.length, 0, f);
-    }
-    treeOver = false;
-    show(f, { focus });
   }
   async function closeFile(f, { ask = true } = {}) {
     if (ask && f.pane?.canClose && !(await f.pane.canClose())) return false;
@@ -203,12 +189,12 @@ export function workbench(ctx, saved = {}) {
   // deleted in the tree: its tabs (or those under the folder) closed, but not one with unsaved changes (its editor says
   // the file is gone; saving makes it again)
   function deleted(p) {
-    for (const f of [...files]) if (!f.browser && within(f.path, p) && !f.dirty) closeFile(f, { ask: false });
+    for (const f of [...files]) if (within(f.path, p) && !f.dirty) closeFile(f, { ask: false });
   }
   // renamed in the tree: the files open there (or under the folder) follow
   function renamed(from, to) {
     for (const f of files) {
-      if (f.diff || f.browser) continue;
+      if (f.diff) continue;
       if (samePath(f.path, from)) f.path = to;
       else if (samePath(f.path.slice(0, from.length), from) && /[\\/]/.test(f.path[from.length])) f.path = to + f.path.slice(from.length);
       else continue;
@@ -234,7 +220,6 @@ export function workbench(ctx, saved = {}) {
     const f = fileAt(e.target);
     if (!f) return;
     e.preventDefault();
-    if (f.browser) { menuAt(e.clientX, e.clientY, [{ label: "关闭", value: "close" }], () => closeFile(f)); return; }
     menuAt(e.clientX, e.clientY, [
       { label: "关闭", value: "close" }, { label: "关闭其他", value: "others" }, { label: "全部关闭", value: "all" },
       { label: "在文件列表中显示", value: "reveal" }, { label: "复制路径", value: "copy" }, { label: "复制相对路径", value: "copyrel" },
@@ -380,8 +365,7 @@ export function workbench(ctx, saved = {}) {
 
   // ---- what was open the last time: the files (each read when first shown), the terminals still running
   for (const p of Array.isArray(saved.open) ? saved.open : []) if (typeof p === "string" && !fileOf(p)) files.push({ id: `f${++fileSeq}`, path: p, title: baseOf(p), pane: null, dirty: false });
-  if (saved.browser) files.push({ id: `f${++fileSeq}`, browser: true, title: "浏览器", tip: "", pane: null, dirty: false });
-  if (files.length) show((saved.active === "@browser" && browserTab()) || (saved.active && fileOf(saved.active)) || files[0], { focus: false });
+  if (files.length) show((saved.active && fileOf(saved.active)) || files[0], { focus: false });
   update();
   const ready = ctx.terminalsInfo(true).then((info) => {
     const mine = new Map(info.terminals.filter((t) => workspaceKey(t.workspace) === ctx.key).map((t) => [t.id, t]));
@@ -402,7 +386,6 @@ export function workbench(ctx, saved = {}) {
     // for the panel's header: whether the tree and the terminals show, and whether the tree can be hidden
     state: () => ({ tree: treeShown(), treeToggle: hasFiles() || hasPanel(), panel: hasPanel() }),
     openFile,
-    openBrowser,
     focus() {
       if (hasPanel() && pbody.contains(document.activeElement)) return;
       if (active && !(narrow() && treeShown())) active.pane?.focus?.(); else ex.focus();
@@ -430,8 +413,7 @@ export function workbench(ctx, saved = {}) {
       else togglePanel(true);
     },
     persist: () => ({
-      v: 2, open: files.filter((f) => !f.diff && !f.browser).map((f) => f.path), active: active?.browser ? "@browser" : active && !active.diff ? active.path : null,
-      ...(browserTab() ? { browser: true } : {}), terms: terms.map((t) => t.id), term: activeTerm?.id || null,
+      v: 2, open: files.filter((f) => !f.diff).map((f) => f.path), active: active && !active.diff ? active.path : null, terms: terms.map((t) => t.id), term: activeTerm?.id || null,
       ...(hideTree ? { hide: true } : {}), ...(panelOpen ? { panel: true } : {}),
     }),
   };

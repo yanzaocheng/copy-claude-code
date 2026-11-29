@@ -5,8 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { browserSessionFor, BrowserError, CdpError, refId, safeUrl, ownBrowserOptions, announceOwnTab } from '../browser/session.js';
-import { waitForPanel, panelNote, panelSeq, panelTiming, panelShownTab } from '../browser/panel.js';
+import { browserSessionFor, BrowserError, CdpError, refId, safeUrl, offLimits } from '../browser/session.js';
 import { snapshotLines, renderLines, diffLines, renderDiff, findLines } from '../browser/snapshot.js';
 import { CONFIG_DIR } from '../config.js';
 import { resolvePath } from '../utils/paths.js';
@@ -122,21 +121,7 @@ function findTab(spec) {
   throw new BrowserError(`${hits.length} tabs match ${JSON.stringify(want)}: ${hits.slice(0, 8).map((t) => `${t.id} ${cut(t.title || '', 40)} — ${safeUrl(t.url)}`).join('; ')}; pass the id`);
 }
 
-// No tab selected yet in claude-pro's own browser: the error names the tab the user has open in the panel (the page
-// they likely mean, "click this"), for the agent to switch to. Not taken by itself: the sessions of the console share
-// this browser, and a session's navigate went into the page the user was watching.
 async function step(input, ctx) {
-  const s = session();
-  try {
-    return await act(input, ctx);
-  } catch (e) {
-    const shown = e instanceof BrowserError && !s.current && s.browser?.own && /^no tab is selected/.test(e.message) ? s.tabs.get(panelShownTab()) : null;
-    if (!shown) throw e;
-    throw new BrowserError(`${e.message}. The user has ${shown.id} open in the 浏览器 panel (${cut(shown.title || '(no title)', 60)} — ${safeUrl(shown.url)}): switch to it if that is the page they mean (an element they quoted names its tab)`);
-  }
-}
-
-async function act(input, ctx) {
   const s = session();
   const a = input.action;
   const need = (field) => {
@@ -148,6 +133,14 @@ async function act(input, ctx) {
   if (current?.dialog && !['dialog', 'tabs', 'switch', 'open', 'close', 'disconnect'].includes(a)) {
     throw new BrowserError(`a ${current.dialog.type} dialog is open (${JSON.stringify(current.dialog.message)}): answer it first with dialog (accept: true or false${current.dialog.type === 'prompt' ? ', text' : ''})`);
   }
+  // A tab the agent did not open is the user's page: going elsewhere in it loses what they had there, as closing it
+  // would (the same rule as close). Tabs the agent's own tabs opened are its too (session.js).
+  const ownTab = (verb) => {
+    const tab = s.tab();
+    if (!tab.ours && !input.force) throw new BrowserError(`${tab.id} is one of the user's tabs, not one you opened: ${verb} there replaces the page they have. Open a tab of your own (open), or pass force: true when the user asked for this tab to go elsewhere`);
+    return tab;
+  };
+  if ((a === 'open' || a === 'navigate') && offLimits(input.url)) throw new BrowserError(`${input.url} is a page of the browser itself or of an extension: off limits`);
   switch (a) {
     case 'tabs': {
       const list = [...s.tabs.values()];
@@ -162,11 +155,11 @@ async function act(input, ctx) {
       await s.select(tab);
       return { line: `Switched to ${tab.id}.`, report: 'page' };
     }
-    case 'navigate': await s.navigate(s.tab(), need('url')); return { line: `Went to ${cut(String(input.url), 100)}.`, report: 'page' };
-    case 'back': await s.history(s.tab(), -1); return { line: 'Went back.', report: 'page' };
-    case 'forward': await s.history(s.tab(), 1); return { line: 'Went forward.', report: 'page' };
+    case 'navigate': await s.navigate(ownTab('going to another page'), need('url')); return { line: `Went to ${cut(String(input.url), 100)}.`, report: 'page' };
+    case 'back': await s.history(ownTab('going back'), -1); return { line: 'Went back.', report: 'page' };
+    case 'forward': await s.history(ownTab('going forward'), 1); return { line: 'Went forward.', report: 'page' };
     case 'reload': {
-      const tab = s.tab();
+      const tab = ownTab('reloading');
       tab.loading = true;
       await s.send(tab, 'Page.reload', {});
       return { line: 'Reloaded.', report: 'page' };
@@ -280,15 +273,6 @@ async function quietState(tab, unsettled) {
   return header(tab);
 }
 
-const keptBrowser = `The user has kept the browser (taken over in the 浏览器 panel) for ${panelTiming.maxWaitMs / 60_000} minutes: ask them to hand it back there, or what to do.`;
-
-// What the user did in the web console's 浏览器 panel since the last call: a note of the call's result.
-function takePanelNote(s) {
-  const note = panelNote(s.panelSeen, (targetId) => s.tabs.get(targetId)?.id || `t${String(targetId).slice(0, 4).toLowerCase()}`);
-  s.panelSeen = panelSeq();
-  if (note) s.notes.push(note);
-}
-
 async function run(input, ctx) {
   const s = session();
   const steps = Array.isArray(input.steps) && input.steps.length ? input.steps : [input];
@@ -298,27 +282,14 @@ async function run(input, ctx) {
   if (steps.length === 1 && steps[0].action === 'disconnect' && !s.connected) return { content: 'Not connected to a browser.' };
   const out = [];
   try {
-    // (in the web console a call that names no browser gets claude-pro's own, which its 浏览器 panel shows)
-    const panel = ownBrowserOptions.panel;
     const target = await s.connect(input.browser || steps.find((x) => x.browser)?.browser, ctx.config?.env, (b) => {
       ctx.onProgress?.(`Waiting for the user to allow remote debugging in ${b.label} ("Allow remote debugging?" → Allow)…`);
-    }, { defaultOwn: panel });
-    if (target) {
-      const seen = panel && target.own ? ': the user sees it in the 浏览器 panel of the web console and can act in it (log in, solve a check) or take it over (your calls then wait until they hand it back, and you are told what they did); for a site that needs their own login, they log in there once, or you pass browser: "edge" or "chrome" for theirs' : '';
-      out.push(`Connected to ${target.label}${seen}${target.others?.length ? ` (${target.others.join(', ')} allow${target.others.length === 1 ? 's' : ''} it too: pass browser to use ${target.others.length === 1 ? 'it' : 'one of them'})` : ''}.`);
-    }
+    });
+    if (target) out.push(`Connected to ${target.label}${target.others?.length ? ` (${target.others.join(', ')} allow${target.others.length === 1 ? 's' : ''} it too: pass browser to use ${target.others.length === 1 ? 'it' : 'one of them'})` : ''}.`);
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     return { isError: true, content: `Cannot use the browser: ${e.message}` };
   }
-  // claude-pro's own browser in the web console: the user may have taken it in the 浏览器 panel, or be acting there
-  const own = Boolean(s.browser?.own);
-  if (own && (await waitForPanel({ signal: ctx.signal, onProgress: ctx.onProgress })).gaveUp) {
-    takePanelNote(s);
-    return { isError: true, content: [...s.takeNotes(), keptBrowser].join('\n') };
-  }
-  if (own) takePanelNote(s);
-  announceOwnTab(s);
   let failed = false;
   let pending = null; // what to show of the page at the end: 'page' | 'changes'
   let unsettled = false; // a step changed the page, and it has not settled since
@@ -329,7 +300,6 @@ async function run(input, ctx) {
     try {
       // what a step started (a page loading, a menu opening) is done before the next step reads or acts on the page
       if (unsettled && s.current) { await s.settle(s.current); unsettled = false; }
-      if (own && i > 0 && (await waitForPanel({ signal: ctx.signal, onProgress: ctx.onProgress })).gaveUp) throw new BrowserError(keptBrowser);
       const r = await step(x, ctx);
       out.push(`${n}${r.line}`);
       if (r.images) images.push(...r.images);
@@ -354,8 +324,6 @@ async function run(input, ctx) {
     }
   }
   if (tab && !tab.dialog) await s.release(tab);
-  announceOwnTab(s);
-  if (own) takePanelNote(s);
   const text = [...s.takeNotes(), ...out].join('\n');
   const last = out.find((l) => /failed:/.test(l)) || out[out.length - 1] || '';
   return {

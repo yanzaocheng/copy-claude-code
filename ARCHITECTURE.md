@@ -152,19 +152,6 @@ flowchart TB
 - 文件树和 CodeMirror 6 编辑器：后端是 `web/files.js`。读写保留原编码和换行，删除只移进回收站。
 - 源代码管理：后端是 `web/git.js`。每个操作是一条不经 shell 的 git 命令；查询带 `GIT_OPTIONAL_LOCKS=0`，不抢 agent 的索引锁。
 - xterm.js 终端：后端是 `web/pty.js` → `web/pty-host.js`。
-- 浏览器（编辑区的一个标签，`web/js/dock-browser.js`）：实时显示 claude-pro 自己的浏览器，后端是 `web/browser-view.js`。
-  - 画面是页面自己的帧（`Page.startScreencast`），画在 canvas 上：网页脚本不在控制台页面里运行（iframe、webview 会给网页一条通向控制台的路，Cursor 的 EMBRACE 漏洞就是这样）。
-  - 一次显示一个页面：agent 最近选中的标签页（`browser/panel.js` 的 `announceOwnTab`）、刚打开的标签页，或用户在面板里选的。用户正在面板里操作时（`userActive`），画面不跟着 agent 跳走。只在有面板显示时出帧，按最大的那个面板的尺寸，帧间隔至少 `frameMs`；跟不上的面板（远程访问）只拿最新的一帧，不排队。
-  - 输入（鼠标、滚轮、按键、粘贴、输入法提交的文字）是按顺序批量 POST 的 DevTools 输入事件。点击、按键之后，控制台在页面里查一次光标位置（`CARET`），面板把隐藏文本框挪到那里：输入法的候选窗跟着出现在输入框旁边，合成中的拼音显示在这个文本框里。页面弹出 alert/confirm 时，输入请求立刻返回（`pageInput`），不等对话框关掉。
-  - 复制：远程访问时，Ctrl+C/X 或菜单"复制选中的文字"把页面里选中的文字（密码框除外）写到用户这台设备的剪贴板；在本机打开控制台时，页面自己的复制已经进了系统剪贴板，不再重复写。
-  - 用户和 agent 共用这个浏览器（`browser/panel.js`，同一进程里的共享状态）：
-    - 「我来操作」把浏览器从 agent 手里拿过来，agent 的 Browser 调用在 `waitForPanel` 里等，直到用户交还（最多 `maxWaitMs`，超时返回错误让模型去问用户）；没拿过来时，用户最近 `graceMs` 内在面板里操作过，agent 也先等一等，不在用户输密码时去点别处。等的时候转录里显示进度。
-    - 用户在面板里做的事记在 `logPanel`：点了什么（按页面里的元素描述）、在哪个输入框打了几个字（不记内容）、去了哪个网址、切换和关闭标签页、怎么回答对话框。agent 下一次用浏览器时，这些作为一条说明放在工具结果最前面（`panelNote`，每个会话从它连上浏览器之后算起）。
-  - 控制台进程设 `ownBrowserOptions.panel`：它的会话在调用不指定浏览器时用 claude-pro 自己的浏览器；控制台启动的这个浏览器窗口放在屏幕外（实测：屏幕外的窗口照常按屏幕刷新率出帧，最小化的不出），面板菜单可以把它挪到桌面上。
-  - agent 开始在这个浏览器里工作时（会话状态里的 `browser`），实时页面自动打开面板显示它，每个会话一次。
-  - 选取元素：面板发 `hover`、`pick` 两种输入（不传给页面）。`FIND_AT` 在页面里找点到的元素（进同源 iframe；小的按钮、链接里点到的子元素算作那个按钮），`pickAt` 用它的 backendNodeId 作 ref（就是 Browser 工具快照里的 `e…`，各个连接通用）、按 `session.js` 同样的规则算标签页 ID。面板把描述作为引用加进实时页面的输入框（`dock.js` 的 `setDockQuote`）。agent 还没选标签页时，Browser 工具就用面板正在显示的那个（`panelShownTab`），引用里的 ref 直接能用。
-  - 本机的网页：对话里指向本机地址的链接（`markdown.js` 的 `localLinks`，工具输出里被颜色码断开的地址先接上）由 `dock.js` 拦下，用 `open` 动作在面板里打开（同一地址的标签页重新加载，浏览器没启动就先启动，`connect({keep})` 在没有面板连上时也连着）。地址栏列出本机的网页服务（`localServers`：netstat/lsof 找监听本机或全部地址的端口，逐个 GET /，留下回 HTTP 的；排除控制台自己、终端宿主、浏览器调试端口、Node inspector，非常见服务程序只留有页面标题的）。
-  - 文件：面板连着时，浏览器的下载由控制台接管（`Browser.setDownloadBehavior` 的 allowAndName 到暂存目录，完成后按网站给的文件名移到"下载"文件夹，重名加序号），列在状态里，`/api/browser/download/<id>` 给设备取，agent 从 `panelNote` 得知存放位置。实测：设下载方式的那个连接断开后浏览器恢复默认，所以面板关掉后的下载由浏览器自己存。页面的文件选择框被拦下（`Page.setInterceptFileChooserDialog`，否则会在屏幕外弹一个看不见的窗口），面板请用户从设备选文件，文件经 `/api/browser/upload` 流式传到 `browser-uploads/`（保留一天），再用 `DOM.setFileInputFiles` 交给页面；拖到面板上的文件用 `Input.dispatchDragEvent` 放进页面。上传是唯一不发 JSON 的请求，要带 `x-claude-pro-upload` 头（跨站页面不能不经预检发这个头）。
 - CodeMirror 和 xterm.js 由 `scripts/build-vendor.mjs` 打包到 `web/vendor/`，不要手改。
 
 ### 3.4 会话之间的消息与配对的电脑
@@ -394,7 +381,9 @@ flowchart TD
 - **Browser**：经 DevTools 操作用户自己的 Edge/Chrome，或 claude-pro 自己的浏览器。
   - 连接由 `browser/broker.js` 替所有会话保持，每个浏览器只需点一次"允许"。
   - 标签页 ID 是 `t` 加 targetId 的前缀，重连、重启后不变。
-  - 在网页控制台里，调用不指定浏览器时用 claude-pro 自己的浏览器，控制台右侧面板实时显示它，用户可以在里面操作（3.3）。
+  - 不是 agent 自己打开的标签页（以及这些标签页又打开的）算用户的：在里面 `navigate`、`back`、`forward`、`reload` 和 `close` 一样要 `force`，免得替换掉用户正在看的页面。
+  - 浏览器自己的页面和扩展的页面（`chrome://`、`edge://`、`chrome-extension://`、DevTools，`session.js` 的 `offLimits`）不算标签页，也不能打开或跳转过去：网页脚本碰不到它们，经 DevTools 的 agent 却能操作，包括钱包、密码管理器这类扩展。
+  - claude-pro 自己的浏览器启动时带 `--disable-blink-features=AutomationControlled --test-type`：Chrome 给开了远程调试的浏览器设 `navigator.webdriver`，Google 登录会因此拒绝（2026-11-29 实测）。
 - **MCP**（`core/mcp.js`）：支持 stdio 和 streamable HTTP 两种 server，配置来自 `.mcp.json` 或 settings 的 `mcpServers`。
 - **Hooks**（`core/hooks.js`）：settings 里的 command hooks。事件 JSON 经 stdin 和 `CLAUDE_PRO_HOOK_INPUT` 传入。退出码 0 表示通过，stdout 作为额外上下文；2 表示阻断，stderr 返回给模型；其他非零只警告。
 - **Skills 与自定义 Agent**（`core/agents.js`）：从 `.claude/agents`、`.claude/skills`、`.claude-pro/skills` 和用户级目录加载。

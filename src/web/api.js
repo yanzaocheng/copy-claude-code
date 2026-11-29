@@ -30,8 +30,7 @@ import {
   purgeTrash, runningSessions, findPeerById, peerRequest, usageReport, dirSize, projectsRoot, httpError, builtinTools, searchSessionContent, forkSession,
 } from './data.js';
 import { listDir, listDirs, statFile, readFile, writeFile, createEntry, renameEntry, trashEntry, rawFile, findFiles } from './files.js';
-import { listTerminals, createTerminal, terminalInput, terminalResize, closeTerminal, ptyHostPort } from './pty.js';
-import { viewInput, viewSize, viewAction, localServers } from './browser-view.js';
+import { listTerminals, createTerminal, terminalInput, terminalResize, closeTerminal } from './pty.js';
 import { gitStatus, gitDiff, gitStage, gitUnstage, gitDiscard, gitCommit, gitSync, gitBranches, gitCheckout, gitInit } from './git.js';
 
 const mask = (key) => {
@@ -830,11 +829,6 @@ export const routes = [
     return host.clearBlockers();
   }],
   ['POST', /^\/api\/update$/, (req, m, body) => startWebUpdate(body?.version)],
-  // the 浏览器 panel (browser-view.js; its frames: GET /api/browser/events in server.js)
-  ['POST', /^\/api\/browser\/input$/, (req, m, body) => viewInput(body?.events)],
-  ['POST', /^\/api\/browser\/view$/, (req, m, body) => viewSize(body?.id, body?.w, body?.h, body?.dpr)],
-  ['POST', /^\/api\/browser\/action$/, (req, m, body) => viewAction(body || {})],
-  ['GET', /^\/api\/browser\/servers$/, async () => ({ servers: await localServers({ skipPorts: [ptyHostPort()] }) })],
 
   // 在新对话中分支: a new conversation from one of a conversation's turns (data.js forkSession), run by the console at once
   ['POST', /^\/api\/sessions\/fork$/, async (req, m, body) => {
