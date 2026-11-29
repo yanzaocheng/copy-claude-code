@@ -25,14 +25,18 @@ export const EVENTS = {
   image: '{n} the n-th image of the conversation came with a message',
   conversation: '{reason: "clear"|"resume"|"rewind", quiet} the conversation was replaced: the views show it again from the session (quiet: a restart, whose terminal still shows it)',
   draft: '{text, ifEmpty} text for the input box (a rewound prompt, to send again or edit); ifEmpty: not over what was typed meanwhile',
+  restarted: '{state, text} the session was taken up after a restart: state is what the process before left (the terminal\'s parts in it too), text the line that says so (null after a /cd, which says where it is instead)',
   // ---- what the session says besides the conversation
   notice: '{text, kind} something to tell the user; kind "warn" or "error" for a warning',
   output: '{items} lines the session prints (a command\'s answer, the line under a turn), laid out for session.width',
+  // ---- the session's state
+  change: '{} its state changed (busy, a dialog, the cost…): what is drawn from it is drawn again',
+  suggestions: '{files, sessions} what the input box would suggest may have changed (a file listing, the paired computers\' sessions came in)',
 };
 
 // What each view must handle.
 export const VIEW_REQUIRED = {
-  terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'conversation', 'draft', 'notice', 'output'],
+  terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'conversation', 'draft', 'restarted', 'notice', 'output', 'change', 'suggestions'],
   page: ['user', 'start', 'delta', 'stop', 'tool', 'tool-progress', 'tool-sub', 'tool-done', 'tool-settled', 'image', 'conversation', 'notice', 'output'],
 };
 

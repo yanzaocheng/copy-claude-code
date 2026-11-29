@@ -1,14 +1,14 @@
-// The App's connection to the relay through which the paired computers reach it (relay.js), and what the web
+// The session's connection to the relay through which the paired computers reach it (relay.js), and what the web
 // console's live view shows and sends (its status, dialogs, messages, images, the directory and suggestion lists). A
-// part of App, see repl.js, which puts these methods on App.prototype.
+// part of SessionKernel, see kernel.js, which puts these methods on it.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { c, stripAnsi } from './ansi.js';
-import { modelInfo } from './render.js';
+import { c, stripAnsi } from '../ui/ansi.js';
+import { modelInfo } from '../ui/render.js';
 import { defaultEffort } from '../providers/api.js';
 import { CONFIG_DIR } from '../config.js';
-import { webModelChoices, effortChoices } from './commands.js';
+import { webModelChoices, effortChoices } from '../ui/commands.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
 import { formatClock } from '../providers/ratelimit.js';
 import { estimateTokens } from '../core/agent.js';
@@ -201,7 +201,7 @@ export const remoteMethods = {
       name: this.peerLabel(),
       tasks: this.runtime.tasks.running().length,
       background: this.backgroundWork(),
-      restarting: Boolean(this.restartRequest || this.host?.restartWaits(this)),
+      restarting: Boolean(this.restartRequest || this.holder.restartWaits?.(this)),
       asking: this.dialogs.length > 0, // a question waits for an answer (the page reminds the user of it)
       conversationId: this.store.id,
       cost: Number(this.cost.toFixed(6)),
@@ -404,7 +404,7 @@ export const remoteMethods = {
 
   // The web console only ends sessions it owns. The host process survives and the current HTTP request can reply.
   pageEnd({ force = false } = {}) {
-    if (!this.host) throw new Error('请在对应的终端结束这个会话');
+    if (!this.holder.endable) throw new Error('请在对应的终端结束这个会话');
     if (!force && (this.working() || this.runningShells())) throw new Error('会话正在工作或有后台程序：先停止它们，或选择强制结束');
     this.exit(0);
     return { ending: true };

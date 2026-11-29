@@ -1,11 +1,11 @@
 // The io of an agent: how the agent, the runtime and the tools reach whoever runs the session. There are three
-// kinds: the interactive App (ui/repl.js, also each 后台会话 of the web console), -p (ui/print.js, printIo) and a
+// kinds: a session (session/kernel.js, in a terminal or a 后台会话 of the web console), -p (ui/print.js, printIo) and a
 // sub-agent's (what the parent's subagentIo returns). Every call is optional (`io.x?.()`), so an io that lacks a
 // method is not an error anywhere: it is a silence (a rate-limit pause of hours that shows nothing, a conversation
 // that is not saved). The self-check (selfcheck.js) holds each kind to its list below, and holds the callers to
 // IO_METHODS: a new call must be named here, and given to the kinds that need it.
 //
-// `agent` is the Agent that calls (the main one or a sub-agent: the App answers only for the main one).
+// `agent` is the Agent that calls (the main one or a sub-agent: the session answers only for the main one).
 
 export const IO_METHODS = {
   // ---- the conversation, to be saved

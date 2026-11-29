@@ -74,8 +74,8 @@ async function checkIo(app) {
   const { printIo } = await import('./ui/print.js');
   const print = printIo({ flags: {}, err: () => {}, emit: () => {}, store: () => null });
   const kinds = [
-    ['The App', app, ['main', 'interactive']],
-    ['The App\'s sub-agent io', app.subagentIo({ def, parentCtx: {} }), ['subagent']],
+    ['The session', app.kernel, ['main', 'interactive']],
+    ['The session\'s sub-agent io', app.kernel.subagentIo({ def, parentCtx: {} }), ['subagent']],
     ['The io of -p', print, ['main']],
     ['The sub-agent io of -p', print.subagentIo({ def, parentCtx: {} }), ['subagent']],
   ];
@@ -97,12 +97,12 @@ async function checkIo(app) {
 async function checkEvents(app) {
   const problems = [];
   const { liveView } = await import('./session/live-view.js');
-  for (const [who, view, kind] of [['The terminal\'s view', app.terminalView(), 'terminal'], ['The live view', liveView(app), 'page']]) {
+  for (const [who, view, kind] of [['The terminal\'s view', app.terminalView(), 'terminal'], ['The live view', liveView(app.kernel), 'page']]) {
     const missing = missingHandlers(view, kind);
     if (missing.length) problems.push(`${who} lacks ${missing.join(', ')} (see session/events.js).`);
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const emitters = ['ui/repl.js', 'ui/app-peers.js', 'ui/app-remote.js', 'ui/app-restart.js', 'ui/commands.js'];
+  const emitters = ['session/kernel.js', 'session/peers.js', 'session/page.js', 'session/handover.js', 'ui/commands.js', 'ui/repl.js'];
   for (const file of emitters) {
     let source;
     try { source = fs.readFileSync(path.join(here, file), 'utf8'); } catch { continue; }

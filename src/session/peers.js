@@ -1,11 +1,11 @@
-// The App's talk with the other sessions (a part of App, see repl.js, which puts these methods on App.prototype):
+// The session's talk with the other sessions (a part of SessionKernel, see kernel.js, which puts these methods on it):
 // those of this computer directly (peers.js), those of the computers paired with this one through the relay (relay.js,
 // sealed end to end: devices.js). A paired computer's tasks run, or ask the user first, as its entry in /devices says.
 
 import path from 'node:path';
-import { c, wordWrap } from './ansi.js';
-import { SelectDialog } from './dialogs.js';
-import { renderMarkdown } from './markdown.js';
+import { c, wordWrap } from '../ui/ansi.js';
+import { SelectDialog } from '../ui/dialogs.js';
+import { renderMarkdown } from '../ui/markdown.js';
 import { displayPath } from '../utils/paths.js';
 import { peersEnabled, PeerNode, cleanName, resolvePeer, machineName, peerMessagePrompt, findPeer } from '../remote/peers.js';
 import { pairedDevice } from '../remote/devices.js';
@@ -279,11 +279,7 @@ export const peerMethods = {
 
   peerSuggestions(q, cursor, atStart = true, { quiet = false } = {}) {
     if (this.remote?.online && Date.now() - this.remotePeersAt > 10_000) {
-      this.refreshRemotePeers().then(() => {
-        if (!/(^|\s)@(?:"[^"@]*|[^\s@"]*)$/u.test(this.editor.text.slice(0, this.editor.cursor))) return;
-        this.editor.refreshSuggestions();
-        this.changed();
-      });
+      this.refreshRemotePeers().then(() => this.emit('suggestions', { sessions: true }));
     }
     const items = this.peerSuggestionItems(q);
     if (!items.length) {
