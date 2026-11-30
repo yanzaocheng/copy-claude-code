@@ -172,6 +172,8 @@ export class App {
     if (!resumable) this.printWelcome();
     // The tab label, as in the official client: what this session is about, then where and with what.
     this.screen.setTitle(() => this.terminalTitle(), path.basename(this.cwd) || this.cwd, { inherited: Boolean(restart) });
+    // (drawn before the conversation is taken up: -r asks which one in a dialog, which is drawn in the live region)
+    this.screen.setLive((w) => this.renderLive(w));
     await k.resume();
     if (k.exiting) return this.exitCode;
     // 远程访问 on: the console's server (and its tunnel) is brought up again by any session that starts
@@ -181,7 +183,6 @@ export class App {
         .catch(() => { /* /web remote says what is wrong */ });
     }
 
-    this.screen.setLive((w) => this.renderLive(w));
     // the restart line took the place of the same one of the process before (see restartLine): the screen is written
     // again from the history, which no longer has the old one
     if (this.collapsedRestart) { this.collapsedRestart = false; this.screen.repaint(); }
