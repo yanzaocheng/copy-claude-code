@@ -140,7 +140,7 @@ export async function newView() {
         const info = await options(kind);
         if (!el.isConnected || dir !== currentDir) return;
         const isModel = kind === "models";
-        const items = isModel ? modelMenuItems(info.models) : (info.efforts || []).map((item) => ({ ...item, label: item.value === "default" ? "项目默认" : item.label, current: item.value === info.effortChoice }));
+        const items = isModel ? modelMenuItems(info.models) : info.efforts || [];
         if (!items.length) return toast(isModel ? "没有可选的模型" : "这个模型不能调推理强度");
         popMenu(anchor, [{ key: kind, title: isModel ? "模型" : "思考强度", items }], (_, value) => {
           if (isModel) { if (model !== value) effort = undefined; model = value; }

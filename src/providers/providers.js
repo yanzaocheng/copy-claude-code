@@ -19,8 +19,10 @@ import { writeJson } from '../utils/jsonfile.js';
 export const GATEWAY_PROVIDER = '7bit';
 export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
-// What a provider's model metadata says about reasoning effort: {levels, defaultLevel, supported}.
-// `supported` is false only when the upstream explicitly advertises that effort is unsupported.
+// What a provider's model metadata says about reasoning effort: {levels, defaultLevel, supported}. The levels are
+// supported_reasoning_levels (the gateway's), else those capabilities.effort marks supported (Anthropic's model list).
+// `supported` is false only when the upstream says so (capabilities.effort.supported: false): an empty list may only
+// mean the upstream has no data, and then the generic levels are offered and sent as before.
 export function parseEffortInfo(m) {
   if (!m || typeof m !== 'object') return { levels: [], defaultLevel: null, supported: true };
   const rawList = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels
@@ -234,14 +236,13 @@ const listOf = (body) => (Array.isArray(body?.data) ? body.data : Array.isArray(
   .filter((m) => typeof m?.id === 'string' && m.id)
   .map((m) => {
     const eff = parseEffortInfo(m);
-    const emptyExplicit = (Array.isArray(m.supported_reasoning_levels) || Array.isArray(m.reasoning_levels)) && !eff.levels.length;
     return {
       id: m.id,
       ...(typeof m.display_name === 'string' && m.display_name && m.display_name !== m.id ? { name: m.display_name } : {}),
       ...(Number.isInteger(m.max_input_tokens) && m.max_input_tokens > 0 ? { window: m.max_input_tokens } : Number.isInteger(m.context_length) && m.context_length > 0 ? { window: m.context_length } : {}),
       ...(eff.levels.length ? { efforts: eff.levels } : {}),
       ...(eff.defaultLevel ? { defaultEffort: eff.defaultLevel } : {}),
-      ...(!eff.supported || emptyExplicit ? { effortSupported: false } : {}),
+      ...(!eff.supported ? { effortSupported: false } : {}),
     };
   });
 

@@ -17,7 +17,8 @@ import {
   normalizeBaseUrl, validBaseUrl, parseEffortInfo,
 } from '../providers/providers.js';
 import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../providers/gateway.js';
-import { effortSupported, effortToSend } from '../providers/api.js';
+import { effortSupported } from '../providers/api.js';
+import { shownEffort } from '../session/page.js';
 import { checkForUpdate, installUpdate, installTiming } from '../updater.js';
 import { loadAgents, loadSkills } from '../core/agents.js';
 import { webModelChoices, effortChoices as sessionEfforts, refreshModelLists } from '../ui/commands.js';
@@ -541,7 +542,10 @@ function keptModelLists() {
       }),
     });
   }
-  return { groups, picked: pickedModels(), current: config.setting('model'), remembered: rememberedChoice() };
+  // (also as provider/model, which the lists use: the setting may be an alias, opus)
+  const refOf = (spec) => { if (!spec) return null; try { const m = config.resolveModel(spec); return `${m.provider}/${m.id}`; } catch { return spec; } };
+  const remembered = rememberedChoice();
+  return { groups, picked: pickedModels(), current: config.setting('model'), remembered, currentRef: refOf(remembered.model || config.setting('model')) };
 }
 
 // The models the console offers for the default model: those of the connected providers and of the gateway.
@@ -814,20 +818,12 @@ async function newSessionOptions(url) {
   if ('model' in choices) config.modelOverride = choices.model;
   if ('effort' in choices) config.effortOverride = choices.effort;
   const kind = url.searchParams.get('kind');
-  const efforts = kind === 'efforts' ? (await sessionEfforts(config, { cached: true })).options : null;
+  // as a running session's box shows it (see shownEffort): the levels the model's provider lists, the one in effect
   const supported = effortSupported(config.model, config);
-  const sent = supported ? effortToSend(config, config.model, config.effort) : null;
-  const rawChoice = config.effortOverride || 'default';
-  const effortChoice = !supported ? null : rawChoice === 'auto' || rawChoice === 'default' ? rawChoice : effortToSend(config, config.model, rawChoice);
-  const base = {
-    model: config.modelSpec,
-    effort: supported ? (sent || 'auto') : null,
-    effortSupported: supported,
-    modelChoice: config.modelOverride || 'default',
-    effortChoice,
-  };
+  const effort = supported ? shownEffort(config) : null;
+  const base = { model: config.modelSpec, effort, effortSupported: supported, modelChoice: config.modelOverride || 'default' };
   if (kind === 'models') return { ...base, models: await webModelChoices(config) };
-  if (kind === 'efforts') return { ...base, efforts };
+  if (kind === 'efforts') return { ...base, efforts: (await sessionEfforts(config, { cached: true })).levels.map((e) => ({ value: e, label: e, current: e === effort })) };
   return base;
 }
 

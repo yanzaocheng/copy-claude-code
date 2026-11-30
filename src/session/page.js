@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { c, stripAnsi } from '../ui/ansi.js';
 import { modelInfo } from '../ui/render.js';
-import { defaultEffort, effortSupported, effortToSend } from '../providers/api.js';
+import { defaultEffort, effortSupported } from '../providers/api.js';
 import { CONFIG_DIR } from '../config.js';
 import { webModelChoices, effortChoices } from '../ui/commands.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
@@ -41,6 +41,13 @@ export function remoteImages(images) {
     if (!imageSize(buf)) throw new Error(`${n} is not a readable ${type.slice(6).toUpperCase()} image.`);
     return { media_type: type, data };
   });
+}
+
+// The effort the page shows for the session: the level its requests carry (the one chosen, as the model takes it),
+// else the model's default, else auto (none is sent); null for a model that takes no effort.
+export function shownEffort(cfg) {
+  const { effort } = modelInfo(cfg);
+  return effort || defaultEffort(cfg.model, cfg) || (effortSupported(cfg.model, cfg) ? 'auto' : null);
 }
 
 export const remoteMethods = {
@@ -174,7 +181,7 @@ export const remoteMethods = {
   // The state the page shows below the transcript; sent whenever it changes.
   remoteStatus() {
     const cfg = this.config;
-    const { model, effort } = modelInfo(cfg);
+    const { model } = modelInfo(cfg);
     const w = this.rateWait;
     let rateWait = null;
     if (w) {
@@ -195,7 +202,7 @@ export const remoteMethods = {
       queue: this.queue.map((q) => q.display ?? q.text),
       dialog: this.remoteDialog(),
       model,
-      effort: effort || defaultEffort(cfg.model, cfg) || (effortSupported(cfg.model, cfg) ? 'auto' : null),
+      effort: shownEffort(cfg),
       title: this.sessionLabel() || path.basename(this.cwd),
       cwd: (this.agent.cwd || this.cwd).replace(/\\/g, '/'),
       name: this.peerLabel(),
@@ -292,18 +299,18 @@ export const remoteMethods = {
     return {};
   },
 
-  // The page's model and effort menus, from the kept lists. The page sends /model or /effort with the choice.
+  // The page's model and effort menus, from the kept lists. The page sends /model or /effort with the choice. The
+  // effort menu is the levels the model's provider lists and nothing else (the user's call, 2026-12-01: no auto or
+  // default there, /effort in the terminal keeps them), the one in effect checked (see shownEffort).
   async remoteOptions() {
     const cfg = this.config;
     const [models, efforts] = await Promise.all([webModelChoices(cfg), effortChoices(cfg, { cached: true })]);
-    const rawChosen = cfg.effortOverride || 'default';
-    const effortChosen = rawChosen === 'auto' || rawChosen === 'default' ? rawChosen : effortToSend(cfg, cfg.model, rawChosen);
-    const { effort } = modelInfo(cfg);
+    const effort = shownEffort(cfg);
     return {
       model: cfg.model.id,
       models,
-      effort: effort || defaultEffort(cfg.model, cfg) || (effortSupported(cfg.model, cfg) ? 'auto' : null),
-      efforts: efforts.options.map((o) => ({ ...o, ...(o.value === effortChosen ? { current: true } : {}) })),
+      effort,
+      efforts: efforts.levels.map((e) => ({ value: e, label: e, ...(e === effort ? { current: true } : {}) })),
     };
   },
 

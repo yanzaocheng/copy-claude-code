@@ -111,12 +111,11 @@ function requestModels(key, { url, apiKey }, { fetchImpl, timeoutMs }) {
       // (an image model, which only the gateway's Images API serves, is no model to chat with: left out)
       const list = (body.data || []).filter((m) => typeof m?.id === 'string' && !m.capabilities?.image_output?.supported).map((m) => {
         const eff = parseEffortInfo(m);
-        const emptyExplicit = (Array.isArray(m.supported_reasoning_levels) || Array.isArray(m.reasoning_levels)) && !eff.levels.length;
         return {
           ...m,
           supported_reasoning_levels: eff.levels,
           default_reasoning_level: eff.defaultLevel,
-          ...(!eff.supported || emptyExplicit ? { effortSupported: false } : {}),
+          ...(!eff.supported ? { effortSupported: false } : {}),
         };
       });
       modelLists.set(key, { list, at: Date.now() });
