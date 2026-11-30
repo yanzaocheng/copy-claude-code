@@ -6,7 +6,7 @@ import { applyEvent, hydrate, itemHtml, wireForks, wireCopies, processBlocks, pr
 import { wholeOutputs } from "./dialogs.js";
 import { view, page } from "./router.js";
 import { ws, loadWorkspace, archive, putAway } from "./workspace.js";
-import { composer, quoteSelection, popMenu, modelMenuItems } from "./composer.js";
+import { composer, quoteSelection, popMenu, wireModelPickers, paintMaker } from "./composer.js";
 import { pendingFirstSends, browseProjectDirectories } from "./page-new.js";
 import { mobileLayout } from "./main.js";
 import { setDockWorkspace, dockButton } from "./dock.js";
@@ -44,12 +44,13 @@ export function liveView(peerId) {
   let statusAt = Date.now();
   let dialogShown = null;
   let subShown = "";
+  let modelShown = null;
   let placed = false;
   const post = (type, body = {}) => api(`/api/live/${peerId}/${type}`, { method: "POST", body });
   const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140;
   const c = composer($("#lcomp", el), {
     placeholder: "发消息继续这个对话，/命令、!命令、@会话 都可以。Enter 发送，Shift+Enter 换行",
-    right: `<button type="button" class="chip" id="lmodel" title="切换模型"><span></span>${ICON.caret}</button><button type="button" class="chip" id="leffort" title="切换推理强度"><span></span>${ICON.caret}</button>`,
+    right: `<button type="button" class="chip maker-chip" id="lmaker" title="切换厂家"><i class="chip-logo"></i><span></span>${ICON.caret}</button><button type="button" class="chip" id="lmodel" title="切换模型"><span></span>${ICON.caret}</button><button type="button" class="chip" id="leffort" title="切换推理强度"><span></span>${ICON.caret}</button>`,
     dropZone: el,
     draftKey: `live:${peerId}`,
     suggest: (text, cursor) => post("suggest", { text, cursor }),
@@ -61,18 +62,20 @@ export function liveView(peerId) {
     },
   });
   c.onStop(() => post("interrupt").catch(fail));
-  // the model and the reasoning effort, each its own menu
-  const choose = (key, title, list) => async (e) => {
+  // three menus: the maker, its models, the reasoning effort
+  wireModelPickers({
+    makerChip: $("#lmaker", el), modelChip: $("#lmodel", el),
+    load: async () => (el.isConnected ? (await post("options")).models : []),
+    onPick: (value) => post("send", { text: `/model ${value}` }).catch(fail),
+  });
+  $("#leffort", el).addEventListener("click", async (e) => {
     const anchor = e.currentTarget;
     let o;
     try { o = await post("options"); } catch (err) { return fail(err); }
     if (!el.isConnected) return;
-    const items = key === "model" ? modelMenuItems(o.models) : (o[list] || []);
-    if (!items.length) return toast(key === "effort" ? "这个模型不能调推理强度" : "没有可选的模型");
-    popMenu(anchor, [{ key, title, items }], (k, value) => post("send", { text: `/${k} ${value}` }).catch(fail));
-  };
-  $("#lmodel", el).addEventListener("click", choose("model", "模型", "models"));
-  $("#leffort", el).addEventListener("click", choose("effort", "推理强度", "efforts"));
+    if (!o.efforts?.length) return toast("这个模型不能调推理强度");
+    popMenu(anchor, [{ key: "effort", title: "推理强度", items: o.efforts }], (k, value) => post("send", { text: `/effort ${value}` }).catch(fail));
+  });
   $("#lmenu", el).addEventListener("click", (e) => {
     const known = ws.sessions.find((s) => s.id === status.sessionId);
     popMenu(e.currentTarget, [{ key: "a", title: "", items: [
@@ -219,6 +222,7 @@ export function liveView(peerId) {
     const sub = `@${esc(status.name || "")}${status.cwd ? ` · ${pathButton(status.cwd)}` : ""}${status.hidden ? "" : " · 在终端窗口里运行"}`;
     if (sub !== subShown) { $("#lsub", el).innerHTML = sub; subShown = sub; }
     $("#lmodel span", el).textContent = status.model || "模型";
+    if (status.model !== modelShown) { modelShown = status.model; paintMaker($("#lmaker", el), status.model); }
     $("#leffort span", el).textContent = status.effort || "推理强度";
     $("#leffort", el).hidden = !status.effort;
     const stats = [];

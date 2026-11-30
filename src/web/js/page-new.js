@@ -4,7 +4,7 @@ import { esc, api, toast, fail, shortPath, ICON, $ } from "./util.js";
 import { modal } from "./dialogs.js";
 import { page } from "./router.js";
 import { ws, projectKey, baseName, loadWorkspace } from "./workspace.js";
-import { draftImages, draftText, saveDraft, composer, popMenu, modelMenuItems } from "./composer.js";
+import { draftImages, draftText, saveDraft, composer, popMenu, wireModelPickers, paintMaker } from "./composer.js";
 import { mobileLayout } from "./main.js";
 import { setDockWorkspace, dockButton } from "./dock.js";
 
@@ -102,7 +102,7 @@ export async function newView() {
   const c = composer($("#ncomp", el), {
     placeholder: "描述你要它做的事，/命令 也可以。Enter 发送，Shift+Enter 换行",
     left: `<button type="button" class="chip" id="ndir" title="会话在哪个目录里工作">${ICON.folder}<span></span>${ICON.caret}</button>`,
-    right: `<button type="button" class="chip" id="nmodel" title="选择模型"><span>模型</span>${ICON.caret}</button><button type="button" class="chip" id="neffort" title="选择思考强度"><span>思考强度</span>${ICON.caret}</button>`,
+    right: `<button type="button" class="chip maker-chip" id="nmaker" title="选择厂家"><i class="chip-logo"></i><span>厂家</span>${ICON.caret}</button><button type="button" class="chip" id="nmodel" title="选择模型"><span>模型</span>${ICON.caret}</button><button type="button" class="chip" id="neffort" title="选择思考强度"><span>思考强度</span>${ICON.caret}</button>`,
     onSend: async (text, images) => startSession(dir, text, images, { model, effort }),
     draftKey: "new",
   });
@@ -113,10 +113,11 @@ export async function newView() {
     setDockWorkspace(dir || null); // (the panel shows the folder chosen)
   };
   paintDir();
-  const modelChip = $("#nmodel", el), effortChip = $("#neffort", el);
+  const makerChip = $("#nmaker", el), modelChip = $("#nmodel", el), effortChip = $("#neffort", el);
   const options = (kind) => api(`/api/live/new/options?${new URLSearchParams({ cwd: dir, kind, ...(model ? { model } : {}), ...(effort ? { effort } : {}) })}`);
   function paintChoices(info) {
     $("span", modelChip).textContent = info.model || "模型";
+    paintMaker(makerChip, info.model);
     modelChip.title = `选择模型${info.model ? `：${info.model}` : ""}`;
     effortChip.hidden = info.effortSupported === false;
     $("span", effortChip).textContent = info.effort === "auto" || !info.effort ? "思考强度：自动" : `思考强度：${info.effort}`;
@@ -132,24 +133,26 @@ export async function newView() {
     paintDir();
     refreshChoices();
   };
-  for (const [anchor, kind] of [[modelChip, "models"], [effortChip, "efforts"]]) {
-    anchor.addEventListener("click", async () => {
+  // three menus: the maker, its models, the effort
+  wireModelPickers({
+    makerChip, modelChip,
+    load: async () => {
       const currentDir = dir;
-      anchor.disabled = true;
-      try {
-        const info = await options(kind);
-        if (!el.isConnected || dir !== currentDir) return;
-        const isModel = kind === "models";
-        const items = isModel ? modelMenuItems(info.models) : info.efforts || [];
-        if (!items.length) return toast(isModel ? "没有可选的模型" : "这个模型不能调推理强度");
-        popMenu(anchor, [{ key: kind, title: isModel ? "模型" : "思考强度", items }], (_, value) => {
-          if (isModel) { if (model !== value) effort = undefined; model = value; }
-          else effort = value;
-          refreshChoices();
-        });
-      } catch (e) { fail(e); } finally { anchor.disabled = false; }
-    });
-  }
+      const info = await options("models");
+      return el.isConnected && dir === currentDir ? info.models : [];
+    },
+    onPick: (value) => { if (model !== value) effort = undefined; model = value; refreshChoices(); },
+  });
+  effortChip.addEventListener("click", async () => {
+    const currentDir = dir;
+    effortChip.disabled = true;
+    try {
+      const info = await options("efforts");
+      if (!el.isConnected || dir !== currentDir) return;
+      if (!info.efforts?.length) return toast("这个模型不能调推理强度");
+      popMenu(effortChip, [{ key: "efforts", title: "思考强度", items: info.efforts }], (_, value) => { effort = value; refreshChoices(); });
+    } catch (e) { fail(e); } finally { effortChip.disabled = false; }
+  });
   refreshChoices();
   chip.addEventListener("click", () => {
     popMenu(chip, [

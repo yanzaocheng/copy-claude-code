@@ -1,6 +1,7 @@
 // The message box of a new conversation and of a live one: text, images, quotes, @ and / completions, the model.
 
-import { esc, toast, fail, ICON, $ } from "./util.js";
+import { esc, toast, fail, fmtTokens, ICON, $ } from "./util.js";
+import { vendorIcon, vendorOf, makerOf, MAKER_NAMES } from "./vendor-icons.js";
 import { MAX_IMAGES, prepareImage } from "./images.js";
 import { view } from "./router.js";
 
@@ -329,14 +330,23 @@ export function quoteSelection(log, onQuote) {
   };
 }
 
-// A small menu next to `anchor`: onPick(section, value).
-export function popMenu(anchor, sections, onPick, { dropdown = false } = {}) {
+// A small menu next to `anchor`: onPick(section key, value). An item may have an `icon` (markup of ours, as
+// vendorIcon gives it) beside its two lines, and a `title` (the tooltip). `filter`: a search box above the items
+// (the model menus, which can be long).
+export function popMenu(anchor, sections, onPick, { dropdown = false, filter = false, wide = false } = {}) {
   const wasOpen = anchor.getAttribute("aria-expanded") === "true";
   view.closeMenu?.();
   if (wasOpen) return;
   const pop = document.createElement("div");
-  pop.className = "pop";
-  pop.innerHTML = sections.map((s) => `<div class="pop-head">${esc(s.title)}</div>${s.items.map((it, i) => `<button type="button" data-s="${esc(s.key)}" data-i="${i}" class="${it.current ? "current" : ""}${it.danger ? " danger" : ""}"><span>${esc(it.label)}${it.isDefault ? ' <span class="pill accent pop-default">默认</span>' : ""}</span>${it.description ? `<small>${esc(it.description)}</small>` : ""}</button>`).join("")}`).join("");
+  pop.className = `pop${wide ? " wide" : ""}`;
+  const row = (it, si, i) => {
+    const text = `<span class="pop-label">${esc(it.label)}${it.isDefault ? ' <span class="pill accent pop-default">默认</span>' : ""}</span>${it.description ? `<small${it.mono ? ' class="mono"' : ""}>${esc(it.description)}</small>` : ""}`;
+    const search = [it.label, it.description, it.search].filter(Boolean).join(" ").toLowerCase();
+    return `<button type="button" data-s="${si}" data-i="${i}" data-text="${esc(search)}"${it.title ? ` title="${esc(it.title)}"` : ""} class="${it.icon ? "with-icon " : ""}${it.current ? "current" : ""}${it.danger ? " danger" : ""}">${it.icon ? `${it.icon}<span class="pop-text">${text}</span>` : text}</button>`;
+  };
+  pop.innerHTML = (filter ? '<input type="search" class="pop-filter" placeholder="搜索模型…" aria-label="搜索模型" autocomplete="off">' : "")
+    + sections.map((s, si) => `<div class="pop-group"><div class="pop-head">${esc(s.title)}</div>${s.items.map((it, i) => row(it, si, i)).join("")}</div>`).join("")
+    + (filter ? '<div class="pop-empty" hidden>没有匹配的模型</div>' : "");
   document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect();
   pop.style.left = `${Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.right - pop.offsetWidth))}px`;
@@ -361,14 +371,100 @@ export function popMenu(anchor, sections, onPick, { dropdown = false } = {}) {
     anchor.setAttribute("aria-expanded", "true");
     $("button", pop)?.focus({ preventScroll: true });
   }
-  pop.addEventListener("click", (e) => {
-    const b = e.target.closest("button");
-    if (!b) return;
-    const s = sections.find((x) => x.key === b.dataset.s);
+  const pick = (b) => {
+    const s = sections[Number(b.dataset.s)];
     close(true);
     onPick(s.key, s.items[Number(b.dataset.i)].value);
+  };
+  pop.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) pick(b);
   });
+  const box = $(".pop-filter", pop);
+  if (box) {
+    // (typed: only the matching items, and the groups that have any; Enter takes the first)
+    box.addEventListener("input", () => {
+      const q = box.value.trim().toLowerCase();
+      let any = false;
+      for (const g of pop.querySelectorAll(".pop-group")) {
+        let shown = 0;
+        for (const b of g.querySelectorAll("button")) { const hit = !q || b.dataset.text.includes(q); b.hidden = !hit; shown += hit; }
+        g.hidden = !shown;
+        any ||= shown > 0;
+      }
+      $(".pop-empty", pop).hidden = any;
+    });
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const first = [...pop.querySelectorAll(".pop-group:not([hidden]) button:not([hidden])")][0];
+      if (first) pick(first);
+    });
+    if (matchMedia("(pointer: fine)").matches) box.focus({ preventScroll: true }); // (no keyboard popping up on a phone)
+  }
 }
 
-// Clicking the tagged model follows the project default rather than creating a model override.
-export const modelMenuItems = (models = []) => models.filter((m) => m.value !== "default").map((m) => ({ ...m, value: m.isDefault ? "default" : m.value }));
+// The model menu: the models grouped by provider (7bit.fun, DeepSeek, …), each with its maker's logo, its own name
+// (Claude Opus 5.5) and under it the id it is sent as and its window. Clicking the tagged model follows the project
+// default rather than creating a model override.
+export function modelMenu(models = [], key = "model") {
+  const groups = new Map();
+  for (const m of models) {
+    if (m.value === "default") continue;
+    const slash = m.value.indexOf("/");
+    const id = slash >= 0 ? m.value.slice(slash + 1) : m.value;
+    const where = m.provider || (slash >= 0 ? m.value.slice(0, slash) : "");
+    const ctx = m.window ? fmtTokens(m.window).replace(/\.0(?=[kM]$)/, "") : "";
+    const item = {
+      value: m.isDefault ? "default" : m.value,
+      label: m.name || id,
+      description: m.target ? `→ ${m.target}` : [m.name ? id : "", ctx && `${ctx} 上下文`].filter(Boolean).join(" · "),
+      icon: vendorIcon(m.target || m.value, m.vendor),
+      title: m.value,
+      search: `${m.value} ${where}`,
+      mono: !m.target,
+      current: m.current,
+      isDefault: m.isDefault,
+    };
+    if (!groups.has(where)) groups.set(where, []);
+    groups.get(where).push(item);
+  }
+  const sections = [...groups].map(([title, items]) => ({ key, title, items }));
+  if (sections.length === 1 && !sections[0].title) sections[0].title = "模型";
+  return { sections, filter: models.filter((m) => m.value !== "default").length > 8 };
+}
+
+// The maker chip's face: the maker's logo and name (from the model in use, `ref`).
+export function paintMaker(chip, ref, maker = null) {
+  const v = maker || vendorOf(ref) || "other";
+  $(".chip-logo", chip).innerHTML = v === "other" ? "" : vendorIcon(ref || "", null, v);
+  chip.querySelector(":scope > span").textContent = ref ? MAKER_NAMES[v] || v : "厂家";
+}
+
+// The three pickers of a message box: 厂家 (the makers of the models offered, each with its logo), 模型 (the models
+// of the maker of the model in use; picking a maker opens its models at once), and the effort, which the page wires
+// itself. `load()` resolves with the models (as webModelChoices gives them), `onPick(value)` takes the model chosen.
+export function wireModelPickers({ makerChip, modelChip, load, onPick }) {
+  const openModels = (models, maker) => {
+    const menu = modelMenu(maker ? models.filter((m) => makerOf(m) === maker) : models, "model");
+    if (!menu.sections.some((s) => s.items.length)) return toast("这个厂家没有可选的模型");
+    popMenu(modelChip, menu.sections, (_, value) => onPick(value), { filter: menu.filter, wide: true });
+  };
+  const withModels = (fn) => async () => {
+    let models;
+    try { models = (await load())?.filter((m) => m.value !== "default"); } catch (err) { return fail(err); }
+    if (!models?.length) return toast("没有可选的模型");
+    const current = models.find((m) => m.current);
+    fn(models, current ? makerOf(current) : null);
+  };
+  makerChip.addEventListener("click", withModels((models, currentMaker) => {
+    const makers = new Map();
+    for (const m of models) makers.set(makerOf(m), (makers.get(makerOf(m)) || 0) + 1);
+    const items = [...makers].map(([v, n]) => ({
+      value: v, label: MAKER_NAMES[v] || v, description: `${n} 个模型`, current: v === currentMaker,
+      icon: vendorIcon("", null, v === "other" ? null : v),
+    }));
+    popMenu(makerChip, [{ key: "maker", title: "厂家", items }], (_, maker) => openModels(models, maker), { wide: true });
+  }));
+  modelChip.addEventListener("click", withModels((models, currentMaker) => openModels(models, currentMaker)));
+}

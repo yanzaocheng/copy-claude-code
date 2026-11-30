@@ -41,6 +41,8 @@ async function providerModelChoices({ cached = false } = {}) {
       value: `${info.id}/${m.id}`,
       label: `${info.id}/${m.id}`,
       description: [info.name, m.name && m.name !== m.id ? m.name : '', m.window ? `${formatTokens(m.window)} context` : ''].filter(Boolean).join(' · '),
+      // (for the web console's menus: the model's own name, its provider, the window)
+      name: m.name && m.name !== m.id ? m.name : null, provider: info.name, window: m.window || null,
     }));
   }));
   return groups.flat();
@@ -63,7 +65,7 @@ export async function modelChoices(cfg, { cached = false, picked = null } = {}) 
     for (const a of ['opus', 'sonnet', 'haiku']) {
       const target = cfg.resolveModel(cfg.aliasTarget(a));
       aliased.add(tag(target));
-      opts.push({ value: a, label: a, description: `→ ${target.label}` });
+      opts.push({ value: a, label: a, description: `→ ${target.label}`, name: a, provider: cfg.providerName(target.provider), target: `${target.provider}/${target.id}` });
     }
   }
   const others = providerModelChoices({ cached });
@@ -73,7 +75,10 @@ export async function modelChoices(cfg, { cached = false, picked = null } = {}) 
     let served = cached ? keptGatewayModels(login) : null;
     if (!served) try { served = await fetchGatewayModels(login, { signal: AbortSignal.timeout(4000), fresh: !cached }); } catch { /* offline: the fallback below */ }
     for (const m of served?.length ? served : [{ id: 'gpt-6.1-sol' }]) {
-      gateway.push({ value: `${GATEWAY_PROVIDER}/${m.id}`, label: `${GATEWAY_PROVIDER}/${m.id}`, description: ['7bit.fun', isGpt(m.id) ? 'OpenAI, through the gateway\'s Codex login' : m.display_name || ''].filter(Boolean).join(' · ') });
+      gateway.push({
+        value: `${GATEWAY_PROVIDER}/${m.id}`, label: `${GATEWAY_PROVIDER}/${m.id}`, description: ['7bit.fun', isGpt(m.id) ? 'OpenAI, through the gateway\'s Codex login' : m.display_name || ''].filter(Boolean).join(' · '),
+        name: m.display_name && m.display_name !== m.id ? m.display_name : null, provider: '7bit.fun', vendor: m.vendor || m.owned_by || null, window: m.max_input_tokens || null,
+      });
     }
   }
   const providers = await others;

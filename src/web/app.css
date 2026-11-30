@@ -262,6 +262,29 @@ h3 { font-size: 14px; margin: 0 0 6px; font-weight: 650; }
 .pop button.danger { color: var(--danger); }
 .pop .pop-default { margin-left: 6px; padding: 0 6px; font-size: 10.5px; font-weight: 600; vertical-align: 1px; }
 .pop small { color: var(--muted); font-size: 11.5px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the model menu: the maker's logo on a tile beside two lines (the model's name; its id and window), grouped by
+   provider, with a search box on top when it is long */
+.pop.wide { min-width: 300px; max-width: 360px; }
+.pop .pop-group + .pop-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.pop .pop-group[hidden], .pop button[hidden] { display: none; }
+.pop button.with-icon { grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: center; padding-top: 7px; padding-bottom: 7px; }
+.pop button.with-icon .pop-text { display: grid; min-width: 0; }
+.pop button.with-icon .pop-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.pop button.with-icon small.mono { font-family: var(--mono); font-size: 11px; }
+.pop button.current::after { top: calc(50% - 5px); }
+.pop button.current .vicon { box-shadow: 0 0 0 1.5px var(--accent-line); }
+.pop-filter { display: block; width: calc(100% - 4px); margin: 2px 2px 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
+.pop-filter:focus { outline: none; border-color: var(--accent-line); background: var(--surface); }
+.pop-empty { padding: 14px 10px; color: var(--faint); font-size: 12.5px; text-align: center; }
+.vicon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+.vicon svg { display: block; width: 100%; height: 100%; }
+.vicon.none::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+.chip .chip-logo { display: inline-flex; flex: none; }
+.chip .chip-logo:empty { display: none; }
+.chip .chip-logo .vicon { width: 16px; height: 16px; padding: 0; border: 0; background: none; color: currentColor; }
+.chip .chip-logo .vicon svg { opacity: 1; }
+.chip .chip-logo .vicon.none { display: none; }
+.maker-chip span { font-weight: 500; color: var(--text-2); }
 
 /* parts */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
