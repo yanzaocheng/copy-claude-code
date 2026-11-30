@@ -43,6 +43,7 @@ export function liveView(session) {
     image: ({ n }) => feed().emit({ t: 'image', n }),
     // (the page starts again from the conversation)
     conversation: () => feed().resync(),
+    restarted: ({ text }) => { if (text) output([c.dim(text), '']); },
     notice: ({ text, kind }) => { if (watched()) output(noticeLines(text, kind, REMOTE_WIDTH)); },
     output: ({ items }) => output(lines(items)),
   };

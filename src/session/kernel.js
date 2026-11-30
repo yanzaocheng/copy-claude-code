@@ -71,6 +71,9 @@ const imageBlock = (img) => ({ type: 'image', source: { type: 'base64', media_ty
 
 const VERBS = ['Thinking', 'Pondering', 'Crafting', 'Brewing', 'Computing', 'Conjuring', 'Cooking', 'Musing', 'Noodling', 'Percolating', 'Ruminating', 'Synthesizing', 'Working', 'Tinkering', 'Mulling', 'Deliberating', 'Churning', 'Forging', 'Hatching', 'Simmering'];
 
+// What a holder must have (see the top of this file).
+export const HOLDER_MEMBERS = ['width', 'shared', 'restarting', 'host', 'endable', 'canRestart', 'restartSession', 'end', 'idle'];
+
 export class SessionKernel {
   // `driven`: the tests, which drive the session themselves: no peers, no gateway connection, no update checks.
   // `selfCheck` (see selfcheck.js): starts as a session does, so that code only a real start runs is checked too.
@@ -246,7 +249,7 @@ export class SessionKernel {
     this.emit('change');
   }
 
-  get agent() { return this.runtime.agent; }
+  get agent() { return this.runtime?.agent; }
 
   // The state of the session's work, read here as it always was; started and ended only through this.control.
   get busy() { return this.control.busy; }

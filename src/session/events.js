@@ -37,7 +37,7 @@ export const EVENTS = {
 // What each view must handle.
 export const VIEW_REQUIRED = {
   terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'conversation', 'draft', 'restarted', 'notice', 'output', 'change', 'suggestions'],
-  page: ['user', 'start', 'delta', 'stop', 'tool', 'tool-progress', 'tool-sub', 'tool-done', 'tool-settled', 'image', 'conversation', 'notice', 'output'],
+  page: ['user', 'start', 'delta', 'stop', 'tool', 'tool-progress', 'tool-sub', 'tool-done', 'tool-settled', 'image', 'conversation', 'restarted', 'notice', 'output'],
 };
 
 // The handlers of `view` that `kind` (a name of VIEW_REQUIRED) needs and it lacks.

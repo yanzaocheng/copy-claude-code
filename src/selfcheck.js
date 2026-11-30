@@ -58,6 +58,7 @@ async function check() {
     if (typeof prompt !== 'string' || prompt.length < 200) fail('The system prompt is empty.');
     for (const problem of await checkIo(app)) fail(problem);
     for (const problem of await checkEvents(app)) fail(problem);
+    for (const problem of await checkHolders(app)) fail(problem);
   } catch (e) {
     fail(`The check itself failed: ${e?.stack || e}`);
   } finally {
@@ -99,7 +100,7 @@ async function checkHeadless() {
   const { SessionKernel } = await import('./session/kernel.js');
   const holder = {
     host: null, width: 100, shared: true, restarting: false, endable: true,
-    canRestart: () => true, restart() {}, end: (session, code) => session.close({ code }), idle() {},
+    canRestart: () => true, restartSession() {}, end: (session, code) => session.close({ code }), idle() {},
   };
   const session = new SessionKernel({ flags: { noMcp: true }, cwd: process.cwd(), holder, selfCheck: true });
   const said = [];
@@ -108,7 +109,8 @@ async function checkHeadless() {
     await session.start();
     if (!session.runtime) return ['A session without a terminal (as the web console holds one) did not start.'];
     await session.resume();
-    session.onSubmit('/help', '/help');
+    // (run as the command, not as typed: what is typed goes into the input history, the real one here)
+    await session.commands.get('help').run('');
     for (let i = 0; i < 40 && !said.some((l) => l.includes('Commands:')); i++) await sleep(25);
     if (!said.some((l) => l.includes('Commands:'))) return [`A session without a terminal did not answer /help: ${said.join(' | ').slice(0, 400)}`];
     return [];
@@ -117,6 +119,37 @@ async function checkHeadless() {
   } finally {
     try { session.close(); } catch { /* ignore */ }
   }
+}
+
+// The holders of a session (the terminal's App, the console's SessionHost) have what the session asks of them, and
+// no method is defined twice where a later one would silently replace the first (a class, or a class and the parts
+// put on its prototype): SessionHost's restart() once replaced the holder's restart() that way.
+async function checkHolders(app) {
+  const problems = [];
+  const { HOLDER_MEMBERS } = await import('./session/kernel.js');
+  const { SessionHost } = await import('./web/host.js');
+  const host = new SessionHost();
+  try {
+    for (const [who, holder] of [['The terminal\'s App', app], ['The web console\'s SessionHost', host]]) {
+      const missing = HOLDER_MEMBERS.filter((name) => !(name in holder));
+      if (missing.length) problems.push(`${who} lacks ${missing.join(', ')}, which the session asks its holder for (see session/kernel.js).`);
+    }
+  } finally {
+    host.close();
+  }
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const methods = (file) => [...fs.readFileSync(path.join(here, file), 'utf8').matchAll(/^ {2}(?:async |static )?(get |set )?([A-Za-z_]\w*)\([^)]*\)\s*\{/gm)].map((m) => (m[1] || '') + m[2]);
+  const groups = [['web/host.js'], ['session/kernel.js', 'session/peers.js', 'session/page.js', 'session/handover.js'], ['ui/repl.js', 'ui/app-reload.js']];
+  for (const files of groups) {
+    const seen = new Map();
+    for (const file of files) {
+      for (const name of methods(file)) {
+        if (seen.has(name)) problems.push(`${name}() is defined twice (${seen.get(name)} and ${file}): the later one silently replaces the other.`);
+        else seen.set(name, file);
+      }
+    }
+  }
+  return problems;
 }
 
 // The views of a session handle what they must (see session/events.js), and what the session emits is named in

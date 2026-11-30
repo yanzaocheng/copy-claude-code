@@ -89,16 +89,19 @@ export class SessionHost {
   // running for the session that takes it up.
   closeSession(session, code = 0, { restart = false } = {}) {
     if (session.exiting) return;
-    session.close({ code, restart });
-    // (after what called this: a relaunch starts the next one first, so that check() does not take the gap for an
-    // idle console)
-    queueMicrotask(() => {
-      this.sessions.delete(session);
-      this.requests.delete(session);
-      this.told.delete(session);
-      this.idleSince.delete(session);
-      if (!this.restarting) { this.saveRoster(); this.check(); }
-    });
+    try {
+      session.close({ code, restart });
+    } finally {
+      // (after what called this: a relaunch starts the next one first, so that check() does not take the gap for an
+      // idle console)
+      queueMicrotask(() => {
+        this.sessions.delete(session);
+        this.requests.delete(session);
+        this.told.delete(session);
+        this.idleSince.delete(session);
+        if (!this.restarting) { this.saveRoster(); this.check(); }
+      });
+    }
   }
 
   beginUpdate() {
