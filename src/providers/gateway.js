@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeJson } from '../utils/jsonfile.js';
 import { CONFIG_DIR, GATEWAY_DEFAULT_URL, normalizeGatewayUrl, noteServedModels, readGatewayLogin, forgetGatewayLogin } from '../config.js';
+import { EFFORT_ORDER, parseEffortInfo } from './providers.js';
 
 export { GATEWAY_DEFAULT_URL, normalizeGatewayUrl };
 export const gatewayLoginFile = () => path.join(process.env.CLAUDE_PRO_CONFIG_DIR || CONFIG_DIR, 'gateway.json');
@@ -68,11 +69,20 @@ const listKey = ({ url, apiKey }) => `${normalizeGatewayUrl(url)}\n${apiKey}`;
 // by every fetch, and by the console's 刷新模型列表 button.
 const listFile = () => path.join(process.env.CLAUDE_PRO_CONFIG_DIR || CONFIG_DIR, 'cache', 'gateway-model-lists.json');
 const diskKey = ({ url, apiKey }) => `${normalizeGatewayUrl(url)} ${crypto.createHash('sha256').update(String(apiKey)).digest('hex').slice(0, 16)}`;
-const readListFile = () => { try { return JSON.parse(fs.readFileSync(listFile(), 'utf8')) || {}; } catch { return {}; } };
+let diskListMemo = null; // {file, at, data}, so misses on every footer frame do not keep reading disk
+const readListFile = ({ fresh = false } = {}) => {
+  const file = listFile();
+  if (!fresh && diskListMemo && diskListMemo.file === file && Date.now() - diskListMemo.at < 1000) return diskListMemo.data;
+  let data = {};
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* none yet */ }
+  diskListMemo = { file, at: Date.now(), data };
+  return data;
+};
 function keepListOnDisk(login, list) {
   try {
-    const all = readListFile();
+    const all = readListFile({ fresh: true });
     all[diskKey(login)] = { at: Date.now(), list };
+    diskListMemo = null;
     writeJson(listFile(), all);
   } catch { /* kept in memory still */ }
 }
@@ -99,13 +109,16 @@ function requestModels(key, { url, apiKey }, { fetchImpl, timeoutMs }) {
   const pending = gatewayJson(`${base}/v1/models`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) }, fetchImpl)
     .then((body) => {
       // (an image model, which only the gateway's Images API serves, is no model to chat with: left out)
-      const list = (body.data || []).filter((m) => typeof m?.id === 'string' && !m.capabilities?.image_output?.supported).map((m) => ({
-        ...m,
-        supported_reasoning_levels: (Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : Array.isArray(m.reasoning_levels) ? m.reasoning_levels : [])
-          .map((r) => typeof r === 'string' ? r : r?.effort || r?.name).filter(Boolean),
-        default_reasoning_level: typeof m.default_reasoning_level === 'string' ? m.default_reasoning_level
-          : m.default_reasoning_level?.effort || m.default_effort || null,
-      }));
+      const list = (body.data || []).filter((m) => typeof m?.id === 'string' && !m.capabilities?.image_output?.supported).map((m) => {
+        const eff = parseEffortInfo(m);
+        const emptyExplicit = (Array.isArray(m.supported_reasoning_levels) || Array.isArray(m.reasoning_levels)) && !eff.levels.length;
+        return {
+          ...m,
+          supported_reasoning_levels: eff.levels,
+          default_reasoning_level: eff.defaultLevel,
+          ...(!eff.supported || emptyExplicit ? { effortSupported: false } : {}),
+        };
+      });
       modelLists.set(key, { list, at: Date.now() });
       modelListFailures.delete(key);
       noteServedModels(base, list);
@@ -156,12 +169,12 @@ export async function loadGatewayModels(config, signal) {
 
 export function cachedGatewayModel(login, modelId) {
   if (!login?.url || !login?.apiKey) return null;
-  return modelLists.get(listKey(login))?.list.find((m) => m.id === modelId) || null;
+  return keptGatewayModels(login)?.find((m) => m.id === modelId) || null;
 }
 
-const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-export function gatewayEfforts(model) { return model?.supported_reasoning_levels || []; }
-export function gatewayDefaultEffort(model) { return model?.default_reasoning_level || null; }
+export function gatewayEfforts(model) { return parseEffortInfo(model).levels; }
+export function gatewayDefaultEffort(model) { return parseEffortInfo(model).defaultLevel; }
+export function gatewayEffortSupported(model) { return parseEffortInfo(model).supported; }
 export function gatewayEffort(model, effort) { return nearestEffort(effort, gatewayEfforts(model)); }
 
 // The level of `supported` nearest to `effort` (in EFFORT_ORDER), or `effort` itself when it is one of them or there
@@ -169,7 +182,9 @@ export function gatewayEffort(model, effort) { return nearestEffort(effort, gate
 export function nearestEffort(effort, supported) {
   if (!effort || !supported.length || supported.includes(effort)) return effort;
   const want = EFFORT_ORDER.indexOf(effort);
-  return supported.reduce((best, item) => (Math.abs(EFFORT_ORDER.indexOf(item) - want) < Math.abs(EFFORT_ORDER.indexOf(best) - want) ? item : best), supported[0]);
+  if (want < 0) return supported[0];
+  const dist = (level) => { const idx = EFFORT_ORDER.indexOf(level); return idx < 0 ? Infinity : Math.abs(idx - want); };
+  return supported.reduce((best, item) => (dist(item) < dist(best) ? item : best), supported[0]);
 }
 
 // Log in with a key the user made on the gateway's page and pasted into /connect: checked with the account it belongs to

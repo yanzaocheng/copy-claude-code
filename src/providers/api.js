@@ -5,8 +5,8 @@
 let Anthropic = null;
 import { parseRateLimit, parseRetryAfter, planRetry, sleepUntil, timing } from './ratelimit.js';
 import { cacheControl, cachePlanOf, fingerprint } from '../core/cache.js';
-import { gatewayLogin, loadGatewayModels, cachedGatewayModel, gatewayEffort, gatewayDefaultEffort, nearestEffort } from './gateway.js';
-import { GATEWAY_PROVIDER, providerEndpoint, priceCost } from './providers.js';
+import { gatewayLogin, loadGatewayModels, cachedGatewayModel, nearestEffort } from './gateway.js';
+import { GATEWAY_PROVIDER, providerEndpoint, providerModel, parseEffortInfo, priceCost } from './providers.js';
 import { chatFetch } from './openai-chat.js';
 import { fitImagesIn } from '../utils/images.js';
 import { wellFormed } from '../utils/text.js';
@@ -129,36 +129,62 @@ function refuseCache(params, message) {
 const outputCaps = new Map();
 // Models that refused the effort parameter (Haiku does): it is left out for them from then on.
 const noEffort = new Set();
-export const effortSupported = (modelId) => !noEffort.has(modelId);
+const modelIdOf = (model) => (typeof model === 'string' ? model : String(model?.id || ''));
+const modelMeta = (config, model) => {
+  const id = modelIdOf(model);
+  if (!id) return null;
+  const provider = (model && typeof model === 'object' && model.provider) || (config?.model?.id === id ? config.model.provider : GATEWAY_PROVIDER);
+  if (provider === GATEWAY_PROVIDER) return config ? cachedGatewayModel(gatewayLogin(config.gatewayUrl), id) : null;
+  return providerModel(provider, id);
+};
+export function effortSupported(model, config = null, meta = null) {
+  const id = modelIdOf(model);
+  if (noEffort.has(id)) return false;
+  const info = meta || modelMeta(config, model);
+  return parseEffortInfo(info).supported;
+}
 // Models that refused thinking "disabled" (MAX_THINKING_TOKENS=0): Opus 5.5, Fable, Sonnet 5.5, and Opus 5 at a
 // high effort. Their requests leave `thinking` out from then on, which is adaptive thinking.
 const thinkingStaysOn = new Set();
 
-// The effort a model uses when none is sent (docs.claude.com, "Effort"): medium on Opus 5.5 and Haiku 5.5, high on
-// the other models that take one; null for a model that takes none or is not known.
-const gatewayModelInfo = (config, id) => (config ? cachedGatewayModel(gatewayLogin(config.gatewayUrl), id) : null);
-export function defaultEffort(modelId, config = null) {
-  const id = String(modelId || '');
-  if (!effortSupported(id)) return null;
-  if (/^gpt-/i.test(id)) {
-    return gatewayDefaultEffort(gatewayModelInfo(config, id)) || null;
-  }
+// The effort levels Claude takes, as Claude Code's /effort offers them, and the generic fallback when an upstream
+// model list gives none.
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const GENERIC_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+// The effort levels this model offers: what the upstream model list advertised when present, [] when the model does
+// not take effort, else Claude's levels or the generic list.
+export function modelEffortLevels(model, config = null, meta = null) {
+  const id = modelIdOf(model);
+  const info = meta || modelMeta(config, model);
+  if (!effortSupported(model, config, info)) return [];
+  const remote = parseEffortInfo(info).levels;
+  if (remote.length) return remote;
+  if (/^claude-/i.test(id)) return CLAUDE_EFFORTS;
+  return GENERIC_EFFORTS;
+}
+
+// The effort a model uses when none is sent: what the upstream model list advertised, else Claude's documented
+// defaults (docs.claude.com, "Effort": medium on Opus 5.5 and Haiku 5.5, high on the other models that take one);
+// null for a model that takes none or is not known.
+export function defaultEffort(model, config = null, meta = null) {
+  const id = modelIdOf(model);
+  const info = meta || modelMeta(config, model);
+  if (!effortSupported(model, config, info)) return null;
+  const remote = parseEffortInfo(info).defaultLevel;
+  if (remote) return remote;
   if (/^claude-(?:opus|haiku)-5-5(?:-|$)/i.test(id)) return 'medium';
   if (/^claude-(?:fable|mythos|opus-(?:5|4-[5-8])|sonnet-(?:5|4-6))(?:-|$)/i.test(id)) return 'high';
   return null;
 }
 
-// The effort levels Claude takes, as Claude Code's /effort offers them. OpenAI's none and minimal and the ultra of
-// some GPT models are not among them; a level chosen on a GPT model stays chosen after a switch to Claude.
-export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-// The level a request for this model carries when `effort` is chosen: the nearest one the gateway model takes.
-export function effortToSend(config, modelId, effort) {
+// The level a request for this model carries when `effort` is chosen: the nearest one the model takes, or null when
+// the model does not support effort.
+export function effortToSend(config, model, effort) {
   if (!effort) return effort;
-  if (/^claude-/i.test(modelId)) return nearestEffort(effort, CLAUDE_EFFORTS);
-  if (!/^gpt-/i.test(modelId)) return effort === 'ultra' ? 'max' : effort;
-  const info = gatewayModelInfo(config, modelId);
-  return info ? gatewayEffort(info, effort) : effort === 'ultra' ? 'max' : effort;
+  const levels = modelEffortLevels(model, config);
+  if (!levels.length) return null;
+  return nearestEffort(effort, levels);
 }
 
 // Pull the allowed maximum out of an error such as
@@ -238,8 +264,8 @@ export function buildParams(config, { model, system, messages, tools, maxTokens,
     params.tools = tools.map((t, i) => (i === tools.length - 1 && toolMark ? { ...t, cache_control: toolMark } : t));
   }
   // A GPT model with no effort set gets its default from the gateway's model metadata.
-  const eff = effortToSend(config, model.id, (effort === undefined ? config.effort : effort) || (toCodex ? defaultEffort(model.id, config) : null));
-  if (eff && !noEffort.has(model.id)) params.output_config = { effort: eff };
+  const eff = effortToSend(config, model, (effort === undefined ? config.effort : effort) || (toCodex ? defaultEffort(model, config) : null));
+  if (eff && effortSupported(model, config)) params.output_config = { effort: eff };
   const budget = config.thinkingBudget;
   if (budget === 0 && !thinkingStaysOn.has(model.id)) params.thinking = { type: 'disabled' };
   else if (budget > 0) params.thinking = { type: 'enabled', budget_tokens: Math.min(budget, params.max_tokens - 1) };
@@ -292,7 +318,7 @@ export function isAbort(err) {
 function charge(config, requested, served, usage, model = null) {
   // A provider's model at the price models.dev gives it; the gateway's (and a Claude model anywhere) at pricing.js's.
   // The gateway's own models at the price its model list gives them (what it charges), once that list has come.
-  const listed = providerOf(model) === GATEWAY_PROVIDER ? listedPrice((gatewayModelInfo(config, served) || gatewayModelInfo(config, requested))?.pricing) : null;
+  const listed = providerOf(model) === GATEWAY_PROVIDER ? listedPrice((cachedGatewayModel(gatewayLogin(config.gatewayUrl), served) || cachedGatewayModel(gatewayLogin(config.gatewayUrl), requested))?.pricing) : null;
   const cost = (model?.price ? priceCost(model.price, usage) : null) ?? costAt(listed, usage) ?? costOf(served, usage) ?? costOf(requested, usage);
   if (cost > 0) config.onCost?.(cost);
   return cost;

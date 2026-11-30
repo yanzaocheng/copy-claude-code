@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { c, stripAnsi } from '../ui/ansi.js';
 import { modelInfo } from '../ui/render.js';
-import { defaultEffort } from '../providers/api.js';
+import { defaultEffort, effortSupported, effortToSend } from '../providers/api.js';
 import { CONFIG_DIR } from '../config.js';
 import { webModelChoices, effortChoices } from '../ui/commands.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
@@ -195,7 +195,7 @@ export const remoteMethods = {
       queue: this.queue.map((q) => q.display ?? q.text),
       dialog: this.remoteDialog(),
       model,
-      effort: effort || defaultEffort(cfg.model.id, cfg),
+      effort: effort || defaultEffort(cfg.model, cfg) || (effortSupported(cfg.model, cfg) ? 'auto' : null),
       title: this.sessionLabel() || path.basename(this.cwd),
       cwd: (this.agent.cwd || this.cwd).replace(/\\/g, '/'),
       name: this.peerLabel(),
@@ -296,12 +296,13 @@ export const remoteMethods = {
   async remoteOptions() {
     const cfg = this.config;
     const [models, efforts] = await Promise.all([webModelChoices(cfg), effortChoices(cfg, { cached: true })]);
-    const effortChosen = cfg.effortOverride || 'default';
+    const rawChosen = cfg.effortOverride || 'default';
+    const effortChosen = rawChosen === 'auto' || rawChosen === 'default' ? rawChosen : effortToSend(cfg, cfg.model, rawChosen);
     const { effort } = modelInfo(cfg);
     return {
       model: cfg.model.id,
       models,
-      effort: effort || defaultEffort(cfg.model.id, cfg),
+      effort: effort || defaultEffort(cfg.model, cfg) || (effortSupported(cfg.model, cfg) ? 'auto' : null),
       efforts: efforts.options.map((o) => ({ ...o, ...(o.value === effortChosen ? { current: true } : {}) })),
     };
   },

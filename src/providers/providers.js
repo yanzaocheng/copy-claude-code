@@ -17,6 +17,34 @@ import path from 'node:path';
 import { writeJson } from '../utils/jsonfile.js';
 
 export const GATEWAY_PROVIDER = '7bit';
+export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+// What a provider's model metadata says about reasoning effort: {levels, defaultLevel, supported}.
+// `supported` is false only when the upstream explicitly advertises that effort is unsupported.
+export function parseEffortInfo(m) {
+  if (!m || typeof m !== 'object') return { levels: [], defaultLevel: null, supported: true };
+  const rawList = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels
+    : Array.isArray(m.reasoning_levels) ? m.reasoning_levels
+    : Array.isArray(m.efforts) ? m.efforts
+    : null;
+  let levels = rawList
+    ? [...new Set(rawList.map((r) => String(typeof r === 'string' ? r : r?.effort || r?.name || '').trim().toLowerCase()).filter(Boolean))]
+    : [];
+  const cap = m.capabilities?.effort;
+  if (!levels.length && cap && typeof cap === 'object' && cap.supported !== false) {
+    const fromCap = Object.entries(cap)
+      .filter(([k, v]) => k !== 'supported' && (v === true || v?.supported === true))
+      .map(([k]) => k.trim().toLowerCase())
+      .filter(Boolean);
+    const rank = (x) => { const i = EFFORT_ORDER.indexOf(x); return i < 0 ? EFFORT_ORDER.length : i; };
+    levels = [...new Set(fromCap)].sort((a, b) => rank(a) - rank(b));
+  }
+  const supported = m.effortSupported !== false && cap?.supported !== false;
+  const rawDefault = typeof m.default_reasoning_level === 'string' ? m.default_reasoning_level
+    : m.default_reasoning_level?.effort || m.default_effort || m.defaultEffort || null;
+  const defaultLevel = supported && typeof rawDefault === 'string' && rawDefault.trim() ? rawDefault.trim().toLowerCase() : null;
+  return { levels: supported ? levels : [], defaultLevel, supported };
+}
 
 // The built-in providers, in the order /connect lists them. All addresses answered 2026-11-19 (a wrong key: 401, 403,
 // or 400 with "invalid key"). `modelsUrl`: an OpenAI-style list of models where the protocol's own has none (the
@@ -204,11 +232,18 @@ async function errorText(res) {
 const listOf = (body) => (Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [])
   .map((m) => (typeof m === 'string' ? { id: m } : m))
   .filter((m) => typeof m?.id === 'string' && m.id)
-  .map((m) => ({
-    id: m.id,
-    ...(typeof m.display_name === 'string' && m.display_name && m.display_name !== m.id ? { name: m.display_name } : {}),
-    ...(Number.isInteger(m.max_input_tokens) && m.max_input_tokens > 0 ? { window: m.max_input_tokens } : Number.isInteger(m.context_length) && m.context_length > 0 ? { window: m.context_length } : {}),
-  }));
+  .map((m) => {
+    const eff = parseEffortInfo(m);
+    const emptyExplicit = (Array.isArray(m.supported_reasoning_levels) || Array.isArray(m.reasoning_levels)) && !eff.levels.length;
+    return {
+      id: m.id,
+      ...(typeof m.display_name === 'string' && m.display_name && m.display_name !== m.id ? { name: m.display_name } : {}),
+      ...(Number.isInteger(m.max_input_tokens) && m.max_input_tokens > 0 ? { window: m.max_input_tokens } : Number.isInteger(m.context_length) && m.context_length > 0 ? { window: m.context_length } : {}),
+      ...(eff.levels.length ? { efforts: eff.levels } : {}),
+      ...(eff.defaultLevel ? { defaultEffort: eff.defaultLevel } : {}),
+      ...(!eff.supported || emptyExplicit ? { effortSupported: false } : {}),
+    };
+  });
 
 // The models a provider lists, and the header its key goes in: {authHeader, models}. The protocol's own list first
 // (GET /v1/models for anthropic, with x-api-key, then Bearer; GET /models for openai, with Bearer), then the

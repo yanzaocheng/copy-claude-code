@@ -16,7 +16,7 @@ Options:
   -c, --continue                   Continue the most recent conversation in this directory
   -r, --resume [sessionId]         Resume a conversation (picker if no id given)
   --model <model>                  Model for this session: provider/model (deepseek/deepseek-v4-pro), or opus, sonnet, haiku
-  --effort <level>                 Reasoning effort: none|minimal|low|medium|high|xhigh|max
+  --effort <level>                 Reasoning effort: none|minimal|low|medium|high|xhigh|max|ultra
   --output-format <format>         text | json | stream-json (with --print)
   --append-system-prompt <text>    Append text to the system prompt
   --system-prompt <text>           Replace the system prompt

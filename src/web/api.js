@@ -14,9 +14,10 @@ import {
 import {
   PRESETS, GATEWAY_PROVIDER, readConnections, saveConnection, removeConnection, providerInfo, connectedProviders,
   listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels, cleanProviderId, nextInstanceId,
-  normalizeBaseUrl, validBaseUrl,
+  normalizeBaseUrl, validBaseUrl, parseEffortInfo,
 } from '../providers/providers.js';
 import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../providers/gateway.js';
+import { effortSupported, effortToSend } from '../providers/api.js';
 import { checkForUpdate, installUpdate, installTiming } from '../updater.js';
 import { loadAgents, loadSkills } from '../core/agents.js';
 import { webModelChoices, effortChoices as sessionEfforts, refreshModelLists } from '../ui/commands.js';
@@ -517,21 +518,27 @@ function keptModelLists() {
     const kept = keptGatewayList(login);
     groups.push({
       id: GATEWAY_PROVIDER, name: gatewayName(), at: kept?.at || null,
-      models: (kept?.list || []).map((m) => ({
-        ref: `${GATEWAY_PROVIDER}/${m.id}`, id: m.id, name: m.display_name || null, vendor: m.vendor || m.owned_by || null,
-        window: m.max_input_tokens || null, maxOutput: m.max_tokens || null, efforts: m.supported_reasoning_levels || [],
-        price: m.pricing && Number.isFinite(m.pricing.input_per_million_usd) ? { input: m.pricing.input_per_million_usd, output: m.pricing.output_per_million_usd } : null,
-      })),
+      models: (kept?.list || []).map((m) => {
+        const eff = parseEffortInfo(m);
+        return {
+          ref: `${GATEWAY_PROVIDER}/${m.id}`, id: m.id, name: m.display_name || null, vendor: m.vendor || m.owned_by || null,
+          window: m.max_input_tokens || null, maxOutput: m.max_tokens || null, efforts: eff.levels, effortSupported: eff.supported,
+          price: m.pricing && Number.isFinite(m.pricing.input_per_million_usd) ? { input: m.pricing.input_per_million_usd, output: m.pricing.output_per_million_usd } : null,
+        };
+      }),
     });
   }
   for (const p of connectedProviders(readConnections({ fresh: true }))) {
     const at = Date.parse(p.connection.savedAt || '');
     groups.push({
       id: p.id, name: p.name, at: Number.isFinite(at) ? at : null,
-      models: (p.connection.models || []).map((m) => ({
-        ref: `${p.id}/${m.id}`, id: m.id, name: m.name || null, vendor: null, window: m.window || null, maxOutput: m.maxOutput || null, efforts: [],
-        price: m.price ? { input: m.price.input, output: m.price.output } : null,
-      })),
+      models: (p.connection.models || []).map((m) => {
+        const eff = parseEffortInfo(m);
+        return {
+          ref: `${p.id}/${m.id}`, id: m.id, name: m.name || null, vendor: null, window: m.window || null, maxOutput: m.maxOutput || null, efforts: eff.levels, effortSupported: eff.supported,
+          price: m.price ? { input: m.price.input, output: m.price.output } : null,
+        };
+      }),
     });
   }
   return { groups, picked: pickedModels(), current: config.setting('model'), remembered: rememberedChoice() };
@@ -807,9 +814,20 @@ async function newSessionOptions(url) {
   if ('model' in choices) config.modelOverride = choices.model;
   if ('effort' in choices) config.effortOverride = choices.effort;
   const kind = url.searchParams.get('kind');
-  const base = { model: config.modelSpec, effort: config.effort || 'auto', modelChoice: config.modelOverride || 'default', effortChoice: config.effortOverride || 'default' };
+  const efforts = kind === 'efforts' ? (await sessionEfforts(config, { cached: true })).options : null;
+  const supported = effortSupported(config.model, config);
+  const sent = supported ? effortToSend(config, config.model, config.effort) : null;
+  const rawChoice = config.effortOverride || 'default';
+  const effortChoice = !supported ? null : rawChoice === 'auto' || rawChoice === 'default' ? rawChoice : effortToSend(config, config.model, rawChoice);
+  const base = {
+    model: config.modelSpec,
+    effort: supported ? (sent || 'auto') : null,
+    effortSupported: supported,
+    modelChoice: config.modelOverride || 'default',
+    effortChoice,
+  };
   if (kind === 'models') return { ...base, models: await webModelChoices(config) };
-  if (kind === 'efforts') return { ...base, efforts: (await sessionEfforts(config, { cached: true })).options };
+  if (kind === 'efforts') return { ...base, efforts };
   return base;
 }
 

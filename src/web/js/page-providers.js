@@ -101,14 +101,15 @@ async function loadModelLists(el, p) {
   let defModel = r.remembered?.model || r.current;
   let defEffort = p?.remembered?.effort || p?.effort || "auto";
   let remembered = { model: r.remembered?.model || null, effort: p?.remembered?.effort || null };
-  const allModels = r.groups.flatMap((g) => g.models.map((m) => ({ ref: m.ref, group: g.name, name: m.name })));
+  const allModels = r.groups.flatMap((g) => g.models.map((m) => ({ ref: m.ref, group: g.name, name: m.name, efforts: m.efforts || [] })));
   const paintDefaults = () => {
     const dbox = $("#defaults", el);
     if (!dbox) return;
     const choices = picked.size ? allModels.filter((m) => picked.has(m.ref)) : allModels;
     const groups = [...new Set(choices.map((m) => m.group))];
     const listed = choices.some((m) => m.ref === defModel);
-    const efforts = ["auto", "low", "medium", "high", "xhigh", "max"];
+    const selectedModel = allModels.find((m) => m.ref === defModel);
+    const efforts = selectedModel?.efforts?.length ? ["auto", ...selectedModel.efforts] : ["auto", "low", "medium", "high", "xhigh", "max", "ultra"];
     dbox.innerHTML = `<div class="def-row"><div class="def-label"><strong>默认模型</strong><small>选项是下面「模型列表」里勾选的模型${picked.size ? `（${picked.size} 个）` : "（没勾选：列出全部）"}</small></div>
           <div><select id="defModel">${listed || !defModel ? "" : `<option value="${esc(defModel)}" selected>${esc(defModel)}（当前）</option>`}${groups.map((gname) => `<optgroup label="${esc(gname)}">${choices.filter((m) => m.group === gname).map((m) => `<option value="${esc(m.ref)}"${m.ref === defModel ? " selected" : ""}>${esc(m.ref)}${m.name ? ` · ${esc(m.name)}` : ""}</option>`).join("")}</optgroup>`).join("")}</select>
           ${remembered.model ? `<div class="def-note">现在生效的是会话里 /model 记住的选择；在这里选一次就以这里为准</div>` : ""}</div></div>

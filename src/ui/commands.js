@@ -6,7 +6,7 @@ import { c, glyphs, padEnd, truncate } from './ansi.js';
 import { SelectDialog, TextInputDialog } from './dialogs.js';
 import { renderTodos, resultLines, formatTokens, formatDuration } from './render.js';
 import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, applyRememberedChoices, pickedModels, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CONFIG_DIR } from '../config.js';
-import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayModels, loadGatewayModels, cachedGatewayModel, gatewayEfforts, formatUsd } from '../providers/gateway.js';
+import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayModels, loadGatewayModels, formatUsd } from '../providers/gateway.js';
 import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from '../providers/providers.js';
 import { SessionStore, openElsewhere } from '../core/session.js';
 import { memoryFiles, listAutoMemories } from '../core/context.js';
@@ -14,7 +14,7 @@ import { INIT_PROMPT } from '../core/prompts.js';
 import { renderSkill, syncDecisionAgents } from '../core/agents.js';
 import { listBackgroundShells } from '../tools/bash.js';
 import { estimateTokens } from '../core/agent.js';
-import { quickQuery, cacheRefusals, defaultEffort, effortToSend, CLAUDE_EFFORTS } from '../providers/api.js';
+import { quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels } from '../providers/api.js';
 import { hasRipgrep } from '../utils/shell.js';
 import { displayPath, normalizeDir, resolvePath } from '../utils/paths.js';
 import { cleanName, machineName } from '../remote/peers.js';
@@ -24,14 +24,7 @@ import { RelayClient } from '../remote/relay.js';
 import { rewind, promptAt } from '../core/checkpoints.js';
 import { runSelfCheck } from '../restart.js';
 
-const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const isGpt = (modelId) => /^gpt-/i.test(modelId);
-// The levels /effort offers for a gateway model: use its advertised levels when available.
-const effortLevels = (modelId, modelInfo = null) => {
-  if (/^claude-/i.test(modelId)) return CLAUDE_EFFORTS;
-  const remote = gatewayEfforts(modelInfo);
-  return remote.length ? remote : EFFORTS;
-};
 
 // The models of the providers connected with /connect, for /model: each provider's list asked for anew (4 seconds at
 // most), with what was kept at /connect about them (windows, prices); without an answer, the list kept then.
@@ -157,19 +150,23 @@ export async function refreshModelLists(cfg) {
 }
 
 // What /effort offers for the current model: {levels, options: [{value, label, description}]} in plain text (the
-// levels, auto, default).
+// levels, auto, default), or empty when the model does not support reasoning effort.
 export async function effortChoices(cfg, { cached = false } = {}) {
-  const id = cfg.model.id;
+  const model = cfg.model;
+  const id = model.id;
   let info = null;
-  if (isGpt(id) && cfg.model.provider === GATEWAY_PROVIDER) {
+  if (model.provider === GATEWAY_PROVIDER) {
     const login = gatewayLogin(cfg.gatewayUrl);
     const kept = cached ? keptGatewayModels(login) : null;
     if (kept) info = kept.find((m) => m.id === id) || null;
-    else try { if (login) info = (await fetchGatewayModels(login, { signal: AbortSignal.timeout(4000), fresh: !cached })).find((m) => m.id === id) || null; } catch { /* use local cache or generic levels */ }
+    else if (login) {
+      try { info = (await fetchGatewayModels(login, { signal: AbortSignal.timeout(4000), fresh: !cached })).find((m) => m.id === id) || null; } catch { /* use local cache or generic levels */ }
+    }
   }
-  const levels = effortLevels(id, info);
+  const levels = modelEffortLevels(model, cfg, info);
+  if (!levels.length) return { levels: [], options: [] };
   const configured = cfg.configuredEffort;
-  const fallback = defaultEffort(id, cfg);
+  const fallback = defaultEffort(model, cfg, info);
   return {
     levels,
     options: [
@@ -456,19 +453,21 @@ export function buildCommands(app) {
     name: 'effort',
     get argHint() {
       const cfg = app.runtime.config;
-      const login = gatewayLogin(cfg.gatewayUrl);
-      return `[${effortLevels(cfg.model.id, cfg.model.provider === GATEWAY_PROVIDER ? cachedGatewayModel(login, cfg.model.id) : null).join('|')}|auto|default]`;
+      const levels = modelEffortLevels(cfg.model, cfg);
+      return levels.length ? `[${levels.join('|')}|auto|default]` : '';
     },
     description: 'Set reasoning effort (output_config.effort; kept for later sessions)',
     async run(args) {
       const cfg = app.runtime.config;
-      const id = cfg.model.id;
+      const model = cfg.model;
+      const id = model.id;
       const { levels, options } = await effortChoices(cfg);
+      if (!levels.length) { out(c.dim(`${id} does not support reasoning effort.`)); return; }
       let choice = args.trim().toLowerCase();
       if (!choice) {
-        const fallback = defaultEffort(id, cfg);
+        const fallback = defaultEffort(model, cfg);
         // A level this model does not take goes out as the nearest one it does.
-        const sent = effortToSend(cfg, id, cfg.effort);
+        const sent = effortToSend(cfg, model, cfg.effort);
         const current = !cfg.effort ? c.bold(`auto (${fallback ? `model default: ${fallback}` : 'not sent'})`)
           : `${c.bold(cfg.effort)}${sent !== cfg.effort ? c.yellow(` (${id} does not take it: sent as ${sent})`) : ''}`;
         choice = await app.showDialog(new SelectDialog({
@@ -482,7 +481,7 @@ export function buildCommands(app) {
       const forget = choice === 'default';
       const wanted = (forget ? cfg.configuredEffort : choice).trim().toLowerCase();
       const next = wanted && wanted !== 'auto' && wanted !== 'default' ? wanted : null;
-      if (next !== cfg.effort && !(await confirmCacheLoss('Changing the effort'))) { out(c.dim('The effort was not changed.')); return; }
+      if (effortToSend(cfg, model, next) !== effortToSend(cfg, model, cfg.effort) && !(await confirmCacheLoss('Changing the effort'))) { out(c.dim('The effort was not changed.')); return; }
       cfg.effortOverride = forget ? null : choice;
       cfg.effortBoost = null; // the user's choice replaces what the model set for itself with the Effort tool
       out(`Effort set to ${c.bold(cfg.effort || 'auto')}${keep(cfg, { effort: cfg.effortOverride }, forget)}`);

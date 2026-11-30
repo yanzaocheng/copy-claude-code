@@ -118,6 +118,7 @@ export async function newView() {
   function paintChoices(info) {
     $("span", modelChip).textContent = info.model || "模型";
     modelChip.title = `选择模型${info.model ? `：${info.model}` : ""}`;
+    effortChip.hidden = info.effortSupported === false;
     $("span", effortChip).textContent = info.effort === "auto" || !info.effort ? "思考强度：自动" : `思考强度：${info.effort}`;
   }
   async function refreshChoices() {

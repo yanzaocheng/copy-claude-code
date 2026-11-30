@@ -3,11 +3,11 @@
 import { esc, api, toast, fail, shortPath, $, $$ } from "./util.js";
 import { page } from "./router.js";
 
-const CHOICES = { effort: ["auto", "low", "medium", "high", "xhigh", "max"], promptCacheTtl: ["5m", "1h"], subagentPromptCacheTtl: ["5m", "1h"] };
+const CHOICES = { effort: ["auto", "low", "medium", "high", "xhigh", "max", "ultra"], promptCacheTtl: ["5m", "1h"], subagentPromptCacheTtl: ["5m", "1h"] };
 // The settings' descriptions in Chinese (the terminal's /config has them in English, in config.js)
 const ZH = {
   model: "默认模型，写成 供应商/模型（如 deepseek/deepseek-v4-pro）或 opus、sonnet。没设置时：连了 Claude 就用 opus，否则用第一个连接的供应商的模型。会话里的 /model 和 --model 会覆盖它",
-  effort: "推理强度：auto、low、medium、high、xhigh、max。会话里的 /effort 和 --effort 会覆盖它",
+  effort: "推理强度：auto、low、medium、high、xhigh、max、ultra（按模型支持的挡位生效）。会话里的 /effort 和 --effort 会覆盖它",
   decisionModel: "决策模型，写成 供应商/模型（如 7bit/claude-fable-5-2）：会话照常用自己的模型干活，Plan、architect（关键架构决策）、reviewer（完成后审查）这三个子 agent 用它。留空或 off：不启用（没有 architect 和 reviewer，Plan 用会话模型）。改动在新会话或重启后生效",
   promptCacheTtl: "主对话的提示词缓存时长：5m 或 1h",
   subagentPromptCacheTtl: "子 agent、压缩和辅助请求的提示词缓存时长：5m 或 1h",
@@ -41,7 +41,7 @@ export async function settings() {
     const scopes = e.userOnly || !s.project ? ["user"] : ["user", "project", "local"];
     const set = Object.entries(e.scopes).filter(([, v]) => v != null);
     const input = CHOICES[e.key]
-      ? `<select data-value>${CHOICES[e.key].map((c) => `<option${String(e.value) === c ? " selected" : ""}>${c}</option>`).join("")}</select>`
+      ? `<select data-value>${CHOICES[e.key].map((c) => `<option${String(e.value) === c ? " selected" : ""}>${c}</option>`).join("")}${e.value == null || CHOICES[e.key].includes(String(e.value)) ? "" : `<option selected>${esc(e.value)}</option>`}</select>`
       : `<input data-value value="${esc(e.value ?? "")}" placeholder="${e.default != null ? `默认 ${esc(e.default)}` : "未设置"}">`;
     return `<div class="setting" data-key="${esc(e.key)}" data-search="${esc(`${e.key} ${e.description} ${ZH[e.key] || ""}`.toLowerCase())}"><div><div class="key">${esc(e.key)}</div><div class="desc" title="${esc(e.description || "")}">${esc(ZH[e.key] || e.description || "")}</div></div>
         <div><div class="now">当前：<strong class="mono">${e.value == null || e.value === "" ? "（未设置）" : esc(e.value)}</strong> <span class="pill${e.source === "default" ? "" : " accent"}">${esc(sourceName(e.source))}</span>

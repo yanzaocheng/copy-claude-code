@@ -584,7 +584,7 @@ export class SessionKernel {
       const k = (n) => formatTokens(n).replace(/\.0([kM])$/, '$1');
       parts.push(`ctx ${k(this.agent.contextEstimate)}/${k(cfg.model.contextWindow)}`);
       const { model, effort } = modelInfo(cfg);
-      const level = effort || defaultEffort(cfg.model.id, cfg);
+      const level = effort || defaultEffort(cfg.model, cfg);
       parts.push(level ? `${model} ${level}` : model);
     } catch { /* no model information: the time and the cost are enough */ }
     return parts.join(' · ');
