@@ -98,7 +98,8 @@ function requestModels(key, { url, apiKey }, { fetchImpl, timeoutMs }) {
   const base = normalizeGatewayUrl(url);
   const pending = gatewayJson(`${base}/v1/models`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) }, fetchImpl)
     .then((body) => {
-      const list = (body.data || []).filter((m) => typeof m?.id === 'string').map((m) => ({
+      // (an image model, which only the gateway's Images API serves, is no model to chat with: left out)
+      const list = (body.data || []).filter((m) => typeof m?.id === 'string' && !m.capabilities?.image_output?.supported).map((m) => ({
         ...m,
         supported_reasoning_levels: (Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : Array.isArray(m.reasoning_levels) ? m.reasoning_levels : [])
           .map((r) => typeof r === 'string' ? r : r?.effort || r?.name).filter(Boolean),
