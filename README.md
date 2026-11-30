@@ -162,8 +162,6 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 - `/cost` 显示缓存还能保留多久、命中率和没命中的原因；缓存过期后发下一条消息会把整个对话重新写入缓存。
 - 缓存还热时 `/model`、`/effort` 会先确认（切换会让缓存失效）；离开一个多小时回来时，清掉较早的工具结果，少重写一些。
 
-（缓存标记放在哪、端点不认时怎么退、压缩如何复用缓存等细节见 ARCHITECTURE.md 6.5。）
-
 ## 运行时 Trace：用真实数据优化模型和工具
 
 默认在每个会话写入独立的隐私保护 JSONL：`~/.claude-pro/projects/<项目>/traces/<session-id>.jsonl`。Trace 只保存 turn/request/tool/compaction 的计数、耗时、token 数、缓存 fingerprint 和参数结构，不保存 API key、cookie、token、密码、完整 prompt、工具输入或工具输出。大输出只记录大小和是否落盘；单个文件固定 20 MiB，超出后轮换为 `.1`；30 天没再写入的 trace 在启动时清理。
