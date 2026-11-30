@@ -14,7 +14,7 @@ import {
 import {
   PRESETS, GATEWAY_PROVIDER, readConnections, saveConnection, removeConnection, providerInfo, connectedProviders,
   listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels, cleanProviderId, nextInstanceId,
-  normalizeBaseUrl, validBaseUrl, parseEffortInfo,
+  normalizeBaseUrl, validBaseUrl, parseEffortInfo, withKnownEffort,
 } from '../providers/providers.js';
 import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../providers/gateway.js';
 import { effortSupported } from '../providers/api.js';
@@ -520,7 +520,7 @@ function keptModelLists() {
     groups.push({
       id: GATEWAY_PROVIDER, name: gatewayName(), at: kept?.at || null,
       models: (kept?.list || []).map((m) => {
-        const eff = parseEffortInfo(m);
+        const eff = parseEffortInfo(withKnownEffort(m.id, m));
         return {
           ref: `${GATEWAY_PROVIDER}/${m.id}`, id: m.id, name: m.display_name || null, vendor: m.vendor || m.owned_by || null,
           window: m.max_input_tokens || null, maxOutput: m.max_tokens || null, efforts: eff.levels, effortSupported: eff.supported,
@@ -534,7 +534,7 @@ function keptModelLists() {
     groups.push({
       id: p.id, name: p.name, at: Number.isFinite(at) ? at : null,
       models: (p.connection.models || []).map((m) => {
-        const eff = parseEffortInfo(m);
+        const eff = parseEffortInfo(withKnownEffort(m.id, m));
         return {
           ref: `${p.id}/${m.id}`, id: m.id, name: m.name || null, vendor: null, window: m.window || null, maxOutput: m.maxOutput || null, efforts: eff.levels, effortSupported: eff.supported,
           price: m.price ? { input: m.price.input, output: m.price.output } : null,

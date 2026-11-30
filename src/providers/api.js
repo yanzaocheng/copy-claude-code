@@ -6,7 +6,7 @@ let Anthropic = null;
 import { parseRateLimit, parseRetryAfter, planRetry, sleepUntil, timing } from './ratelimit.js';
 import { cacheControl, cachePlanOf, fingerprint } from '../core/cache.js';
 import { gatewayLogin, loadGatewayModels, cachedGatewayModel, nearestEffort } from './gateway.js';
-import { GATEWAY_PROVIDER, providerEndpoint, providerModel, parseEffortInfo, priceCost } from './providers.js';
+import { GATEWAY_PROVIDER, providerEndpoint, providerModel, parseEffortInfo, withKnownEffort, priceCost } from './providers.js';
 import { chatFetch } from './openai-chat.js';
 import { fitImagesIn } from '../utils/images.js';
 import { wellFormed } from '../utils/text.js';
@@ -130,18 +130,20 @@ const outputCaps = new Map();
 // Models that refused the effort parameter (Haiku does): it is left out for them from then on.
 const noEffort = new Set();
 const modelIdOf = (model) => (typeof model === 'string' ? model : String(model?.id || ''));
-const modelMeta = (config, model) => {
+// What is known of a model's effort: its entry in its provider's list (the gateway's, or the one /connect kept; `meta`
+// when the caller has it already), with claude-pro's own table under it (DeepSeek's levels, which its list leaves out).
+const modelMeta = (config, model, meta = null) => {
   const id = modelIdOf(model);
   if (!id) return null;
+  if (meta) return withKnownEffort(id, meta);
   const provider = (model && typeof model === 'object' && model.provider) || (config?.model?.id === id ? config.model.provider : GATEWAY_PROVIDER);
-  if (provider === GATEWAY_PROVIDER) return config ? cachedGatewayModel(gatewayLogin(config.gatewayUrl), id) : null;
-  return providerModel(provider, id);
+  const listed = provider === GATEWAY_PROVIDER ? (config ? cachedGatewayModel(gatewayLogin(config.gatewayUrl), id) : null) : providerModel(provider, id);
+  return withKnownEffort(id, listed);
 };
 export function effortSupported(model, config = null, meta = null) {
   const id = modelIdOf(model);
   if (noEffort.has(id)) return false;
-  const info = meta || modelMeta(config, model);
-  return parseEffortInfo(info).supported;
+  return parseEffortInfo(modelMeta(config, model, meta)).supported;
 }
 // Models that refused thinking "disabled" (MAX_THINKING_TOKENS=0): Opus 5.5, Fable, Sonnet 5.5, and Opus 5 at a
 // high effort. Their requests leave `thinking` out from then on, which is adaptive thinking.
@@ -156,7 +158,7 @@ export const GENERIC_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhi
 // not take effort, else Claude's levels or the generic list.
 export function modelEffortLevels(model, config = null, meta = null) {
   const id = modelIdOf(model);
-  const info = meta || modelMeta(config, model);
+  const info = modelMeta(config, model, meta);
   if (!effortSupported(model, config, info)) return [];
   const remote = parseEffortInfo(info).levels;
   if (remote.length) return remote;
@@ -169,7 +171,7 @@ export function modelEffortLevels(model, config = null, meta = null) {
 // null for a model that takes none or is not known.
 export function defaultEffort(model, config = null, meta = null) {
   const id = modelIdOf(model);
-  const info = meta || modelMeta(config, model);
+  const info = modelMeta(config, model, meta);
   if (!effortSupported(model, config, info)) return null;
   const remote = parseEffortInfo(info).defaultLevel;
   if (remote) return remote;
@@ -178,13 +180,15 @@ export function defaultEffort(model, config = null, meta = null) {
   return null;
 }
 
-// The level a request for this model carries when `effort` is chosen: the nearest one the model takes, or null when
-// the model does not support effort.
+// The level a request for this model carries when `effort` is chosen: the one the provider uses for it where its map
+// is known (DeepSeek's), else the nearest one the model takes; null when the model does not support effort.
 export function effortToSend(config, model, effort) {
   if (!effort) return effort;
-  const levels = modelEffortLevels(model, config);
+  const info = modelMeta(config, model);
+  const levels = modelEffortLevels(model, config, info);
   if (!levels.length) return null;
-  return nearestEffort(effort, levels);
+  const mapped = parseEffortInfo(info).map?.[effort];
+  return mapped && levels.includes(mapped) ? mapped : nearestEffort(effort, levels);
 }
 
 // Pull the allowed maximum out of an error such as

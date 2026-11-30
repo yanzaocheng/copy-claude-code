@@ -19,12 +19,13 @@ import { writeJson } from '../utils/jsonfile.js';
 export const GATEWAY_PROVIDER = '7bit';
 export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
-// What a provider's model metadata says about reasoning effort: {levels, defaultLevel, supported}. The levels are
-// supported_reasoning_levels (the gateway's), else those capabilities.effort marks supported (Anthropic's model list).
-// `supported` is false only when the upstream says so (capabilities.effort.supported: false): an empty list may only
-// mean the upstream has no data, and then the generic levels are offered and sent as before.
+// What a provider's model metadata says about reasoning effort: {levels, defaultLevel, supported, map}. The levels are
+// supported_reasoning_levels (the gateway's), else those capabilities.effort marks supported (Anthropic's model list),
+// else `efforts` (claude-pro's own, see KNOWN_EFFORTS). `supported` is false only when the upstream says so
+// (capabilities.effort.supported: false): an empty list may only mean the upstream has no data, and then the generic
+// levels are offered and sent as before. `map`: the level the provider uses for each one asked (effortMap), or null.
 export function parseEffortInfo(m) {
-  if (!m || typeof m !== 'object') return { levels: [], defaultLevel: null, supported: true };
+  if (!m || typeof m !== 'object') return { levels: [], defaultLevel: null, supported: true, map: null };
   const rawList = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels
     : Array.isArray(m.reasoning_levels) ? m.reasoning_levels
     : Array.isArray(m.efforts) ? m.efforts
@@ -45,7 +46,8 @@ export function parseEffortInfo(m) {
   const rawDefault = typeof m.default_reasoning_level === 'string' ? m.default_reasoning_level
     : m.default_reasoning_level?.effort || m.default_effort || m.defaultEffort || null;
   const defaultLevel = supported && typeof rawDefault === 'string' && rawDefault.trim() ? rawDefault.trim().toLowerCase() : null;
-  return { levels: supported ? levels : [], defaultLevel, supported };
+  const map = m.effortMap && typeof m.effortMap === 'object' ? m.effortMap : null;
+  return { levels: supported ? levels : [], defaultLevel, supported, map };
 }
 
 // The built-in providers, in the order /connect lists them. All addresses answered 2026-11-19 (a wrong key: 401, 403,
@@ -189,11 +191,27 @@ export function providerModel(providerId, modelId, connections = readConnections
 // Models whose provider's list gives no window or output limit (DeepSeek's GET /models has neither), by the id they go
 // by at DeepSeek and at 7bit.fun alike: {window, maxOutput}, from DeepSeek's API documentation (as codex-gateway's
 // deepseek-models.mjs has them, checked 2026-11-06: 1M in, at most 384K out). What a list gives wins over these.
-const KNOWN_MODELS = new Map([
-  ...['deepseek-v4-pro', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash']
-    .map((id) => [id, { window: 1_000_000, maxOutput: 393_216 }]),
-]);
+const DEEPSEEK_IDS = ['deepseek-v4-pro', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash'];
+const KNOWN_MODELS = new Map(DEEPSEEK_IDS.map((id) => [id, { window: 1_000_000, maxOutput: 393_216 }]));
 export const knownModel = (modelId) => KNOWN_MODELS.get(String(modelId || '').toLowerCase()) || null;
+
+// The reasoning effort of models whose provider's list does not say (DeepSeek's GET /models does not), by the same
+// ids: DeepSeek's API takes low, high and max, high when none is sent, and uses one of these for the other levels
+// (api-docs.deepseek.com/zh-cn/guides/thinking_mode, checked 2026-12-01, the same in its OpenAI and Anthropic formats;
+// codex-gateway's deepseek-models.mjs has them too). What a list gives wins over the levels and the default; the map
+// is DeepSeek's own, so that the level shown is the one it uses (medium is high there, not the nearer low). Not kept
+// in providers.json (as knownModel's values are, by enrichModels): DeepSeek may change them, and so may this table.
+const DEEPSEEK_EFFORT = Object.freeze({
+  efforts: ['low', 'high', 'max'],
+  defaultEffort: 'high',
+  effortMap: Object.freeze({ minimal: 'low', low: 'low', medium: 'high', high: 'high', xhigh: 'high', max: 'max', ultra: 'max' }),
+});
+const KNOWN_EFFORTS = new Map(DEEPSEEK_IDS.map((id) => [id, DEEPSEEK_EFFORT]));
+// A model's metadata (a provider's or the gateway's list entry, or null) with what is known here of its effort under it.
+export function withKnownEffort(modelId, listed) {
+  const known = KNOWN_EFFORTS.get(String(modelId || '').toLowerCase());
+  return known ? { ...known, ...listed } : listed;
+}
 
 // Where a provider's requests go, for api.js: {provider, name, protocol, baseURL, key, bearer}. Throws when it is not
 // connected.
