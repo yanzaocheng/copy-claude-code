@@ -39,6 +39,7 @@ After actions you get what changed in the snapshot (+ added, ~ changed), or the 
 
 - The first call connects. The user allows remote debugging once while their browser runs: the connection is kept and shared by all sessions. When no browser allows it, the error says how to turn it on.
 - Work in tabs you opened or the one the user points to: do not read or change their other tabs.
+- A login, a CAPTCHA or other human check, a code sent to the user's phone or mail, a passkey: leave it to the user. Do not try to get past it or around it, and enter no password or code they did not give you (such checks are there to keep programs out, and the account is theirs). Switch to its tab (that brings it to the front), tell the user what it asks for, then wait for them (wait with gone: a text of the check, timeout up to 600000); when that runs out, end your turn saying what is still needed.
 - Before you publish, send, buy, delete or change settings, ask, unless the user asked for exactly that.`;
 
 // The file of a tab's whole snapshot. Named by this process too: tab ids (t1, t2…) start again in every session, so
@@ -355,7 +356,7 @@ export function makeBrowserTool() {
         dx: { type: 'number' },
         dy: { type: 'number' },
         ms: { type: 'number' },
-        timeout: { type: 'number', description: 'For wait, in ms (default 10000)' },
+        timeout: { type: 'number', description: 'For wait, in ms (default 10000, at most 600000)' },
       },
     },
     summarize(input) {

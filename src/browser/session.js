@@ -21,7 +21,7 @@ export const browserLimits = {
   quietMs: 400,
   navigationMs: 20_000,
   waitMs: 10_000,
-  waitMaxMs: 60_000,
+  waitMaxMs: 600_000, // long enough for the user to pass a login or a human check the agent waits on
   evalMs: 30_000,
 };
 
@@ -845,14 +845,17 @@ class BrowserSession {
       return `waited ${ms || 1000} ms`;
     }
     const limit = Math.min(Number(timeout) || browserLimits.waitMs, browserLimits.waitMaxMs);
-    const until = Date.now() + limit;
+    const started = Date.now();
+    const until = started + limit;
     const wanted = String(text).toLowerCase();
     for (;;) {
-      const body = (await this.text(tab).catch((e) => { if (e?.name === 'AbortError') throw e; return ''; })).toLowerCase();
-      if (body.includes(wanted) !== Boolean(gone)) return `${JSON.stringify(text)} ${gone ? 'is gone' : 'is on the page'}`;
+      const body = (await this.text(tab).catch((e) => { if (e?.name === 'AbortError') throw e; return null; }))?.toLowerCase();
+      // A page between two others (the redirects of a log-in) reads as empty or not at all: the text is not gone yet
+      const known = gone ? Boolean(body?.trim()) : body != null;
+      if (known && body.includes(wanted) !== Boolean(gone)) return `${JSON.stringify(text)} ${gone ? 'is gone' : 'is on the page'}`;
       if (tab.dialog) throw new BrowserError(`a ${tab.dialog.type} dialog opened (${JSON.stringify(tab.dialog.message)})`);
       if (Date.now() >= until) throw new BrowserError(`${JSON.stringify(text)} ${gone ? 'is still on the page' : 'did not appear'} after ${limit / 1000} s`);
-      await sleep(300, this.signal);
+      await sleep(Date.now() - started > 30_000 ? 1000 : 300, this.signal); // a long wait is one on the user
     }
   }
 
