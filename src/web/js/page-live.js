@@ -121,7 +121,7 @@ export function liveView(peerId) {
 
   function render(item) {
     let node = elements.get(item);
-    const html = itemHtml(item, { full, canExpand: true, image: (n) => `/api/live/${peerId}/image/${n}` });
+    const html = itemHtml(item, { full, canExpand: true, image: (n) => `/api/live/${peerId}/image/${n}`, cwd: status.cwd });
     if (!node) {
       if (!html) return;
       node = document.createElement("div");

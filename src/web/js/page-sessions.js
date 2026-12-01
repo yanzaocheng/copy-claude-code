@@ -113,8 +113,8 @@ export async function sessionView(dir, id) {
     let html = "";
     for (let n = 0; i < blocks.length && n < 200; i++) {
       const b = blocks[i];
-      if (!b.proc) { html += itemHtml(b, { image }); n++; continue; }
-      html += procHtml(b.proc, b.proc.items.map((it) => itemHtml(it, { image })).join(""), { open: procOpen(b.proc) });
+      if (!b.proc) { html += itemHtml(b, { image, cwd: d.cwd }); n++; continue; }
+      html += procHtml(b.proc, b.proc.items.map((it) => itemHtml(it, { image, cwd: d.cwd })).join(""), { open: procOpen(b.proc) });
       n += b.proc.items.length;
     }
     log.insertAdjacentHTML("beforeend", html);

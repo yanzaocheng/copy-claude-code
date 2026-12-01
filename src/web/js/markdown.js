@@ -118,9 +118,57 @@ document.addEventListener("click", async (e) => {
   b.copiedTimer = setTimeout(() => { b.innerHTML = COPY_ICON; b.title = "复制"; }, 1500);
 });
 
+// ---------------------------------------------------------------- pictures an answer names
+// A picture the answer names by its path (`C:\…\x.png` in code, a bare C:\…\x.png, [x](path), ![](path)) is shown
+// under the paragraph that names it: an image the agent made was only a path (the user's request, 2026-12-01). Only
+// files of this computer, through the console (/api/fs/raw, which serves pictures only); a picture from the web is
+// never loaded: the page's policy blocks it, and an answer that loads an address would send out what it puts in it.
+const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i;
+const MAX_IMAGES = 8; // of an answer
+function imagePath(s) {
+  const t = String(s || "").trim();
+  if (!t || t.length > 400 || !IMAGE_EXT.test(t) || /[\n\t<>"'|?*`${}=]|:\/\//.test(t)) return null;
+  if (/^[A-Za-z]:/.test(t) ? !/^[A-Za-z]:[\\/]/.test(t) : t.includes(":")) return null;
+  return t;
+}
+const BARE_IMAGE = /(?:^|[^\w\\/.])([A-Za-z]:[\\/][^\s<>"'|?*`()（）「」『』“”‘’，。；：、！？]*?\.(?:png|jpe?g|gif|webp|bmp|avif))(?![\w.])/gi;
+const broken = new Set(); // addresses that did not load: not tried again by this page
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!img?.matches?.("img[data-md-image]")) return;
+  broken.add(img.getAttribute("src"));
+  const box = img.parentElement;
+  img.remove();
+  if (box && !box.children.length) box.remove();
+}, true);
+let found = null; // the paths md() collects while it draws an answer with its pictures
+function imagesHtml(cwd, shown) {
+  if (!found?.length) return "";
+  let html = "";
+  for (const p of found.splice(0)) {
+    const abs = /^(?:[A-Za-z]:[\\/]|[\\/]|~(?:[\\/]|$))/.test(p);
+    if (!abs && !cwd) continue;
+    const src = `/api/fs/raw?path=${encodeURIComponent(p)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}`;
+    if (shown.has(src) || broken.has(src) || shown.size >= MAX_IMAGES) continue;
+    shown.add(src);
+    html += `<img src="${esc(src)}" alt="${esc(p.split(/[\\/]/).pop())}" title="${esc(p)}" loading="lazy" data-zoom data-md-image>`;
+  }
+  return html ? `<div class="md-images">${html}</div>` : "";
+}
+
 function inline(source) {
   const codes = [];
-  const text = String(source == null ? "" : source).replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_, code) => { codes.push(code); return `\u0000${codes.length - 1}\u0000`; });
+  const note = (p) => { const x = found && imagePath(p); if (x) found.push(x); };
+  let text = String(source == null ? "" : source).replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_, code) => { note(code); codes.push(code); return `\u0000${codes.length - 1}\u0000`; });
+  if (found) {
+    // [name](C:\…\x.png) and ![](C:\…\x.png): the picture under the paragraph, its name in the text
+    text = text.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, bang, label, target) => {
+      if (/^https?:/i.test(target) || !imagePath(target)) return all;
+      note(target);
+      return bang ? "" : label;
+    });
+    for (const m of text.matchAll(BARE_IMAGE)) note(m[1]);
+  }
   return esc(text)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?!\*)/g, "$1<em>$2</em>")
@@ -128,10 +176,22 @@ function inline(source) {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
     .replace(/\u0000(\d+)\u0000/g, (_, i) => inlineCode(codes[Number(i)]));
 }
-export function md(source) {
+// `images`: the pictures it names shown (paths relative to `cwd`, the session's directory)
+export function md(source, { images = false, cwd = null } = {}) {
+  found = images ? [] : null;
+  try { return blocks(source, cwd); } finally { found = null; }
+}
+function blocks(source, cwd) {
   const lines = String(source == null ? "" : source).replace(/\r\n/g, "\n").split("\n");
   let html = "", para = [], i = 0;
-  const flush = () => { if (para.length) { html += `<p>${para.map(inline).join("<br>")}</p>`; para = []; } };
+  const shown = new Set();
+  const pics = () => imagesHtml(cwd, shown);
+  const flush = () => {
+    if (!para.length) return;
+    const inner = para.map(inline).join("<br>");
+    html += (inner.replace(/<br>/g, "").trim() ? `<p>${inner}</p>` : "") + pics(); // (a ![](picture) alone: no empty paragraph)
+    para = [];
+  };
   const row = /^\s*\|.*\|\s*$/;
   while (i < lines.length) {
     const line = lines[i];
@@ -151,15 +211,23 @@ export function md(source) {
       while (i < lines.length && row.test(lines[i])) rows.push(lines[i++]);
       const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       html += "<table><thead><tr>" + cells(rows[0]).map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>"
-        + rows.slice(2).map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+        + rows.slice(2).map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("") + "</tbody></table>" + pics();
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (h) { flush(); html += `<h${Math.min(4, h[1].length)}>${inline(h[2])}</h${Math.min(4, h[1].length)}>`; i++; continue; }
+    if (h) { flush(); html += `<h${Math.min(4, h[1].length)}>${inline(h[2])}</h${Math.min(4, h[1].length)}>` + pics(); i++; continue; }
     const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (li) { flush(); html += `<div class="li" style="padding-left:${Math.min(li[1].length, 12) * 0.5}em"><span class="bullet">${/\d/.test(li[2]) ? esc(li[2]) : "•"}</span><span>${inline(li[3])}</span></div>`; i++; continue; }
+    if (li) {
+      flush();
+      const indent = Math.min(li[1].length, 12) * 0.5;
+      html += `<div class="li" style="padding-left:${indent}em"><span class="bullet">${/\d/.test(li[2]) ? esc(li[2]) : "•"}</span><span>${inline(li[3])}</span></div>`;
+      const p = pics();
+      if (p) html += `<div class="li-images" style="padding-left:${indent}em">${p}</div>`;
+      i++;
+      continue;
+    }
     const q = /^\s*>\s?(.*)$/.exec(line);
-    if (q) { flush(); html += `<blockquote>${inline(q[1])}</blockquote>`; i++; continue; }
+    if (q) { flush(); html += `<blockquote>${inline(q[1])}</blockquote>` + pics(); i++; continue; }
     if (!line.trim()) { flush(); i++; continue; }
     para.push(line);
     i++;

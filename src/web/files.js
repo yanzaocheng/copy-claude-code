@@ -10,6 +10,7 @@ import { spawn, execFile } from '../utils/proc.js';
 import { CONFIG_DIR } from '../config.js';
 import { ripgrepPath } from '../utils/shell.js';
 import { decodeText, encodeText, encodingName } from '../utils/encoding.js';
+import { resolvePath } from '../utils/paths.js';
 import { httpError } from './data.js';
 
 const isWin = process.platform === 'win32';
@@ -188,9 +189,11 @@ export async function trashEntry(body, { timeout = 60_000 } = {}) {
   return { path: target, trashed: dest };
 }
 
-// A picture, for the editor's tab: served with a policy that runs nothing, should it be opened on its own.
-export async function rawFile(p) {
-  const file = absolute(p, '文件');
+// A picture, for the editor's tab and the pictures an answer names (js/markdown.js): served with a policy that runs
+// nothing, should it be opened on its own. With `cwd` (the session's directory), `p` as the agent's tools take it:
+// relative to it, ~, a Git Bash path.
+export async function rawFile(p, cwd) {
+  const file = cwd ? resolvePath(String(p || '').trim() || '.', absolute(cwd, '目录')) : absolute(p, '文件');
   const type = IMAGES[path.extname(file).toLowerCase()];
   if (!type) throw httpError(415, '只能这样打开图片');
   let st;

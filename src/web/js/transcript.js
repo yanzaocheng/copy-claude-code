@@ -15,11 +15,12 @@ const trimBlank = (lines) => {
   return out;
 };
 
-// One transcript item as HTML. opts: {image(n): url, full: Map id -> text, canExpand}
+// One transcript item as HTML. opts: {image(n): url, full: Map id -> text, canExpand, cwd: the session's directory}
 export function itemHtml(item, opts = {}) {
   if (item.k === "user") return `<div class="it it-user"><div class="bubble">${userText(item.text)}</div></div>`;
   if (item.k === "image") return `<div class="it it-image">${opts.image ? `<img src="${opts.image(item.n)}" alt="图片" loading="lazy" data-zoom>` : "[图片]"}</div>`;
-  if (item.k === "text") return `<div class="it it-text"><span class="mark">⏺</span><div class="md">${md(item.text)}</div></div>`;
+  // (the pictures it names once it is written: not loaded again at every piece of a streamed answer)
+  if (item.k === "text") return `<div class="it it-text"><span class="mark">⏺</span><div class="md">${md(item.text, { images: !item.open, cwd: opts.cwd })}</div></div>`;
   if (item.k === "thinking") return `<div class="it it-thinking"><details${item.open ? " open" : ""}><summary>✻ ${item.open ? "思考中…" : "思考过程"}</summary><div class="pre">${esc(item.text)}</div></details></div>`;
   if (item.k === "summary") return `<div class="it it-summary"><details><summary>✻ 对话已压缩（摘要）</summary><div class="md">${md(item.text)}</div></details></div>`;
   if (item.k === "output") {
