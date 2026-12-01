@@ -37,7 +37,7 @@ Actions, with their fields:
 - steps: [{action, …}, …] runs several actions in one call and stops at the first that fails
 After actions you get what changed in the snapshot (+ added, ~ changed), or the new snapshot when the page changed a lot or is another page. A ref that is gone needs a new snapshot.
 
-- The first call connects. The user's browser then asks them to allow remote debugging (once per session, the connection stays): tell them before. When no browser allows it, the error says how to turn it on.
+- The first call connects. The user allows remote debugging once while their browser runs: the connection is kept and shared by all sessions. When no browser allows it, the error says how to turn it on.
 - Work in tabs you opened or the one the user points to: do not read or change their other tabs.
 - Before you publish, send, buy, delete or change settings, ask, unless the user asked for exactly that.`;
 
@@ -230,7 +230,7 @@ async function step(input, ctx) {
     }
     case 'disconnect': {
       s.close();
-      return { line: 'Disconnected (the tabs stay as they are; the next call connects again, and the user is asked again to allow it).' };
+      return { line: 'Disconnected (the tabs stay as they are; the next call connects again).' };
     }
     default:
       throw new BrowserError(`unknown action ${JSON.stringify(a)}: use one of ${ACTIONS.join(', ')}`);

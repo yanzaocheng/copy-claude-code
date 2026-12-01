@@ -5,8 +5,12 @@
 // (one after every change to claude-pro's own source, in every open session) and every other session asked again:
 // the user had to click Allow over and over. The broker keeps one connection per browser instance and lends it to
 // the sessions over a local pipe, passing the DevTools messages through: their ids renumbered, the events of an
-// attached tab sent to the session that attached it, the browser's own events to all. It closes a connection ten
-// minutes after the last session let go of it (a restart takes seconds), and exits when it has none.
+// attached tab sent to the session that attached it, the browser's own events to all. A connection is kept as long
+// as the browser keeps it (until it quits or its remote debugging is turned off), also when no session uses it: it
+// was closed ten minutes after the last session let go, and as sessions restart after every change to claude-pro
+// and come and go, the next one, often hours later, had to ask again (the user, 2026-12-01: "every new
+// conversation asks"). Meanwhile the browser shows its "controlled by automated test software" bar. The broker
+// exits when it has no connection and no session.
 //
 // It runs as `node broker.js --serve`, started by the first session that needs it (connectShared); a session that
 // cannot reach it connects on its own, as before. Only browsers on this computer are connected to, and a session
@@ -22,7 +26,6 @@ import { Cdp, CdpError, abortError } from './cdp.js';
 import { CONFIG_DIR } from '../config.js';
 
 export const brokerLimits = {
-  keepMs: 10 * 60_000, // a connection no session uses any more stays this long
   exitMs: 30_000, // the broker exits after this long with no connection and no session
   openMs: 120_000, // the user may take a while to click Allow
   startMs: 5_000, // for a new broker to start listening
@@ -70,7 +73,6 @@ class Upstream {
     this.owners = new Map(); // sessionId of an attached tab -> the client that attached it
     this.nextId = 1;
     this.opens = 0; // connections made (each one the user had to allow)
-    this.keep = null;
   }
 
   get open() { return this.ws?.readyState === 1; }
@@ -109,11 +111,9 @@ class Upstream {
 
   add(client) {
     this.clients.add(client);
-    clearTimeout(this.keep);
-    this.keep = null;
   }
 
-  // A session let go: its tabs are detached, and the connection is kept a while for the next one.
+  // A session let go: its tabs are detached, and the connection is kept for the next one.
   remove(client) {
     if (!this.clients.delete(client)) return;
     for (const [sessionId, owner] of this.owners) {
@@ -122,10 +122,6 @@ class Upstream {
       if (this.open) this.ws.send(JSON.stringify({ id: this.nextId++, method: 'Target.detachFromTarget', params: { sessionId } }));
     }
     for (const [id, p] of this.pending) if (p.client === client) this.pending.delete(id);
-    if (!this.clients.size) {
-      clearTimeout(this.keep);
-      this.keep = setTimeout(() => this.close(), brokerLimits.keepMs);
-    }
   }
 
   send(client, msg) {
@@ -161,19 +157,7 @@ class Upstream {
     this.gone();
   }
 
-  close() {
-    const ws = this.ws;
-    this.ws = null;
-    if (ws) {
-      ws.onclose = null;
-      try { ws.close(); } catch { /* gone */ }
-    }
-    this.gone();
-  }
-
   gone() {
-    clearTimeout(this.keep);
-    this.keep = null;
     this.onGone(this);
   }
 }
