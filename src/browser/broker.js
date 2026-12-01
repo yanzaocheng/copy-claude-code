@@ -10,7 +10,8 @@
 // was closed ten minutes after the last session let go, and as sessions restart after every change to claude-pro
 // and come and go, the next one, often hours later, had to ask again (the user, 2026-12-01: "every new
 // conversation asks"). Meanwhile the browser shows its "controlled by automated test software" bar. The broker
-// exits when it has no connection and no session.
+// exits when it has no connection and no session. While its own connection waits for the user's answer, the
+// broker clicks Allow itself where it can (allow.js), so that the agent gets in when nobody is at the computer.
 //
 // It runs as `node broker.js --serve`, started by the first session that needs it (connectShared); a session that
 // cannot reach it connects on its own, as before. Only browsers on this computer are connected to, and a session
@@ -23,12 +24,15 @@ import crypto from 'node:crypto';
 import { spawn } from '../utils/proc.js';
 import { fileURLToPath } from 'node:url';
 import { Cdp, CdpError, abortError } from './cdp.js';
+import { autoAllow, autoAllowSupported } from './allow.js';
 import { CONFIG_DIR } from '../config.js';
 
 export const brokerLimits = {
   exitMs: 30_000, // the broker exits after this long with no connection and no session
   openMs: 120_000, // the user may take a while to click Allow
   startMs: 5_000, // for a new broker to start listening
+  allowAfterMs: 300, // a connection still waiting this long waits for the dialog: allow.js looks for it
+  waitingMs: autoAllowSupported ? 5_000 : 1_500, // then the session tells the user it waits for them
 };
 const PROTOCOL = 1;
 
@@ -72,7 +76,8 @@ class Upstream {
     this.pending = new Map(); // id sent to the browser -> {client, id: the client's own, method}
     this.owners = new Map(); // sessionId of an attached tab -> the client that attached it
     this.nextId = 1;
-    this.opens = 0; // connections made (each one the user had to allow)
+    this.opens = 0; // connections made
+    this.allowed = 0; // of which the broker clicked Allow for
   }
 
   get open() { return this.ws?.readyState === 1; }
@@ -82,10 +87,18 @@ class Upstream {
     this.connecting ??= new Promise((resolve, reject) => {
       const ws = new WebSocket(this.url);
       let settled = false;
+      let allow = null;
+      const allowTimer = setTimeout(() => {
+        allow = autoAllow(this.url, brokerLimits.openMs);
+        allow.done.then((r) => { if (r === 'clicked') this.allowed++; });
+      }, brokerLimits.allowAfterMs);
+      // (after a click, a moment for it to say so)
+      const stopAllow = (afterMs = 0) => { clearTimeout(allowTimer); if (allow) setTimeout(allow.stop, afterMs); };
       const fail = (err) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        stopAllow();
         this.connecting = null;
         try { ws.close(); } catch { /* not open */ }
         reject(err);
@@ -95,6 +108,7 @@ class Upstream {
         if (settled) { try { ws.close(); } catch { /* gone */ } return; }
         settled = true;
         clearTimeout(timer);
+        stopAllow(2000);
         this.connecting = null;
         this.ws = ws;
         this.opens++;
@@ -185,7 +199,7 @@ export function serve(dir = CONFIG_DIR) {
       if (msg.token !== token) return refuse('not allowed');
       if (msg.protocol !== PROTOCOL) return refuse(`the broker speaks protocol ${PROTOCOL}`, { protocol: PROTOCOL });
       if (msg.t === 'status') {
-        client.write({ t: 'status', pid: process.pid, upstreams: [...upstreams.values()].map((u) => ({ url: u.url, sessions: u.clients.size, opens: u.opens, open: u.open })) });
+        client.write({ t: 'status', pid: process.pid, upstreams: [...upstreams.values()].map((u) => ({ url: u.url, sessions: u.clients.size, opens: u.opens, allowed: u.allowed, open: u.open })) });
         return sock.end();
       }
       if (!onThisComputer(msg.url)) return refuse('only a browser on this computer');
@@ -196,7 +210,7 @@ export function serve(dir = CONFIG_DIR) {
       }
       upstream = u;
       u.add(client);
-      const waiting = setTimeout(() => client.write({ t: 'waiting' }), 1500);
+      const waiting = setTimeout(() => client.write({ t: 'waiting' }), brokerLimits.waitingMs);
       try {
         await u.connect();
         clearTimeout(waiting);
@@ -335,7 +349,8 @@ export async function connectShared(url, opts = {}) {
   return new Cdp(socket);
 }
 
-// What the broker holds (for tests and diagnosis): {pid, upstreams: [{url, sessions, opens, open}]}, or null.
+// What the broker holds (for tests and diagnosis): {pid, upstreams: [{url, sessions, opens, allowed, open}]}, or
+// null.
 export async function brokerStatus(dir = CONFIG_DIR) {
   const state = readState(dir);
   if (!state?.pipe) return null;
