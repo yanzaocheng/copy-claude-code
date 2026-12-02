@@ -103,10 +103,10 @@ export function runSelfCheck({ root = INSTALL_DIR, signal, timeoutMs = 60_000 } 
 // changing for a moment. Returns {close()}. A platform that cannot watch just never calls back.
 // Only a change of content counts: Windows also reports a file whose last access time was updated, which
 // reading it does (at most once an hour: another window starting, npm packing it, a search).
-export function watchSource(root, onChange) {
+// `files`: the names that count (the web console adds its page's, which it serves as they were when it started).
+export function watchSource(root, onChange, { files: SOURCE = /\.(m?js|json)$/i } = {}) {
   const watchers = [];
   let timer = null;
-  const SOURCE = /\.(m?js|json)$/i;
   const digest = (file) => { try { return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('base64'); } catch { return null; } };
   const known = new Map(); // file -> digest of its content when last seen (null: not there)
   for (const dir of ['src', 'bin']) {

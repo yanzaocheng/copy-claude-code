@@ -272,8 +272,9 @@ export class SessionHost {
   // works is its work, loaded when the sessions are idle; one made while all are idle is loaded once the source has
   // been left alone for a few minutes (a few seconds when there is no session to restart).
   watch() {
-    // (the page too: the server serves the page it started with, so that page and API always match)
-    this.watcher = watchSource(INSTALL_DIR, () => this.noteChange());
+    // (the page too: the server serves the page it started with, so that page and API always match; a change of its
+    // style alone went unseen, 2026-12-02)
+    this.watcher = watchSource(INSTALL_DIR, () => this.noteChange(), { files: /\.(m?js|json|css|html|svg|webmanifest)$/i });
   }
 
   noteChange({ now = false } = {}) {
