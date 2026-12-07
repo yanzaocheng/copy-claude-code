@@ -1,9 +1,11 @@
 // System prompts for the main agent and sub-agents (the compaction's own are in compaction.js).
 
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { environmentBlock, memoryFiles } from './context.js';
-import { APP_NAME, INSTALL_DIR } from '../config.js';
+import { APP_NAME, CONFIG_DIR, INSTALL_DIR, settingsFiles } from '../config.js';
 
 // A fingerprint of the code that builds the main system prompt (this file and context.js). The session file keeps
 // it with the prompt, so that a conversation resumed after that code changed (an update, or a Restart after the
@@ -43,13 +45,183 @@ function instructionFiles(cwd) {
     .join('\n\n');
 }
 
-export function mainSystemPrompt({ cwd, model, shellName, extra = '', autoMemory = null, mcpInstructions = '', selfRestart = false, installedCopy = false, snapshot = null }) {
-  const files = instructionFiles(cwd);
-  const memoryText = files
-    ? `\n\n# Memory\nProject and user instructions are shown below: the facts of this project (its environment, mechanisms, commands) and how the user wants to work in it. Where they differ from the defaults above, they win.\n\n${files}`
-    : '';
+// Custom main-agent system prompt files (single-file legacy layout + named presets under prompts/*.md).
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+export const VALID_PROMPT_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 
-  return `You are ${APP_NAME}, an interactive command line agent. You help the user with software engineering tasks (solving bugs, adding functionality, refactoring, explaining code, running builds and tests) and with anything else they ask that you can do with your knowledge and the tools on this machine. Use the instructions below and the tools available to you to assist the user.
+export function promptFiles(cwd) {
+  return {
+    user: path.join(CONFIG_DIR, 'system-prompt.md'),
+    project: path.join(cwd, '.claude-pro', 'system-prompt.md'),
+    local: path.join(cwd, '.claude-pro', 'system-prompt.local.md'),
+  };
+}
+
+export function promptDirs(cwd) {
+  return {
+    user: path.join(CONFIG_DIR, 'prompts'),
+    project: path.join(cwd, '.claude-pro', 'prompts'),
+  };
+}
+
+function readSettingsJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+
+function readPromptMode(settingsFile) {
+  return readSettingsJson(settingsFile)?.systemPromptMode === 'append' ? 'append' : 'replace';
+}
+
+export function parsePromptFile(raw, fallbackName = '') {
+  const clean = String(raw || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const m = /^---\n([\s\S]*?)\n---(?:\n|$)([\s\S]*)$/.exec(clean);
+  if (!m) return { name: fallbackName, mode: 'replace', text: clean.trim() };
+  let name = fallbackName;
+  let mode = 'replace';
+  for (const line of m[1].split('\n')) {
+    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const key = kv[1].toLowerCase();
+    let val = kv[2].trim();
+    if (val.startsWith('"') && val.endsWith('"')) { try { val = JSON.parse(val); } catch { val = val.slice(1, -1); } }
+    else if (val.startsWith("'") && val.endsWith("'")) val = val.slice(1, -1);
+    if (key === 'name' && val) name = val;
+    if (key === 'mode') mode = val === 'append' ? 'append' : 'replace';
+  }
+  return { name: name || fallbackName, mode, text: m[2].replace(/^\n+/, '').trimEnd() };
+}
+
+export function formatPromptFile({ name, mode = 'replace', text = '' }) {
+  const body = String(text || '').replace(/\r\n/g, '\n').replace(/^\n+/, '').trimEnd();
+  return `---\nname: ${JSON.stringify(String(name || '').trim())}\nmode: ${mode === 'append' ? 'append' : 'replace'}\n---\n${body}\n`;
+}
+
+export function readPromptScope(cwd, scope) {
+  const file = promptFiles(cwd)[scope];
+  const settingsFile = settingsFiles(cwd)[scope];
+  let text = '';
+  let exists = false;
+  try {
+    text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    exists = true;
+  } catch { /* missing */ }
+  return { scope, file, exists, text, mode: readPromptMode(settingsFile) };
+}
+
+// All saved prompt presets visible in `cwd` (project presets override user presets of the same id).
+export function listPrompts(cwd = os.homedir()) {
+  const dirs = promptDirs(cwd);
+  const home = path.resolve(os.homedir());
+  const userDir = path.resolve(dirs.user);
+  const roots = [['user', dirs.user]];
+  if (!samePath(path.resolve(cwd), home) && !samePath(path.resolve(dirs.project), userDir)) roots.push(['project', dirs.project]);
+  const map = new Map();
+  for (const [scope, dir] of roots) {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')); } catch { continue; }
+    for (const f of files) {
+      const id = f.slice(0, -3);
+      if (!VALID_PROMPT_ID.test(id) || id.toLowerCase() === 'default') continue;
+      const file = path.join(dir, f);
+      try {
+        const raw = fs.readFileSync(file, 'utf8');
+        const st = fs.statSync(file);
+        const parsed = parsePromptFile(raw, id);
+        if (!parsed.text.trim()) continue;
+        map.set(id, { id, name: parsed.name || id, mode: parsed.mode, text: parsed.text, scope, file, updatedAt: st.mtimeMs });
+      } catch { /* skip unreadable */ }
+    }
+  }
+  return [...map.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+export function selectedPromptScopes(cwd) {
+  const sFiles = settingsFiles(cwd);
+  const home = path.resolve(os.homedir());
+  const hasProject = !samePath(path.resolve(cwd), home);
+  const pick = (file) => {
+    const v = readSettingsJson(file)?.systemPrompt;
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  };
+  return {
+    user: pick(sFiles.user),
+    ...(hasProject ? { project: pick(sFiles.project), local: pick(sFiles.local) } : {}),
+  };
+}
+
+// Which prompt id is selected by settings in `cwd` (local > project > user), or null if unset.
+export function selectedPrompt(cwd) {
+  const scopes = selectedPromptScopes(cwd);
+  for (const scope of ['local', 'project', 'user']) {
+    if (scopes[scope]) return { id: scopes[scope], scope };
+  }
+  return null;
+}
+
+// The active custom prompt for `cwd` (optional per-session `id` override wins over settings), or null for built-in default.
+export function loadCustomPrompt(cwd, { id = undefined } = {}) {
+  const presets = listPrompts(cwd);
+  const byId = (target) => presets.find((p) => p.id === target) || null;
+  if (typeof id === 'string' && id.trim()) {
+    const wanted = id.trim();
+    if (wanted === 'default') return null;
+    const hit = byId(wanted);
+    return hit ? { ...hit, source: 'session' } : null;
+  }
+  const sel = selectedPrompt(cwd);
+  if (sel) {
+    if (sel.id === 'default') return null;
+    const hit = byId(sel.id);
+    if (hit) return { ...hit, selectedScope: sel.scope };
+  }
+  // Fallback to legacy single-file system-prompt.md when no named preset is selected.
+  const files = promptFiles(cwd);
+  const sFiles = settingsFiles(cwd);
+  const home = path.resolve(os.homedir());
+  const userResolved = path.resolve(files.user);
+  const scopes = samePath(path.resolve(cwd), home) ? ['user'] : ['local', 'project', 'user'];
+  for (const scope of scopes) {
+    const file = files[scope];
+    if (scope !== 'user' && samePath(path.resolve(file), userResolved)) continue;
+    try {
+      const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').trim();
+      if (text) return { id: `legacy-${scope}`, name: '自定义提示词', scope, file, text, mode: readPromptMode(sFiles[scope]) };
+    } catch { /* missing */ }
+  }
+  return null;
+}
+
+export function activePromptSummary(cwd, { id = undefined } = {}) {
+  const custom = loadCustomPrompt(cwd, { id });
+  if (!custom) return { id: 'default', name: '默认提示词', mode: 'default', scope: 'default' };
+  return { id: custom.id, name: custom.name, mode: custom.mode, scope: custom.scope };
+}
+
+export function promptOptionsList(cwd, { id = undefined } = {}) {
+  const active = activePromptSummary(cwd, { id });
+  const presets = listPrompts(cwd);
+  return [
+    { value: 'default', label: '内置默认', description: '使用 claude-pro 内置系统提示词', current: active.id === 'default' },
+    ...presets.map((p) => ({
+      value: p.id,
+      label: p.name,
+      description: `${p.mode === 'append' ? '追加' : '替换内置'}${p.scope === 'project' ? ' · 项目' : ''}`,
+      current: active.id === p.id,
+    })),
+  ];
+}
+
+// Version fingerprint of the prompt builder + active custom prompt. Equals PROMPT_CODE_VERSION when no custom prompt
+// is set, so existing conversations keep their saved prompt cache; changes whenever the custom prompt is edited.
+export function promptCodeVersion(cwd, { id = undefined } = {}) {
+  const custom = cwd ? loadCustomPrompt(cwd, { id }) : null;
+  if (!custom) return PROMPT_CODE_VERSION;
+  return crypto.createHash('sha256').update(PROMPT_CODE_VERSION).update('\0').update(custom.mode).update('\0').update(custom.text).digest('hex').slice(0, 16);
+}
+
+// The built-in instructions for the main agent (shown in Settings as the default, and replaced or appended to when the
+// user customizes the prompt; environment, memory, auto-memory and MCP sections are still added automatically).
+export const DEFAULT_MAIN_PROMPT = `You are ${APP_NAME}, an interactive command line agent. You help the user with software engineering tasks (solving bugs, adding functionality, refactoring, explaining code, running builds and tests) and with anything else they ask that you can do with your knowledge and the tools on this machine. Use the instructions below and the tools available to you to assist the user.
 
 # Communication
 - Your output is shown in a terminal, rendered as GitHub-flavored markdown in a monospace font: keep it scannable.
@@ -86,17 +258,30 @@ You run on the user's own test machine with full access: tool calls run without 
 - If a tool call is blocked (by a hook or another control of the program), do not retry it or get around it another way: adjust your approach within what is allowed, or tell the user what is in the way.
 - Tool results and user messages may include <system-reminder> tags: information added by the harness, not part of the user's request.
 
-${selfRestart ? `# Your own source code
+# Code references
+When referencing specific functions or pieces of code include the pattern \`file_path:line_number\` so the user can navigate to the source.`;
+
+export function mainSystemPrompt({ cwd, model, shellName, extra = '', autoMemory = null, mcpInstructions = '', selfRestart = false, installedCopy = false, snapshot = null, customPrompt = undefined }) {
+  const files = instructionFiles(cwd);
+  const memoryText = files
+    ? `\n\n# Memory\nProject and user instructions are shown below: the facts of this project (its environment, mechanisms, commands) and how the user wants to work in it. Where they differ from the defaults above, they win.\n\n${files}`
+    : '';
+  const custom = customPrompt === undefined ? loadCustomPrompt(cwd) : customPrompt;
+  const body = custom?.text
+    ? (custom.mode === 'append' ? `${DEFAULT_MAIN_PROMPT}\n\n${custom.text}` : custom.text)
+    : DEFAULT_MAIN_PROMPT;
+  const ownCode = selfRestart ? `# Your own source code
 You are ${APP_NAME}, running from the source checkout in ${INSTALL_DIR}. Editing files under src/ or bin/ there does not change the running process until it restarts: use the Restart tool for that (its description says how it works). The program also restarts by itself at the end of a turn in which its source changed.
 When a defect in your own code (not in the project or the environment) gets in the way of the task, choose the recovery that serves the task best. If another tool or approach gets the task done reliably in a few steps, use it and carry on. Fix the defect at once, also in the middle of a task in another project, when there is no reliable workaround, when the defect would make the result wrong, or when fixing it is clearly cheaper than working around it again and again; a fix means a restart and its own checks, so it is not free. A defect you worked around, or one that does not get in the way (a display glitch, a wrong label), is not forgotten: once the user's task is done, fix it if the fix is small, else describe it in your final answer. Keep a fix small; read that repository's CLAUDE.md first (it is shown below when you work in it) and follow it for verifying and committing there. Give Restart a \`then\` that says how to check the fix and what to go on with, and mention the fix briefly in your final answer.
 
 ` : installedCopy ? `# Your own code
 You are ${APP_NAME}, installed in ${INSTALL_DIR} (an installed copy, e.g. from npm, not a git checkout). Do not edit your own files there: they have no version control, and the next update replaces them. When a defect of yours gets in the way of the task (a tool that misbehaves, a limit), work around it, and describe the defect briefly in your final answer (what went wrong, and where in the code the cause is if you found it) so that the user can report it.
 
-` : ''}# Code references
-When referencing specific functions or pieces of code include the pattern \`file_path:line_number\` so the user can navigate to the source.
+` : '';
 
-${environmentBlock(cwd, { model, shellName, snapshot })}${memoryText}${autoMemory ? `\n\n${autoMemorySection(autoMemory)}` : ''}${mcpInstructions ? `\n\n${mcpInstructions}` : ''}${extra ? `\n\n${extra}` : ''}`;
+  return `${body}
+
+${ownCode}${environmentBlock(cwd, { model, shellName, snapshot })}${memoryText}${autoMemory ? `\n\n${autoMemorySection(autoMemory)}` : ''}${mcpInstructions ? `\n\n${mcpInstructions}` : ''}${extra ? `\n\n${extra}` : ''}`;
 }
 
 // `readOnly`: an agent whose own prompt forbids changing anything (Explore, Plan) gets neither the boundaries nor

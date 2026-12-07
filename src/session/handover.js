@@ -140,6 +140,7 @@ export const handoverMethods = {
       sessionFile: moved?.file || this.store.file,
       modelOverride: cfg.modelOverride,
       effortOverride: cfg.effortOverride,
+      promptOverride: cfg.promptOverride ?? null,
       effortBoost: cfg.effortBoost,
       todos: this.agent.todos,
       // `peer`: a task of another session, which gets the answer of the turn that handles it
@@ -174,6 +175,7 @@ export const handoverMethods = {
     // A restart is not a choice either, so it leaves what is remembered as it is.
     if ('modelOverride' in state) cfg.modelOverride = state.modelOverride || null;
     if ('effortOverride' in state) cfg.effortOverride = state.effortOverride || null;
+    if ('promptOverride' in state) cfg.promptOverride = state.promptOverride || null;
     // The Effort tool's level holds for the request the restart continues, not for the user's next one.
     if (state.effortBoost) { cfg.effortBoost = state.effortBoost; cfg.effortBoostKeepNext = Boolean(state.continueWith); }
     this.restarts = (Array.isArray(state.restarts) ? state.restarts : []).filter((t) => Number.isFinite(t));

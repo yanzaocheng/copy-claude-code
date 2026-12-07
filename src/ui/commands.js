@@ -10,7 +10,7 @@ import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGat
 import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from '../providers/providers.js';
 import { SessionStore, openElsewhere } from '../core/session.js';
 import { memoryFiles, listAutoMemories } from '../core/context.js';
-import { INIT_PROMPT } from '../core/prompts.js';
+import { INIT_PROMPT, loadCustomPrompt } from '../core/prompts.js';
 import { renderSkill, syncDecisionAgents } from '../core/agents.js';
 import { listBackgroundShells } from '../tools/bash.js';
 import { estimateTokens } from '../core/agent.js';
@@ -766,6 +766,7 @@ export function buildCommands(app) {
       const cfg = app.runtime.config;
       const mem = memoryFiles(app.cwd);
       const mcp = app.runtime.mcp.status();
+      const customPrompt = loadCustomPrompt(app.cwd, { id: cfg.promptOverride });
       const row = (k, v) => `${c.dim(padEnd(k, 18))} ${v}`;
       log([
         c.bold('Status'), '',
@@ -777,7 +778,9 @@ export function buildCommands(app) {
         row('Connected', [...(gatewayLogin(cfg.gatewayUrl) ? [`7bit.fun ${c.dim(`(${gatewayLogin(cfg.gatewayUrl).account?.email || 'key of this machine'}; /cost shows the balance)`)}`] : []), ...connectedProviders().map((p) => p.name)].join(', ') || c.red('no provider (/connect)')),
         row('Model', `${cfg.model.label} ${c.dim(`(sent as "${cfg.model.id}", ${formatTokens(cfg.model.contextWindow)} context)`)}`),
         row('Effort', cfg.effort || 'auto'),
-        row('System prompt', app.flags.systemPrompt !== undefined ? 'command line override' : 'built-in default'),
+        row('System prompt', app.flags.systemPrompt !== undefined ? 'command line override'
+          : customPrompt ? `${customPrompt.name} (${customPrompt.mode === 'append' ? 'append' : 'replace'} · ${customPrompt.file})`
+          : 'built-in default'),
         row('Max output', formatTokens(cfg.maxOutputTokens)),
         row('Prompt cache', cfg.promptCachingDisabled() ? 'off (DISABLE_PROMPT_CACHING)' : `on · TTL ${cfg.cacheTtl('main')} for the conversation, ${cfg.cacheTtl('other')} for sub-agents and compaction${cacheRefusals(cfg, cfg.model).length ? c.yellow(` · the endpoint refused: ${cacheRefusals(cfg, cfg.model).join(', ')}`) : ''}${app.runtime.systemPromptStale ? c.dim(' · memory/config changes reach the system prompt at /clear or /compact') : ''}`),
         row('Auto-compact', `at ${formatTokens(cfg.compactWindow())} tokens (the window, less room for the summary)`),

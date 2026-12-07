@@ -772,6 +772,7 @@ export class SessionKernel {
     this.agent.lastContextTokens = estimateTokens(loaded.messages);
     // Continue behind the system prompt the conversation had (and its cache), not a freshly built one.
     this.store.systemPrompt = loaded.systemPrompt;
+    this.store.promptCode = loaded.promptCode;
     this.runtime.resumeSystemPrompt(loaded.systemPrompt, loaded.promptCode);
     // Its cache still warm (a restart, a quick resume): known as such, for the footer's clock and /cost.
     // (in the web console a conversation is taken up as soon as it is opened: one only looked at costs nothing, no
@@ -1002,7 +1003,7 @@ export class SessionKernel {
     for (let n = end - count; n < end; n++) this.emit('image', { n });
   }
 
-  systemPrompt(text, agent) { if (this.isMain(agent)) this.store.setSystemPrompt(text); }
+  systemPrompt(text, agent) { if (this.isMain(agent)) this.store.setSystemPrompt(text, this.runtime.promptCodeVersion?.()); }
 
   messagesReplaced(msgs, agent) {
     if (!this.isMain(agent)) return;

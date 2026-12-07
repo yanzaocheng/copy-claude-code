@@ -10,6 +10,7 @@ import { remotePage } from "./page-remote.js";
 import { devicesPage } from "./page-devices.js";
 import { providers } from "./page-providers.js";
 import { settings } from "./page-settings.js";
+import { promptsPage } from "./page-prompts.js";
 import { memory } from "./page-memory.js";
 import { extensions } from "./page-extensions.js";
 import { usage } from "./page-usage.js";
@@ -32,7 +33,7 @@ export function route() {
   setDrawer(false);
   // (the conversation views say their workspace themselves, once they know it; the other pages have none)
   if (!/^(new|live|session)$/.test(page)) setDockWorkspace(null);
-  const views = { new: newView, remote: remotePage, devices: devicesPage, overview, sessions, session: () => sessionView(parts[1], parts[2]), live: () => (parts[1] ? liveView(parts[1]) : newView()), providers, settings, memory, extensions, usage };
+  const views = { new: newView, remote: remotePage, devices: devicesPage, overview, sessions, session: () => sessionView(parts[1], parts[2]), live: () => (parts[1] ? liveView(parts[1]) : newView()), providers, settings, prompts: promptsPage, memory, extensions, usage };
   (views[page] || newView)();
 }
 // mode: true = full width, "chat" = the conversation layout (full height, its own scrolling)

@@ -233,6 +233,7 @@ export class SessionHost {
       peerName: a.peers?.name || a.sessionName || null,
       modelOverride: a.runtime?.config.modelOverride ?? null,
       effortOverride: a.runtime?.config.effortOverride ?? null,
+      promptOverride: a.runtime?.config.promptOverride ?? null,
       used: a.inUse(),
     }));
     try { writeJson(rosterFile(), { pid: process.pid, at: Date.now(), sessions }, { mode: 0o600 }); } catch (e) { this.log(e, 'roster'); }

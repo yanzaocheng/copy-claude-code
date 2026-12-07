@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { CONFIG_DIR } from '../config.js';
-import { PROMPT_CODE_VERSION } from './prompts.js';
+import { promptCodeVersion } from './prompts.js';
 import { processAlive } from '../utils/shell.js';
 import { writeJson } from '../utils/jsonfile.js';
 import { listPeers } from '../remote/peers.js';
@@ -502,10 +502,11 @@ export class SessionStore {
   // and so with the prompt cache it already has (see runtime.resumeSystemPrompt). Written when it first appears
   // and whenever it changes (after a compaction); the newest one wins when the session is loaded. With it goes the
   // fingerprint of the code that built it: after that code changes, a resumed conversation gets a new prompt.
-  setSystemPrompt(text) {
-    if (!text || text === this.systemPrompt) return;
+  setSystemPrompt(text, promptCode = promptCodeVersion(this.cwd)) {
+    if (!text || (text === this.systemPrompt && promptCode === this.promptCode)) return;
     this.systemPrompt = text;
-    this.append({ type: 'meta', systemPrompt: text, promptCode: PROMPT_CODE_VERSION, at: Date.now() });
+    this.promptCode = promptCode;
+    this.append({ type: 'meta', systemPrompt: text, promptCode, at: Date.now() });
   }
 
   static load(file) {

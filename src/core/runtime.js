@@ -7,7 +7,7 @@ import { CheckpointStore } from './checkpoints.js';
 import { loadAgents, loadSkills } from './agents.js';
 import { buildTools, toolsForSubagent } from '../tools/index.js';
 import { findShell, pruneStaleShellFiles } from '../utils/shell.js';
-import { mainSystemPrompt, subagentSystemPrompt, PROMPT_CODE_VERSION } from './prompts.js';
+import { mainSystemPrompt, subagentSystemPrompt, loadCustomPrompt, activePromptSummary, promptCodeVersion } from './prompts.js';
 import { Agent } from './agent.js';
 import { isAbort } from '../providers/api.js';
 import { McpManager } from './mcp.js';
@@ -27,6 +27,7 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   applyRememberedChoices(config, flags); // what /model and /effort chose last time
   if (flags.initialChoices && 'model' in flags.initialChoices) config.modelOverride = flags.initialChoices.model;
   if (flags.initialChoices && 'effort' in flags.initialChoices) config.effortOverride = flags.initialChoices.effort;
+  if (flags.initialChoices && 'prompt' in flags.initialChoices) config.promptOverride = flags.initialChoices.prompt;
   pruneStaleShellFiles();
   // Full access: nothing is ever asked.
   const checkpoints = new CheckpointStore(path.join(projectDir(cwd), 'checkpoints', `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`));
@@ -77,12 +78,14 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   };
   // Whether the prompt can be built without waiting for git.
   runtime.systemPromptReady = () => Boolean(promptCache) || snapshots.has(path.resolve(cwd));
+  runtime.promptInfo = () => activePromptSummary(cwd, { id: config.promptOverride });
+  runtime.promptCodeVersion = () => promptCodeVersion(cwd, { id: config.promptOverride });
   runtime.systemPrompt = () => {
     if (!promptCache) {
       const autoMemory = config.autoMemoryEnabled ? { dir: memoryDir, index: loadAutoMemoryIndex(memoryDir) } : null;
       promptCache = flags.systemPrompt !== undefined
         ? flags.systemPrompt
-        : mainSystemPrompt({ cwd, model: config.model, shellName: shell.name, extra: flags.appendSystemPrompt || '', autoMemory, mcpInstructions: mcp.promptInstructions(), selfRestart: selfEdit, installedCopy: !SOURCE_CHECKOUT, snapshot: snapshotFor(cwd) });
+        : mainSystemPrompt({ cwd, model: config.model, shellName: shell.name, extra: flags.appendSystemPrompt || '', autoMemory, mcpInstructions: mcp.promptInstructions(), selfRestart: selfEdit, installedCopy: !SOURCE_CHECKOUT, snapshot: snapshotFor(cwd), customPrompt: loadCustomPrompt(cwd, { id: config.promptOverride }) });
       promptStale = false;
     }
     return promptCache;
@@ -100,7 +103,7 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   // it is brought up to date by a note to the model, which comes after everything that is cached.
   runtime.resumeSystemPrompt = (saved, code) => {
     if (flags.systemPrompt !== undefined || flags.systemPromptFile !== undefined || typeof saved !== 'string' || !saved.trim()) return false;
-    if (code !== PROMPT_CODE_VERSION) return false;
+    if (code !== promptCodeVersion(cwd, { id: config.promptOverride })) return false;
     // --append-system-prompt is the last thing in the prompt: one built with other text is not what this run asked for
     const extra = flags.appendSystemPrompt || '';
     if (extra && !saved.endsWith(`\n\n${extra}`)) return false;

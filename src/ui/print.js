@@ -38,7 +38,7 @@ export function printIo({ flags, err, emit, store }) {
     assistantMessage: (msg) => { if (format === 'stream-json') emit({ type: 'assistant', message: msg }); },
     messageAdded: (msg) => { store().message(msg); if (format === 'stream-json' && msg.role === 'user') emit({ type: 'user', message: msg }); },
     messagesReplaced: (msgs) => store().reset(msgs),
-    systemPrompt: (text) => store().setSystemPrompt(text),
+    systemPrompt: (text) => store().setSystemPrompt(text, runtime.promptCodeVersion?.()),
     compactStart: (auto) => { if (flags.verbose) err(c.gray(`✻ ${auto ? 'Auto-compacting' : 'Compacting'} conversation…`)); },
     streamEvent: (ev) => {
       if (ev.type === 'retry' && flags.verbose) err(c.yellow(`API error (${ev.error.message}), retrying in ${Math.round(ev.delayMs / 1000)}s…`));
@@ -90,7 +90,8 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
     store = new SessionStore(cwd, flags.resumeId);
     runtime.trace?.setSessionId(store.id);
     store.systemPrompt = loaded.systemPrompt;
-    runtime.resumeSystemPrompt(loaded.systemPrompt); // continue behind the prompt (and the cache) the conversation had
+    store.promptCode = loaded.promptCode;
+    runtime.resumeSystemPrompt(loaded.systemPrompt, loaded.promptCode); // continue behind the prompt (and the cache) the conversation had
   }
   runtime.config.sessionId = store.id; // sent to the gateway with each request (see streamMessage)
   const ctrl = new AbortController();

@@ -98,12 +98,12 @@ export async function newView() {
   try { projects = (await api("/api/projects")).projects; } catch { /* the folder chooser still works */ }
   if (!el.isConnected) return;
   let dir = localStorage.getItem("cpNewDir") || projects[0]?.cwd || "";
-  let model, effort, configRequest = 0;
+  let model, effort, prompt, configRequest = 0;
   const c = composer($("#ncomp", el), {
     placeholder: "描述你要它做的事，/命令 也可以。Enter 发送，Shift+Enter 换行",
-    left: `<button type="button" class="chip" id="ndir" title="会话在哪个目录里工作">${ICON.folder}<span></span>${ICON.caret}</button>`,
+    left: `<button type="button" class="chip" id="ndir" title="会话在哪个目录里工作">${ICON.folder}<span></span>${ICON.caret}</button><button type="button" class="chip" id="nprompt" title="选择本次会话使用的系统提示词"><span>提示词：默认</span>${ICON.caret}</button>`,
     right: `<button type="button" class="chip maker-chip" id="nmaker" title="选择厂家"><i class="chip-logo"></i><span>厂家</span>${ICON.caret}</button><button type="button" class="chip" id="nmodel" title="选择模型"><span>模型</span>${ICON.caret}</button><button type="button" class="chip" id="neffort" title="选择思考强度"><span>思考强度</span>${ICON.caret}</button>`,
-    onSend: async (text, images) => startSession(dir, text, images, { model, effort }),
+    onSend: async (text, images) => startSession(dir, text, images, { model, effort, ...(prompt ? { prompt } : {}) }),
     draftKey: "new",
   });
   const chip = $("#ndir", el);
@@ -113,14 +113,18 @@ export async function newView() {
     setDockWorkspace(dir || null); // (the panel shows the folder chosen)
   };
   paintDir();
-  const makerChip = $("#nmaker", el), modelChip = $("#nmodel", el), effortChip = $("#neffort", el);
-  const options = (kind) => api(`/api/live/new/options?${new URLSearchParams({ cwd: dir, kind, ...(model ? { model } : {}), ...(effort ? { effort } : {}) })}`);
+  const makerChip = $("#nmaker", el), modelChip = $("#nmodel", el), effortChip = $("#neffort", el), promptChip = $("#nprompt", el);
+  const options = (kind) => api(`/api/live/new/options?${new URLSearchParams({ cwd: dir, kind, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(prompt ? { prompt } : {}) })}`);
   function paintChoices(info) {
     $("span", modelChip).textContent = info.model || "模型";
     paintMaker(makerChip, info.model);
     modelChip.title = `选择模型${info.model ? `：${info.model}` : ""}`;
     effortChip.hidden = info.effortSupported === false;
     $("span", effortChip).textContent = info.effort === "auto" || !info.effort ? "思考强度：自动" : `思考强度：${info.effort}`;
+    if (info.prompt) {
+      $("span", promptChip).textContent = info.prompt.id === "default" ? "提示词：默认" : `提示词：${info.prompt.name}`;
+      promptChip.title = `系统提示词：${info.prompt.name}`;
+    }
   }
   async function refreshChoices() {
     const seq = ++configRequest;
@@ -152,6 +156,22 @@ export async function newView() {
       if (!info.efforts?.length) return toast("这个模型不能调推理强度");
       popMenu(effortChip, [{ key: "efforts", title: "思考强度", items: info.efforts }], (_, value) => { effort = value; refreshChoices(); });
     } catch (e) { fail(e); } finally { effortChip.disabled = false; }
+  });
+  promptChip.addEventListener("click", async () => {
+    const currentDir = dir;
+    promptChip.disabled = true;
+    try {
+      const info = await options("prompts");
+      if (!el.isConnected || dir !== currentDir) return;
+      popMenu(promptChip, [
+        { key: "prompt", title: "系统提示词", items: info.prompts || [] },
+        { key: "manage", title: "", items: [{ label: "添加 / 管理提示词…", value: "__manage__" }] },
+      ], (key, value) => {
+        if (key === "manage") { location.hash = "#/prompts"; return; }
+        prompt = value;
+        refreshChoices();
+      });
+    } catch (e) { fail(e); } finally { promptChip.disabled = false; }
   });
   refreshChoices();
   chip.addEventListener("click", () => {

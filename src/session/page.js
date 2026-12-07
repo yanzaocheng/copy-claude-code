@@ -12,6 +12,7 @@ import { webModelChoices, effortChoices } from '../ui/commands.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
 import { formatClock } from '../providers/ratelimit.js';
 import { estimateTokens, INTERRUPT_MESSAGE } from '../core/agent.js';
+import { promptOptionsList } from '../core/prompts.js';
 import { imageSize } from '../utils/images.js';
 import { machineName } from '../remote/peers.js';
 import { RelayClient, onlineEnabled, newSessionId } from '../remote/relay.js';
@@ -203,6 +204,7 @@ export const remoteMethods = {
       dialog: this.remoteDialog(),
       model,
       effort: shownEffort(cfg),
+      prompt: this.runtime?.promptInfo?.() || { id: 'default', name: '默认提示词', mode: 'default', scope: 'default' },
       title: this.sessionLabel() || path.basename(this.cwd),
       cwd: (this.agent.cwd || this.cwd).replace(/\\/g, '/'),
       name: this.peerLabel(),
@@ -372,7 +374,23 @@ export const remoteMethods = {
       models,
       effort,
       efforts: efforts.levels.map((e) => ({ value: e, label: e, ...(e === effort ? { current: true } : {}) })),
+      prompt: this.runtime?.promptInfo?.() || { id: 'default', name: '默认提示词', mode: 'default', scope: 'default' },
+      prompts: promptOptionsList(this.cwd, { id: cfg.promptOverride }),
     };
+  },
+
+  // Switch which saved prompt this running session uses (id: 'default' | preset id | '' to follow settings).
+  remoteSetPrompt({ id } = {}) {
+    if (this.flags?.systemPrompt !== undefined) throw new Error('命令行 --system-prompt 参数正在生效，无法在这里切换');
+    const wanted = typeof id === 'string' ? id.trim() : '';
+    if (wanted && wanted !== 'default') {
+      const exists = promptOptionsList(this.cwd, { id: wanted }).some((p) => p.value === wanted);
+      if (!exists) throw new Error('找不到这份提示词，可能已被删除');
+    }
+    this.config.promptOverride = wanted || null;
+    this.runtime?.invalidateSystemPrompt?.();
+    this.changed();
+    return { prompt: this.runtime?.promptInfo?.() || { id: 'default', name: '默认提示词', mode: 'default', scope: 'default' } };
   },
 
   // For the page's input box: what the input box here would suggest (/commands, @files and @sessions), in plain
@@ -458,15 +476,17 @@ export const remoteMethods = {
       send: (b) => this.remoteSend(b.text, b.images, { now: b.now === true, replaceInterrupted: b.replaceInterrupted === true }),
       interrupt: () => this.remoteInterrupt(),
       queue: (b) => this.remoteQueue(b),
+      prompt: (b) => this.remoteSetPrompt(b),
       dialog: (b) => this.answerDialog(b),
       options: () => this.remoteOptions(),
       suggest: (b) => this.remoteSuggest(b),
       list: (b) => this.remoteList(b),
       output: (b) => this.remoteOutput(b),
+      refreshPrompt: () => { this.runtime?.invalidateSystemPrompt?.(); this.changed(); return {}; },
       end: (b) => this.pageEnd(b),
     };
     if (!Object.hasOwn(handlers, type)) throw new Error(`Unknown command: ${type}`);
-    if (['send', 'interrupt', 'queue', 'dialog', 'end'].includes(type)) {
+    if (['send', 'interrupt', 'queue', 'prompt', 'dialog', 'end'].includes(type)) {
       if (this.exiting) throw new Error('The session is ending.');
     }
     return handlers[type](body);
