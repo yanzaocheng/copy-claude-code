@@ -2,7 +2,7 @@
 
 import { esc, api, fmtBytes, shortPath, $, $$ } from "./util.js";
 import { openEditor } from "./dialogs.js";
-import { page } from "./router.js";
+import { page } from "./view.js";
 
 export async function memory() {
   const el = page('<h1>记忆与指令</h1><p class="sub">CLAUDE.md（你写给 agent 的长期指令）和 agent 自动记下的记忆。改动从下一个新会话（或 /clear、/compact 之后）开始生效</p><div id="body"><div class="empty">正在加载…</div></div>');

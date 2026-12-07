@@ -3,7 +3,8 @@
 
 import { esc, main, api, toast, fail, $ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { view, route } from "./router.js";
+import { view, mobileLayout, app } from "./view.js";
+import { route } from "./router.js";
 import { loadWorkspace, watchWorkspace, workspaceLive, wireSidebar } from "./workspace.js";
 import { scheduleUpdateCheck, updateCardShowsReload } from "./update.js";
 import "./dock.js";
@@ -23,10 +24,10 @@ export function showUserMenu(open) {
   $("#sideMe").classList.toggle("open", open);
   $("#sideMe").setAttribute("aria-expanded", String(open));
 }
+app.showUserMenu = showUserMenu;
 $("#sideMe").addEventListener("click", () => showUserMenu($("#userMenu").classList.contains("hidden")));
 document.addEventListener("mousedown", (e) => { if (!e.target.closest("#userMenu, #sideMe")) showUserMenu(false); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") showUserMenu(false); });
-export const mobileLayout = matchMedia("(max-width: 860px)");
 const drawer = $(".side"), mobileMenu = $("#menuBtn");
 export function setDrawer(open, { focus = false } = {}) {
   const mobile = mobileLayout.matches;
@@ -39,6 +40,7 @@ export function setDrawer(open, { focus = false } = {}) {
   if (open && focus) $("#drawerClose")?.focus({ preventScroll: true });
   if (!open) showUserMenu(false);
 }
+app.setDrawer = setDrawer;
 const toggleDrawer = () => {
   view.closeMenu?.();
   setDrawer(!$(".app").classList.contains("nav-open"), { focus: true });

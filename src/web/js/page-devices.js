@@ -3,7 +3,7 @@
 
 import { esc, api, toast, fail, fmtTime, ago, ICON, $, $$ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { view, page } from "./router.js";
+import { view, page, app } from "./view.js";
 import { ws, loadWorkspace } from "./workspace.js";
 
 export async function devicesPage() {
@@ -154,3 +154,5 @@ export function drawAuthRequests() {
     stack.append(card);
   }
 }
+
+app.drawAuthRequests = drawAuthRequests;

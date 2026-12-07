@@ -4,7 +4,7 @@ import { esc, api, toast, fail, fmtBytes, fmtUsd, fmtTime, ago, shortPath, pathB
 import { itemHtml, wireForks, wireCopies, processBlocks, procHtml, procOpen, procToggleButton, wireProcToggle } from "./transcript.js";
 import { folded } from "./images.js";
 import { wholeOutputs } from "./dialogs.js";
-import { view, page } from "./router.js";
+import { view, page } from "./view.js";
 import { loadWorkspace, archive } from "./workspace.js";
 import { composer, popMenu } from "./composer.js";
 import { queueFirstMessage } from "./page-new.js";

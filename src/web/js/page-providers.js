@@ -2,7 +2,7 @@
 
 import { esc, api, toast, fail, fmtTokens, fmtUsd, ago, $, $$ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { page } from "./router.js";
+import { page } from "./view.js";
 import { popMenu } from "./composer.js";
 
 export async function providers() {

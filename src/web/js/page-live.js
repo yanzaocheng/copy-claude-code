@@ -4,11 +4,10 @@ import { esc, api, toast, fail, fmtTokens, fmtUsd, fmtDuration, pathButton, writ
 import { ansi, ansiLines, md, plain } from "./markdown.js";
 import { applyEvent, hydrate, itemHtml, wireForks, wireCopies, processBlocks, procHtml, procOpen, updateProc, setProcOpen, procToggleButton, wireProcToggle } from "./transcript.js";
 import { wholeOutputs } from "./dialogs.js";
-import { view, page } from "./router.js";
+import { view, page, mobileLayout } from "./view.js";
 import { ws, loadWorkspace, archive, putAway } from "./workspace.js";
 import { composer, quoteSelection, popMenu, wireModelPickers, paintMaker } from "./composer.js";
 import { pendingFirstSends, browseProjectDirectories } from "./page-new.js";
-import { mobileLayout } from "./main.js";
 import { setDockWorkspace, dockButton } from "./dock.js";
 import { findInConversation, FIND_ICON, takePendingFind } from "./find.js";
 

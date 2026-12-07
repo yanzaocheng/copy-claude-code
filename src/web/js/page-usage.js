@@ -1,7 +1,7 @@
 // 用量: costs and tokens by day, model and project.
 
 import { esc, api, fmtTokens, fmtUsd, ago, shortPath, $$, $ } from "./util.js";
-import { view, page } from "./router.js";
+import { view, page } from "./view.js";
 
 export async function usage() {
   const days = Number(sessionStorage.getItem("usageDays")) || 30;

@@ -1,10 +1,8 @@
 // The sidebar: 工作区, the projects and their conversations, running sessions first.
 
 import { esc, api, toast, fail, fmtTokens, fmtUsd, ago, shortPath, copyText, ICON, $, $$ } from "./util.js";
-import { view, route } from "./router.js";
+import { view, app } from "./view.js";
 import { popMenu } from "./composer.js";
-import { browseProjectDirectories, startSession } from "./page-new.js";
-import { drawAuthRequests } from "./page-devices.js";
 import { setDockWorkspace, dockWorkspace, openFilesTab, openTerminal } from "./dock.js";
 import { modal } from "./dialogs.js";
 import { findWhenOpened } from "./find.js";
@@ -53,7 +51,7 @@ function applyWorkspace(s) {
   if (s.live) ws.live = s.live;
   ws.loaded = true;
   if (!sidebarMenuOpen()) drawWorkspace();
-  drawAuthRequests();
+  app.drawAuthRequests();
 }
 
 export async function loadWorkspace({ afterPending = false } = {}) {
@@ -213,11 +211,11 @@ async function addWorkspaceDir() {
       // the folder of the next new conversation (the new-conversation page, when shown, starts again with it)
       localStorage.setItem("cpNewDir", r.cwd);
       await loadWorkspace({ afterPending: true });
-      if (location.hash === "#/new" || location.hash === "") route();
+      if (location.hash === "#/new" || location.hash === "") app.route();
       toast(`已添加工作区 ${baseName(r.cwd)}`);
     } catch (e) { fail(e); }
   };
-  browseProjectDirectories(null, add, { title: "添加工作区", action: "添加这个目录" });
+  app.browseProjectDirectories(null, add, { title: "添加工作区", action: "添加这个目录" });
 }
 
 export function markActive() {
@@ -294,7 +292,7 @@ function sidebarSessionMenu(button, it) {
         await loadWorkspace({ afterPending: true });
       }
       if ((value === "delete" || archiving) && (location.hash === it.href || location.hash === it.alt)) location.hash = "#/new";
-      else if (/^#\/sessions(?:\?|$)/.test(location.hash)) route();
+      else if (/^#\/sessions(?:\?|$)/.test(location.hash)) app.route();
     } catch (e) { fail(e); }
   }, { dropdown: true });
 }
@@ -344,7 +342,7 @@ function deleteWorkspace(cwd, key) {
       localStorage.setItem("cpWsClosed", JSON.stringify([...ws.closed]));
       const here = mine.some((s) => location.hash.includes(s.id)) || projectKey(dockWorkspace() || "") === key;
       await loadWorkspace({ afterPending: true });
-      if (here) { setDockWorkspace(null); if (location.hash === "#/new") route(); else location.hash = "#/new"; }
+      if (here) { setDockWorkspace(null); if (location.hash === "#/new") app.route(); else location.hash = "#/new"; }
       const where = r.folder ? (r.folder.recycled ? "；目录移到了系统回收站" : `；目录移到了 ${r.folder.trashed}`) : "";
       toast(`已删除工作区 ${baseName(cwd)}${r.trashed ? `：${r.trashed} 个会话移到了回收站` : ""}${where}${r.kept.length ? `；${r.kept.length} 个运行中的会话没有删除` : ""}`);
     } catch (e) {
@@ -365,7 +363,7 @@ function openPanel(cwd, what) {
   };
   if (projectKey(dockWorkspace() || "") === projectKey(cwd)) return go();
   localStorage.setItem("cpNewDir", cwd);
-  if (location.hash === "#/new" || !location.hash) { route(); go(); return; }
+  if (location.hash === "#/new" || !location.hash) { app.route(); go(); return; }
   addEventListener("hashchange", () => setTimeout(go, 0), { once: true }); // (after the router's)
   location.hash = "#/new";
 }
@@ -426,7 +424,7 @@ export function wireSidebar() {
       // a new session in this project, at once (its first message is typed in its live view)
       if (add.disabled) return;
       add.disabled = true;
-      startSession(add.dataset.add, "", []).catch(fail).finally(() => { add.disabled = false; });
+      app.startSession(add.dataset.add, "", []).catch(fail).finally(() => { add.disabled = false; });
       return;
     }
     const f = e.target.closest("[data-folder]"), x = e.target.closest("[data-expand]");

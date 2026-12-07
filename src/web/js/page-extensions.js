@@ -2,7 +2,7 @@
 
 import { esc, api, toast, fail, ICON, $ } from "./util.js";
 import { modal, openEditor } from "./dialogs.js";
-import { page } from "./router.js";
+import { page } from "./view.js";
 import { draftText, saveDraft } from "./composer.js";
 import { projectsSelect } from "./page-settings.js";
 

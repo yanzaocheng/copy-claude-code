@@ -1,7 +1,7 @@
 // 概览: the overview page.
 
 import { esc, api, fmtBytes, fmtUsd, $ } from "./util.js";
-import { page } from "./router.js";
+import { page } from "./view.js";
 import { paintBrandUpdate } from "./update.js";
 
 export async function overview() {

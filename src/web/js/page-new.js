@@ -2,10 +2,9 @@
 
 import { esc, api, toast, fail, shortPath, ICON, $ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { page } from "./router.js";
+import { page, mobileLayout, app } from "./view.js";
 import { ws, projectKey, baseName, loadWorkspace } from "./workspace.js";
 import { draftImages, draftText, saveDraft, composer, popMenu, wireModelPickers, paintMaker } from "./composer.js";
-import { mobileLayout } from "./main.js";
 import { setDockWorkspace, dockButton } from "./dock.js";
 
 // The folder browser (添加工作区, 其他目录…): in the page, so on top and at once, and the same from a phone (the
@@ -241,3 +240,6 @@ export async function startSession(dir, text, images, choices = {}) {
   loadWorkspace({ afterPending: true });
   if (location.hash === here) location.hash = `#/live/${found.peerId}`;
 }
+
+app.browseProjectDirectories = browseProjectDirectories;
+app.startSession = startSession;

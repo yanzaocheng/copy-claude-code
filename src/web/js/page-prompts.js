@@ -2,7 +2,7 @@
 
 import { esc, api, toast, fail, writeClipboard, $, $$ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { page } from "./router.js";
+import { page } from "./view.js";
 import { projectsSelect } from "./page-settings.js";
 
 const SCOPE_LABELS = { user: "用户（所有项目）", project: "项目（随仓库提交）", local: "项目本地（不提交）" };

@@ -3,7 +3,7 @@
 
 import { esc, api, toast, fail, fmtTime, ago, $ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { view, page } from "./router.js";
+import { view, page } from "./view.js";
 
 export async function remotePage() {
   const el = page('<h1>远程访问</h1><p class="sub">在手机或别的电脑上，通过你自己的域名（https://&lt;前缀&gt;.7bit.fun）打开这台电脑的控制台，要输入密码</p><div id="body"><div class="empty">正在加载…</div></div>');

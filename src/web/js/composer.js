@@ -3,7 +3,7 @@
 import { esc, toast, fail, fmtTokens, ICON, $ } from "./util.js";
 import { vendorIcon, vendorOf, makerOf, MAKER_NAMES } from "./vendor-icons.js";
 import { MAX_IMAGES, prepareImage } from "./images.js";
-import { view } from "./router.js";
+import { view } from "./view.js";
 
 // What was typed and not sent, per box (`draftKey`): kept when the page shows another conversation and back, and
 // across a reload: the text in localStorage, the images in IndexedDB (cpDrafts; a screenshot alone can be more than

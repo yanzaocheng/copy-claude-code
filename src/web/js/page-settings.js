@@ -1,7 +1,7 @@
 // 设置: the settings files, as /config shows them.
 
 import { esc, api, toast, fail, shortPath, $, $$ } from "./util.js";
-import { page } from "./router.js";
+import { page } from "./view.js";
 
 const CHOICES = { effort: ["auto", "low", "medium", "high", "xhigh", "max", "ultra"], promptCacheTtl: ["5m", "1h"], subagentPromptCacheTtl: ["5m", "1h"] };
 // The settings' descriptions in Chinese (the terminal's /config has them in English, in config.js)
