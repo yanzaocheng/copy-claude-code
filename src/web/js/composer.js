@@ -86,11 +86,11 @@ const suggestNote = (d) => (d === "file" ? "文件" : d === "directory" ? "目�
 // the queue goes now). `suggest(text, cursor)`: the
 // completions of what is typed at the cursor, `@` (files, and sessions here and on the other computers) and
 // `/commands`, as the terminal's input box offers them ({items, from, to}); without it there are none.
-export function composer(box, { placeholder, onSend, onSendNow = null, left = "", right = "", dropZone = box, draftKey = "", suggest = null }) {
+export function composer(box, { placeholder, onSend, onSendNow = null, onRecall = null, left = "", right = "", dropZone = box, draftKey = "", suggest = null }) {
   box.innerHTML = `<form class="composer"><div class="quotes hidden"></div><div class="thumbs hidden"></div><textarea rows="1" placeholder="${esc(placeholder)}"></textarea>
       <div class="composer-bar"><button type="button" class="icon-btn" data-add title="添加图片（也可以粘贴或拖进来）" aria-label="添加图片">${ICON.add}</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         <span class="composer-left">${left}</span><span class="grow"></span><span class="composer-right">${right}</span>
-        <button type="button" class="round-btn stop hidden" data-stop title="停止当前任务">${ICON.stop}</button><button type="submit" class="round-btn" data-send title="发送（Enter）" disabled>${ICON.send}</button></div></form>`;
+        <button type="button" class="round-btn stop hidden" data-stop title="停止当前任务（Esc）">${ICON.stop}</button><button type="submit" class="round-btn" data-send title="发送（Enter）" disabled>${ICON.send}</button></div></form>`;
   const form = $("form", box), input = $("textarea", box), thumbs = $(".thumbs", box), file = $("input[type=file]", box), send = $("[data-send]", box);
   const quoteBox = $(".quotes", box);
   let images = [...(draftImages.get(draftKey) || [])];
@@ -223,6 +223,7 @@ export function composer(box, { placeholder, onSend, onSendNow = null, left = ""
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); accept(sugg.index, { enter: e.key === "Enter" }); return; }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSuggest(); return; }
     } else if (e.key === "Tab" && !e.shiftKey && wanted()) { e.preventDefault(); askSuggest({ wait: 0 }); return; }
+    else if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !input.value && onRecall?.()) { e.preventDefault(); return; }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
   });
   input.addEventListener("paste", (e) => {
@@ -272,9 +273,10 @@ export function composer(box, { placeholder, onSend, onSendNow = null, left = ""
   return {
     input,
     submit: () => form.requestSubmit(),
-    // text given back to the box (a message taken out of the queue), when nothing is being written there
-    restore(text) {
-      if (!text || sending || input.value.trim()) return false;
+    // text given back to the box (a message taken out of the queue, one stopped before its answer, 编辑): only when
+    // nothing is being written there, unless `replace`
+    restore(text, { replace = false } = {}) {
+      if (!text || sending || (input.value.trim() && !replace)) return false;
       input.value = text;
       autosize();
       keep();
@@ -282,6 +284,13 @@ export function composer(box, { placeholder, onSend, onSendNow = null, left = ""
       input.focus();
       input.setSelectionRange(text.length, text.length);
       return true;
+    },
+    clear() {
+      if (sending) return;
+      input.value = "";
+      autosize();
+      keep();
+      ready();
     },
     // a passage of the conversation quoted in the message being written (引用文本)
     quote(text) {

@@ -544,7 +544,15 @@ details.proj > div { padding: 0 0 6px 18px; }
 .quote-pop:hover { border-color: var(--accent-line); color: var(--accent-text); }
 .user-quote { margin: 0 0 8px; padding: 2px 0 2px 10px; border-left: 3px solid var(--accent); color: var(--muted); font-size: 13.5px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .it-user { justify-self: end; max-width: 82%; }
-.it-user .bubble { background: var(--bubble); color: var(--text); padding: 10px 16px; border-radius: 18px 18px 6px 18px; white-space: pre-wrap; word-break: break-word; font-size: 14.5px; line-height: 1.6; }
+.it-user .bubble { background: var(--bubble); color: var(--text); padding: 10px 16px; border-radius: 18px 18px 6px 18px; white-space: pre-wrap; word-break: break-word; font-size: 14.5px; line-height: 1.6; transition: box-shadow .12s; }
+.it-user.editing .bubble { box-shadow: 0 0 0 2px var(--accent-line); }
+.user-acts { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 3px; opacity: 0; transition: opacity .12s; }
+.it-user:hover .user-acts, .user-acts:focus-within, .it-user.interrupted .user-acts { opacity: 1; }
+.user-edit-label { display: none; }
+.it-user.interrupted .user-edit-btn { display: inline-flex; align-items: center; width: auto; height: 26px; padding: 0 9px; gap: 4px; border: 1px solid var(--accent-line); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.it-user.interrupted .user-edit-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.it-user.interrupted .user-edit-label { display: inline; }
+@media (hover: none) { .user-acts { opacity: 1; } }
 .it-text { display: flex; gap: 10px; }
 .it-text .mark { flex: none; width: 6px; height: 6px; margin-top: 10px; border-radius: 50%; background: var(--text-2); font-size: 0; overflow: hidden; } /* (px: its font size is 0) */
 .md { min-width: 0; flex: 1; word-break: break-word; font-size: 14.5px; line-height: 1.72; color: var(--text); }
@@ -678,6 +686,9 @@ details.proj > div { padding: 0 0 6px 18px; }
 .queue-btn.now:hover { border-color: var(--accent); }
 .queue-btn kbd { font: inherit; font-size: 10.5px; font-weight: 500; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 10%, transparent); opacity: .8; }
 @media (max-width: 860px) { .queue-btn kbd { display: none; } }
+.edit-bar { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px 5px 12px; border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--accent-soft); font-size: 12.5px; color: var(--text-2); }
+.edit-tag { flex: none; padding: 0 7px; border-radius: 99px; background: var(--surface); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 18px; }
+.edit-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dialog-box { max-height: 45vh; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: var(--radius); padding: 14px 16px; background: var(--warn-soft); display: grid; gap: 10px; box-shadow: var(--shadow-sm); }
 .dialog-box .opts { display: grid; gap: 6px; }
 .dialog-box .opt { text-align: left; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; font: inherit; color: var(--text); transition: border-color .12s, box-shadow .12s; }

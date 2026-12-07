@@ -4,9 +4,10 @@
 // 2026-11-26 this file also held the session's connection to the gateway's session relay, by account: the paired
 // computers of relay.js and devices.js took its place.)
 
-import { toolHeader, renderToolResult, bashModeLines } from '../ui/render.js';
+import { toolHeader, renderToolResult, bashModeLines, resultLines } from '../ui/render.js';
 import { c } from '../ui/ansi.js';
 import { shownQuotes } from '../ui/editor.js';
+import { INTERRUPT_MESSAGE, INTERRUPT_TOOL_MESSAGE } from '../core/agent.js';
 import { applyEvent, hydrate } from '../web/js/transcript-model.js';
 
 export { applyEvent, hydrate }; // (the reducer: one copy, which the page loads too)
@@ -52,6 +53,10 @@ export function transcriptItems(messages, { tools = [], ctx, cwd, width = REMOTE
           if (raw.startsWith('This session is being continued')) { items.push({ k: 'summary', text: raw }); continue; }
           const bash = bashModeLines(raw); // `!command`: as it was shown when it ran
           if (bash) { items.push({ k: 'output', lines: [...bash, ''] }); continue; }
+          if (raw === INTERRUPT_MESSAGE || raw === INTERRUPT_TOOL_MESSAGE) {
+            items.push({ k: 'output', lines: [...resultLines([c.red('Interrupted by user')]), ''] });
+            continue;
+          }
           const text = raw.startsWith('<system-reminder>') ? '' : shownUserText(raw);
           if (text) items.push({ k: 'user', text });
         } else if (b.type === 'image') {

@@ -1,7 +1,7 @@
 // A running session, live: its transcript as it streams, its status, its dialogs, and the message box.
 
-import { esc, api, toast, fail, fmtTokens, fmtUsd, fmtDuration, pathButton, ICON, $, $$ } from "./util.js";
-import { ansi, ansiLines, md } from "./markdown.js";
+import { esc, api, toast, fail, fmtTokens, fmtUsd, fmtDuration, pathButton, writeClipboard, ICON, $, $$ } from "./util.js";
+import { ansi, ansiLines, md, plain } from "./markdown.js";
 import { applyEvent, hydrate, itemHtml, wireForks, wireCopies, processBlocks, procHtml, procOpen, updateProc, setProcOpen, procToggleButton, wireProcToggle } from "./transcript.js";
 import { wholeOutputs } from "./dialogs.js";
 import { view, page } from "./router.js";
@@ -29,7 +29,7 @@ export function liveView(peerId) {
   const el = page(`<div class="chat-page">
       <header class="chat-head"><div class="chat-titles"><h2 id="ltitle">连接中…</h2><div class="chat-sub" id="lsub"></div></div><span id="lconn" class="pill warn" hidden></span>${procToggleButton("lproc")}<button type="button" class="icon-btn find-toggle" id="lfind" title="在对话中查找（Ctrl+F）" aria-label="在对话中查找" aria-pressed="false">${FIND_ICON}</button>${dockButton()}<button type="button" class="icon-btn" id="lmenu" title="更多">${ICON.more}</button></header>
       <div class="chat-scroll" id="lscroll"><div class="chat-log" id="log"></div></div>
-      <div class="chat-foot"><div class="chat-extra"><div class="bgwork" id="lbg"></div><div class="todos" id="ltodos"></div><div class="queue" id="lqueue"></div><div id="ldialog"></div></div>
+      <div class="chat-foot"><div class="chat-extra"><div class="bgwork" id="lbg"></div><div class="todos" id="ltodos"></div><div class="queue" id="lqueue"></div><div class="edit-bar" id="ledit"></div><div id="ldialog"></div></div>
         <div class="status-line" id="lstatus"></div><div class="chat-composer" id="lcomp"></div><div class="chat-stats" id="lstats"></div></div>
     </div>`, "chat");
   // the panel follows the session's folder (known from the sidebar's list at once, else from its first status)
@@ -56,14 +56,24 @@ export function liveView(peerId) {
     suggest: (text, cursor) => post("suggest", { text, cursor }),
     onSend: async (text, images, { now = false } = {}) => {
       if (/^\s*\/(exit|quit|restart|reload|update)(\s|$)/i.test(text)) throw new Error("结束、重启会话和更新 claude-pro 只能在终端里操作");
-      const r = await post("send", { text, images, ...(now ? { now: true } : {}) });
-      if (r.now) toast("已停止当前任务，马上发送");
+      const replaceInterrupted = Boolean(editing?.replaceable && !now && !(status.turn ?? status.busy));
+      const r = await post("send", { text, images, ...(now ? { now: true } : {}), ...(replaceInterrupted ? { replaceInterrupted: true } : {}) });
+      if (editing) { editing = null; renderEditBar(); syncInterrupted(); }
+      if (r.now) { keptFor = Date.now() + 8000; toast("已停止当前任务，马上发送"); }
       else if (r.queued) toast("会话正忙：已排队，当前任务结束后处理（点「立即发送」或 Ctrl+Enter 不等）");
       setTimeout(() => { scroller.scrollTop = scroller.scrollHeight; }, 50);
     },
     onSendNow: () => { if (status.queue?.length) queueAction("send", 0); },
+    onRecall: () => {
+      const hit = findInterruptedTurn();
+      if (hit) return beginEdit(hit.item, { auto: true });
+      for (let i = state.items.length - 1; i >= 0; i--) {
+        if (state.items[i].k === "user") return beginEdit(state.items[i], { auto: true });
+      }
+      return false;
+    },
   });
-  c.onStop(() => post("interrupt").catch(fail));
+  c.onStop(() => stop());
   // three menus: the maker, its models, the reasoning effort
   wireModelPickers({
     makerChip: $("#lmaker", el), modelChip: $("#lmodel", el),
@@ -123,7 +133,7 @@ export function liveView(peerId) {
 
   function render(item) {
     let node = elements.get(item);
-    const html = itemHtml(item, { full, canExpand: true, image: (n) => `/api/live/${peerId}/image/${n}`, cwd: status.cwd });
+    const html = itemHtml(item, { full, canExpand: true, canEdit: true, image: (n) => `/api/live/${peerId}/image/${n}`, cwd: status.cwd });
     if (!node) {
       if (!html) return;
       node = document.createElement("div");
@@ -176,6 +186,7 @@ export function liveView(peerId) {
     keep.clear();
     for (const it of state.items) render(it);
     layout();
+    syncInterrupted();
     wholes?.observe();
     if (!state.items.length) log.innerHTML = '<div class="chat-empty">还没有消息：在下面输入，或在它的终端里输入</div>';
     scroller.scrollTop = scroller.scrollHeight;
@@ -238,6 +249,8 @@ export function liveView(peerId) {
     renderDialog(status.dialog);
     renderStatus();
     layout(near()); // (执行中 or 执行过程 on the last turn's steps)
+    syncInterrupted();
+    if (!(status.turn ?? status.busy)) maybeRestoreStopped();
   }
   // what the user sent while the session worked: each waits for the task to end, unless sent now (立即发送, Ctrl+Enter:
   // the task stops and what waited goes) or taken back (取消, Esc for the last one: its text back in the box)
@@ -262,29 +275,129 @@ export function liveView(peerId) {
       if (action === "cancel") {
         const back = c.restore(r.text);
         toast(back ? `已取消排队，文字放回了输入框${r.images ? "（图片没有放回）" : ""}` : "已取消排队");
-      } else toast("已停止当前任务，马上发送");
+      } else { keptFor = Date.now() + 8000; toast("已停止当前任务，马上发送"); }
     } catch (err) { fail(err); } finally { queueBusy = false; }
   }
   $("#lqueue", el).addEventListener("click", (e) => {
     const b = e.target.closest("[data-queue]");
     if (b) queueAction(b.dataset.queue, Number(b.dataset.i));
   });
-  // Esc: the last message queued is taken back; Ctrl+Enter outside the box: what waits goes now. Not while a menu,
-  // a window or the find bar has the key, nor from the side panel (its editor and terminal use Esc).
+  // Esc: the last message queued is taken back, or else the task running stops (as Esc in the terminal); Ctrl+Enter
+  // outside the box: what waits goes now. Not while a menu, a window or the find bar has the key, nor from the side
+  // panel (its editor and terminal use Esc).
   const onQueueKey = (e) => {
-    if (e.defaultPrevented || e.isComposing || !status.queue?.length || !el.isConnected) return;
+    if (e.defaultPrevented || e.isComposing || !el.isConnected) return;
     if (view.closeMenu || $(".modal-back") || $("#userMenu:not(.hidden)")) return;
     if (!(el.contains(e.target) || e.target === document.body)) return;
     if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       if (e.target.closest?.(".find-bar, #ldialog")) return;
-      e.preventDefault();
-      queueAction("cancel", status.queue.length - 1);
-    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.target !== c.input && !e.target.closest?.("input, textarea, [contenteditable]")) {
+      if (status.queue?.length) { e.preventDefault(); queueAction("cancel", status.queue.length - 1); }
+      else if ((status.turn ?? status.busy) && !status.aborting) { e.preventDefault(); stop(); }
+    } else if (status.queue?.length && e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.target !== c.input && !e.target.closest?.("input, textarea, [contenteditable]")) {
       e.preventDefault();
       queueAction("send", 0);
     }
   };
   document.addEventListener("keydown", onQueueKey);
+  // 编辑 under a message of the user (and 重新编辑 when the last turn was stopped by Esc / 停止): puts its text back in
+  // the message box. When the stopped turn had no tool calls or images, sending replaces that stopped turn cleanly.
+  let editing = null; // {item, text, replaceable}
+  let keptFor = 0; // until when a stop came from 立即发送 (not to restore the interrupted message)
+  let pendingStopRestore = false;
+  function findInterruptedTurn() {
+    if ((status.turn ?? status.busy) || status.queue?.length) return null;
+    const items = state.items;
+    const last = items[items.length - 1];
+    if (last?.k !== "output") return null;
+    const lines = (last.lines || []).map((l) => plain(l).trim()).filter(Boolean);
+    if (!lines.length || !/Interrupted by user/.test(lines[lines.length - 1])) return null;
+    let hasTool = false, hasText = false, hasImage = false;
+    for (let i = items.length - 2; i >= 0; i--) {
+      const it = items[i];
+      if (it.k === "user") return { item: it, hasTool, hasText, hasImage, replaceable: !hasTool && !hasImage };
+      if (it.k === "tool") hasTool = true;
+      else if (it.k === "text" && it.text?.trim()) hasText = true;
+      else if (it.k === "image") hasImage = true;
+      else if (it.k === "summary") return null;
+      else if (it.k === "output" && (it.lines || []).some((l) => /^✻ Done at \d{1,2}:\d{2}\b/.test(plain(l).trim()))) return null;
+    }
+    return null;
+  }
+  function renderEditBar() {
+    const bar = $("#ledit", el);
+    bar.innerHTML = editing
+      ? `<span class="edit-tag">重新编辑</span><span class="edit-note">${editing.replaceable ? "改好后按 Enter 发送，将替换刚才已停止的消息" : "改好后按 Enter 重新发送"}</span><button type="button" class="queue-btn" data-edit-cancel>取消</button>`
+      : "";
+  }
+  function syncInterrupted() {
+    const hit = findInterruptedTurn();
+    if (editing && hit?.item !== editing.item) { editing = null; renderEditBar(); }
+    for (const node of log.querySelectorAll(".it-user.interrupted, .it-user.editing")) {
+      node.classList.remove("interrupted", "editing");
+    }
+    if (hit) {
+      const box = elements.get(hit.item)?.firstElementChild;
+      if (box) {
+        box.classList.add("interrupted");
+        if (editing?.item === hit.item) box.classList.add("editing");
+      }
+    }
+  }
+  function beginEdit(it, { confirmReplace = false, auto = false } = {}) {
+    if (!it || it.k !== "user" || !it.text) return false;
+    const hit = findInterruptedTurn();
+    const isInterrupted = hit?.item === it;
+    if (auto) {
+      if (!c.restore(it.text)) return false;
+    } else {
+      const replace = Boolean(c.input.value.trim()) && c.input.value !== it.text;
+      if (confirmReplace && replace && !confirm("输入框里已有内容，用这条消息替换它？")) return false;
+      if (!c.restore(it.text, { replace: true })) return false;
+    }
+    if (isInterrupted) {
+      editing = { item: it, text: it.text, replaceable: hit.replaceable };
+      renderEditBar();
+      syncInterrupted();
+    } else if (editing) {
+      editing = null;
+      renderEditBar();
+      syncInterrupted();
+    }
+    return true;
+  }
+  function maybeRestoreStopped() {
+    if (!pendingStopRestore) return;
+    pendingStopRestore = false;
+    if (Date.now() < keptFor) return;
+    const hit = findInterruptedTurn();
+    if (!hit || hit.hasTool || hit.hasText || hit.hasImage) return;
+    if (beginEdit(hit.item, { auto: true })) toast("已停止：消息已放回输入框，改好后按 Enter 重新发送");
+  }
+  $("#ledit", el).addEventListener("click", (e) => {
+    if (!e.target.closest("[data-edit-cancel]") || !editing) return;
+    const unchanged = c.input.value === editing.text;
+    editing = null;
+    renderEditBar();
+    syncInterrupted();
+    if (unchanged) c.clear();
+    c.input.focus();
+  });
+  c.input.addEventListener("input", () => {
+    if (editing && !c.input.value.trim()) {
+      editing = null;
+      renderEditBar();
+      syncInterrupted();
+    }
+  });
+  const itemOf = (node) => { for (const [it, n] of elements) if (n.contains(node)) return it; return null; };
+  log.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-edit-user], [data-copy-user]");
+    const it = b && itemOf(b);
+    if (!it || it.k !== "user") return;
+    if (b.dataset.copyUser !== undefined) { if (await writeClipboard(it.text)) toast("已复制"); else prompt("请手动复制", it.text); return; }
+    if (beginEdit(it, { confirmReplace: true })) toast("已放回输入框：改好后按 Enter 发送");
+  });
+  const stop = () => post("interrupt").catch(fail);
   function renderDialog(d) {
     const box = $("#ldialog", el);
     if (!d) { box.innerHTML = ""; dialogShown = null; return; }
@@ -375,8 +488,18 @@ export function liveView(peerId) {
     if (msg.t === "batch") {
       const stick = near();
       log.querySelector(".chat-empty")?.remove();
-      for (const ev of msg.events || []) { const it = applyEvent(state, ev); if (it) render(it); }
+      let interrupted = false;
+      for (const ev of msg.events || []) {
+        const it = applyEvent(state, ev);
+        if (it) render(it);
+        if (ev.t === "output" && (ev.lines || []).some((l) => /Interrupted by user/.test(plain(l)))) interrupted = true;
+      }
       layout(stick);
+      syncInterrupted();
+      if (interrupted && Date.now() >= keptFor && !status.queue?.length) {
+        pendingStopRestore = true;
+        if (!(status.turn ?? status.busy)) maybeRestoreStopped();
+      }
       if (stick) scroller.scrollTop = scroller.scrollHeight;
     }
   }

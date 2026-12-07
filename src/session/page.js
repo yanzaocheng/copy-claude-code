@@ -11,7 +11,7 @@ import { CONFIG_DIR } from '../config.js';
 import { webModelChoices, effortChoices } from '../ui/commands.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
 import { formatClock } from '../providers/ratelimit.js';
-import { estimateTokens } from '../core/agent.js';
+import { estimateTokens, INTERRUPT_MESSAGE } from '../core/agent.js';
 import { imageSize } from '../utils/images.js';
 import { machineName } from '../remote/peers.js';
 import { RelayClient, onlineEnabled, newSessionId } from '../remote/relay.js';
@@ -270,12 +270,47 @@ export const remoteMethods = {
     return {};
   },
 
+  // Drop a turn that was stopped before any tool ran (a typo seen too late, then Esc / 停止, and the user edited and
+  // sent it again): the typo and "[Request interrupted by user]" leave the conversation cleanly, and the page resyncs
+  // before the corrected message joins it. Refused (returns false) if tools ran, files changed, or images/task reports
+  // were part of that message.
+  rewindInterruptedTurn() {
+    const msgs = this.agent?.messages || [];
+    if (!msgs.length) return false;
+    const blocksOf = (m) => (typeof m?.content === 'string' ? [{ type: 'text', text: m.content }] : (Array.isArray(m?.content) ? m.content : []));
+    const lastBlocks = blocksOf(msgs[msgs.length - 1]);
+    if (msgs[msgs.length - 1].role !== 'user' || !lastBlocks.length || !lastBlocks.every((b) => b.type === 'text' && b.text === INTERRUPT_MESSAGE)) return false;
+    let idx = msgs.length - 2;
+    if (idx >= 0 && msgs[idx].role === 'assistant') {
+      if (blocksOf(msgs[idx]).some((b) => b.type === 'tool_use')) return false;
+      idx--;
+    }
+    if (idx < 0 || msgs[idx].role !== 'user') return false;
+    const userBlocks = blocksOf(msgs[idx]);
+    if (userBlocks.some((b) => b.type === 'tool_result' || b.type === 'image' || (b.type === 'text' && String(b.text || '').startsWith('<task-notification>')))) return false;
+    const firstText = userBlocks.find((b) => b.type === 'text')?.text || '';
+    if (!firstText || firstText.startsWith('<system-reminder>') || firstText.startsWith('This session is being continued')) return false;
+    const entry = this.runtime?.checkpoints?.list?.()[0];
+    if (entry && entry.messageIndex >= idx) {
+      if (!entry.conversationValid || entry.files.length > 0 || entry.messageIndex !== idx) return false;
+    }
+    const before = msgs.slice(0, idx);
+    this.agent.replaceMessages(before);
+    if (!before.length) { this.agent.lastContextTokens = 0; this.firstPrompt = null; }
+    this.agent.tokensSinceUsage = 0;
+    if (this.agent.userTurns > 0) this.agent.userTurns--;
+    if (entry && entry.messageIndex === idx) this.runtime.checkpoints.discardFrom(entry.id);
+    this.emit('conversation', { reason: 'rewind', quiet: true });
+    return true;
+  },
+
   // A message from the page: as if typed in the input box and sent (a turn, queued while one runs; /commands, !,
   // #, @session), its images as if pasted there. Images alone go as their placeholders, which is what the input box
   // sends for them.
   // `now` (立即发送, Ctrl+Enter): while a turn runs, the message does not wait for it to end: the turn stops, and the
   // message goes as the next one with whatever else waited.
-  remoteSend(text, images, { now = false } = {}) {
+  // `replaceInterrupted` (重新编辑): when idle after an interrupted turn with no tool calls, replace that stopped turn.
+  remoteSend(text, images, { now = false, replaceInterrupted = false } = {}) {
     const pictures = remoteImages(images);
     let value = String(text ?? '').replace(/\r\n/g, '\n');
     if (!value.trim() && pictures.length) value = pictures.map((_, i) => `[Image #${i + 1}]`).join(' ');
@@ -288,11 +323,12 @@ export const remoteMethods = {
     if (this.isTurnRunning() && value.trim().startsWith('/') && !this.modelSwitchAtPause(value.trim())) throw new Error('Commands wait until the current task is done (or stopped).');
     if (this.dialogs.length && !this.isTurnRunning()) throw new Error('A question is open: answer it first.');
     const queued = this.isTurnRunning();
+    const replaced = !queued && replaceInterrupted ? this.rewindInterruptedTurn() : false;
     const waiting = this.queue.length;
     this.onSubmit(value, value, pictures);
     if (queued && now && this.queue.length > waiting) { this.remoteInterrupt(); return { queued: false, now: true }; }
     this.changed();
-    return { queued };
+    return { queued, ...(replaced ? { replaced: true } : {}) };
   },
 
   // The page's buttons on a message waiting in the queue (`index`, `text` as the status showed it, so that a queue
@@ -419,7 +455,7 @@ export const remoteMethods = {
   // A command of the local web console's live view: the same ones the gateway's page sends (see remote.js).
   pageCommand(type, body = {}) {
     const handlers = {
-      send: (b) => this.remoteSend(b.text, b.images, { now: b.now === true }),
+      send: (b) => this.remoteSend(b.text, b.images, { now: b.now === true, replaceInterrupted: b.replaceInterrupted === true }),
       interrupt: () => this.remoteInterrupt(),
       queue: (b) => this.remoteQueue(b),
       dialog: (b) => this.answerDialog(b),

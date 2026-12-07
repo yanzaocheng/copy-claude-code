@@ -15,9 +15,10 @@ const trimBlank = (lines) => {
   return out;
 };
 
-// One transcript item as HTML. opts: {image(n): url, full: Map id -> text, canExpand, cwd: the session's directory}
+// One transcript item as HTML. opts: {image(n): url, full: Map id -> text, canExpand, cwd: the session's directory,
+// canEdit: the user's messages offer 编辑 (back to the message box) and 复制}
 export function itemHtml(item, opts = {}) {
-  if (item.k === "user") return `<div class="it it-user"><div class="bubble">${userText(item.text)}</div></div>`;
+  if (item.k === "user") return `<div class="it it-user"><div class="bubble">${userText(item.text)}</div>${opts.canEdit ? `<div class="user-acts"><button type="button" class="tm-act" data-copy-user title="复制" aria-label="复制消息">${COPY}</button><button type="button" class="tm-act user-edit-btn" data-edit-user title="编辑：放回输入框，改好再发" aria-label="编辑消息">${EDIT}<span class="user-edit-label">重新编辑</span></button></div>` : ""}</div>`;
   if (item.k === "image") return `<div class="it it-image">${opts.image ? `<img src="${opts.image(item.n)}" alt="图片" loading="lazy" data-zoom>` : "[图片]"}</div>`;
   // (the pictures it names once it is written: not loaded again at every piece of a streamed answer)
   if (item.k === "text") return `<div class="it it-text"><span class="mark">⏺</span><div class="md">${md(item.text, { images: !item.open, cwd: opts.cwd })}</div></div>`;
@@ -68,6 +69,7 @@ function turnMeta(text) {
 const COPY = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>';
 const COPIED = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const BRANCH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="5.5" r="2.2"/><circle cx="18" cy="18.5" r="2.2"/><path d="M8 11 16 6.6M8 13l8 4.4"/></svg>';
+const EDIT = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
 
 // 在新对话中分支 under an answer: a new conversation with this one up to there (data.js forkSession), run by the console
 // and opened. The answer is told by its done line, and which of the lines that read the same it is, from the last.
