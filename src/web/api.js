@@ -32,7 +32,7 @@ import { RelayClient } from '../remote/relay.js';
 import { hostPairing, joinPairing, parseCode } from '../remote/pairing.js';
 import { machineName } from '../remote/peers.js';
 import {
-  listAllSessions, sessionDetail, sessionImage, sessionToolOutput, sessionMarkdown, renameSession, trashSession, listTrash, restoreSession,
+  listAllSessions, invalidateSessionsCache, sessionDetail, sessionImage, sessionToolOutput, sessionMarkdown, renameSession, trashSession, listTrash, restoreSession,
   purgeTrash, runningSessions, findPeerById, peerRequest, usageReport, dirSize, projectsRoot, httpError, builtinTools, searchSessionContent, forkSession,
 } from './data.js';
 import { listDir, listDirs, statFile, readFile, writeFile, createEntry, renameEntry, trashEntry, rawFile, findFiles } from './files.js';
@@ -51,10 +51,10 @@ const home = os.homedir();
 
 // The directories the conversations ran in (their projects), with their state directory: what the memory and
 // extension pages list, and where their files may be edited.
-function knownProjects() {
+async function knownProjects() {
   const byCwd = new Map();
   const keyOf = (cwd) => (isWin ? path.resolve(cwd).toLowerCase() : path.resolve(cwd));
-  for (const s of listAllSessions()) {
+  for (const s of await listAllSessions()) {
     if (!s.cwd) continue;
     const key = keyOf(s.cwd);
     const p = byCwd.get(key);
@@ -157,7 +157,7 @@ async function openProject(body) {
   if (!isWin) throw httpError(409, '当前主机不支持这个操作');
   if (target !== 'explorer' && target !== 'vscode') throw httpError(400, '不支持这个打开方式');
   if (!windowsDrivePath(cwd)) throw httpError(400, '项目必须是 Windows 本地目录');
-  const known = knownProjects().some((p) => same(p.cwd, cwd)) || (await runningSessions()).some((s) => {
+  const known = (await knownProjects()).some((p) => same(p.cwd, cwd)) || (await runningSessions()).some((s) => {
     const dir = s.status?.cwd || s.cwd;
     return dir && same(dir, cwd);
   });
@@ -199,7 +199,7 @@ async function projectDirectories(cwd) {
     // (looked at together and not waited for long: a network drive that is gone answers after many seconds)
     const present = async (list, of = (x) => x) => { const there = await Promise.all(list.map((x) => folderThereSoon(of(x)))); return list.filter((x, i) => there[i]); };
     const drives = isWin ? (await present([...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => `${l}:\\`))).map((p) => ({ name: p.slice(0, 2), path: p, kind: 'drive' })) : [{ name: '/', path: '/', kind: 'drive' }];
-    const recent = (await present(knownProjects().slice(0, 24), (p) => p.cwd)).slice(0, 8).map((p) => ({ name: path.basename(p.cwd) || p.cwd, path: p.cwd, kind: 'project' }));
+    const recent = (await present((await knownProjects()).slice(0, 24), (p) => p.cwd)).slice(0, 8).map((p) => ({ name: path.basename(p.cwd) || p.cwd, path: p.cwd, kind: 'project' }));
     return { cwd: null, places, drives, recent, start: recent[0] ? path.dirname(recent[0].path) : home };
   }
   if (!path.isAbsolute(cwd) || (isWin && !windowsDrivePath(cwd))) throw httpError(400, '不是本机目录');
@@ -253,14 +253,14 @@ const inside = (file, dir) => {
 
 // Whether the console may read and write `file`: instructions, memory, settings and extensions, of the user and of
 // the known projects. Never the keys (gateway.json, providers.json), the conversations or anything else.
-function editable(file) {
+async function editable(file) {
   const f = path.resolve(file);
   const ext = path.extname(f).toLowerCase();
   const extDirs = (root) => ['skills', 'agents', 'prompts'].some((d) => inside(f, path.join(root, d))) && ext === '.md';
   if (same(f, path.join(CONFIG_DIR, 'CLAUDE.md')) || same(f, path.join(CONFIG_DIR, 'settings.json')) || same(f, path.join(CONFIG_DIR, 'system-prompt.md'))) return true;
   if (extDirs(CONFIG_DIR)) return true;
   if (inside(f, projectsRoot()) && ext === '.md' && path.basename(path.dirname(f)) === 'memory' && same(path.dirname(path.dirname(path.dirname(f))), projectsRoot())) return true;
-  for (const p of knownProjects()) {
+  for (const p of await knownProjects()) {
     const cwd = p.cwd;
     if (!inside(f, cwd)) continue;
     const names = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', path.join('.claude', 'CLAUDE.md'), path.join('.claude-pro', 'settings.json'), path.join('.claude-pro', 'settings.local.json'), path.join('.claude-pro', 'system-prompt.md'), path.join('.claude-pro', 'system-prompt.local.md')];
@@ -270,10 +270,10 @@ function editable(file) {
   return false;
 }
 
-function checkedPath(p) {
+async function checkedPath(p) {
   if (typeof p !== 'string' || !p.trim()) throw httpError(400, 'path is required');
   const file = path.resolve(p);
-  if (!editable(file)) throw httpError(403, '这个文件不能在控制台里打开');
+  if (!(await editable(file))) throw httpError(403, '这个文件不能在控制台里打开');
   return file;
 }
 
@@ -289,8 +289,7 @@ function readFileInfo(file) {
 async function overview() {
   const config = loadConfig({ cwd: home });
   const login = gatewayLogin(config.gatewayUrl);
-  const running = await runningSessions();
-  const sessions = listAllSessions();
+  const [running, sessions, storage] = await Promise.all([runningSessions(), listAllSessions(), dirSize(projectsRoot())]);
   let account = null;
   let accountError = null;
   if (login) {
@@ -307,7 +306,7 @@ async function overview() {
     busy: running.filter((r) => r.status?.turn).length,
     sessions: sessions.length,
     projects: new Set(sessions.map((s) => s.dir)).size,
-    storage: dirSize(projectsRoot()),
+    storage,
   };
 }
 
@@ -688,8 +687,8 @@ async function modelChoices() {
 
 // ---------------------------------------------------------------- memory and extensions
 
-function memoryView() {
-  const projects = knownProjects().map((p) => {
+async function memoryView() {
+  const projects = (await knownProjects()).map((p) => {
     const memDir = path.join(projectsRoot(), p.dir, 'memory');
     let files = [];
     try { files = fs.readdirSync(memDir).filter((f) => f.endsWith('.md')).map((f) => ({ name: f, path: path.join(memDir, f), size: fs.statSync(path.join(memDir, f)).size })); } catch { /* none */ }
@@ -878,8 +877,8 @@ function sessionOperation(id, kind, work) {
   return promise;
 }
 
-function openSession(dir, id, { terminal = false } = {}) {
-  const session = listAllSessions().find((s) => s.dir === dir && s.id === id);
+async function openSession(dir, id, { terminal = false } = {}) {
+  const session = (await listAllSessions()).find((s) => s.dir === dir && s.id === id);
   if (!session) throw httpError(404, '会话不存在');
   return sessionOperation(id, terminal ? 'terminal' : 'open', async () => {
     if (host?.recovering || host?.restarting) throw httpError(409, '控制台正在恢复会话，请稍后再试');
@@ -964,6 +963,86 @@ const running = async () => {
   return new Map(list.filter((r) => r.status?.sessionId).map((r) => [r.status.sessionId, r]));
 };
 
+async function workspacePayload({ fresh = false } = {}) {
+  const [live, list] = await Promise.all([runningSessions(), listAllSessions({ fresh })]);
+  const peersById = new Map(live.filter((r) => r.status?.sessionId).map((r) => [r.status.sessionId, r.peerId]));
+  return {
+    sessions: list.map(({ file, ...s }) => ({ ...s, running: peersById.get(s.id) ?? null })),
+    live,
+    projectOpen: { explorer: isWin, vscode: vscodeAvailable() },
+    workspaces: addedWorkspaces().filter((w) => folderThere(w.cwd)),
+  };
+}
+
+// Global sidebar SSE hub (/api/workspace/events): replaces every open browser tab polling /api/sessions every 5s.
+// One shared async check broadcasts only when the serialized payload changes, and stops completely when no tab listens.
+const wsClients = new Set();
+let wsLastJson = '';
+let wsPollTimer = null;
+let wsPingTimer = null;
+let wsNotifyTimer = null;
+let wsSending = false;
+
+async function broadcastWorkspace({ fresh = false, force = false } = {}) {
+  if (!wsClients.size || wsSending) return;
+  wsSending = true;
+  try {
+    const json = JSON.stringify(await workspacePayload({ fresh }));
+    if (!force && json === wsLastJson) return;
+    wsLastJson = json;
+    const frame = `event: workspace\ndata: ${json}\n\n`;
+    for (const res of [...wsClients]) {
+      try { if (!res.destroyed && !res.writableEnded) res.write(frame); } catch { wsClients.delete(res); }
+    }
+  } catch { /* next tick */ } finally { wsSending = false; }
+}
+
+export function notifyWorkspace({ invalidate = false } = {}) {
+  if (invalidate) invalidateSessionsCache();
+  if (!wsClients.size) return;
+  if (wsNotifyTimer) return;
+  wsNotifyTimer = setTimeout(() => {
+    wsNotifyTimer = null;
+    broadcastWorkspace({ fresh: invalidate });
+  }, 200);
+  wsNotifyTimer.unref?.();
+}
+
+export function subscribeWorkspace(res, { opened = () => {}, closed = () => {} } = {}) {
+  res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+  res.write('retry: 3000\n\n');
+  wsClients.add(res);
+  opened();
+  if (!wsPollTimer) {
+    wsPollTimer = setInterval(() => broadcastWorkspace(), 4000);
+    wsPollTimer.unref?.();
+  }
+  if (!wsPingTimer) {
+    wsPingTimer = setInterval(() => {
+      for (const c of [...wsClients]) {
+        try { if (!c.destroyed && !c.writableEnded) c.write(': ping\n\n'); } catch { wsClients.delete(c); }
+      }
+    }, 25_000);
+    wsPingTimer.unref?.();
+  }
+  res.once('close', () => {
+    wsClients.delete(res);
+    closed();
+    if (!wsClients.size) {
+      clearInterval(wsPollTimer); wsPollTimer = null;
+      clearInterval(wsPingTimer); wsPingTimer = null;
+      clearTimeout(wsNotifyTimer); wsNotifyTimer = null;
+      wsLastJson = '';
+    }
+  });
+  workspacePayload().then((payload) => {
+    if (res.destroyed || res.writableEnded) return;
+    const json = JSON.stringify(payload);
+    wsLastJson = json;
+    res.write(`event: workspace\ndata: ${json}\n\n`);
+  }).catch(() => {});
+}
+
 export const routes = [
   ['GET', /^\/api\/overview$/, () => overview()],
   ['GET', /^\/api\/update$/, (req, m, body, url) => webUpdateStatus({ fresh: url.searchParams.get('check') === '1' })],
@@ -978,24 +1057,17 @@ export const routes = [
   ['POST', /^\/api\/sessions\/fork$/, async (req, m, body) => {
     const id = typeof body?.id === 'string' && /^[\w-]{8,80}$/.test(body.id) ? body.id : '';
     if (!id) throw httpError(400, '无效的会话');
-    const fork = forkSession(id, { turn: body.turn, nth: body.nth });
+    const fork = await forkSession(id, { turn: body.turn, nth: body.nth });
     const cwd = fs.existsSync(fork.cwd) ? fork.cwd : home;
-    return { ...(await launchSession(cwd, { resumeFile: fork.file, resumeId: fork.id })), sessionId: fork.id, dir: fork.dir };
+    const res = { ...(await launchSession(cwd, { resumeFile: fork.file, resumeId: fork.id })), sessionId: fork.id, dir: fork.dir };
+    notifyWorkspace({ invalidate: true });
+    return res;
   }],
   // the sidebar's search, in what the conversations say (data.js searchSessionContent)
   ['GET', /^\/api\/sessions\/search$/, (req, m, b, url) => searchSessionContent(url.searchParams.get('q'))],
-  ['GET', /^\/api\/sessions$/, async () => {
-    const live = await runningSessions();
-    const peersById = new Map(live.filter((r) => r.status?.sessionId).map((r) => [r.status.sessionId, r.peerId]));
-    return {
-      sessions: listAllSessions().map(({ file, ...s }) => ({ ...s, running: peersById.get(s.id) ?? null })),
-      live,
-      projectOpen: { explorer: isWin, vscode: vscodeAvailable() },
-      workspaces: addedWorkspaces().filter((w) => folderThere(w.cwd)),
-    };
-  }],
-  ['POST', /^\/api\/workspaces$/, (req, m, body) => addWorkspace(body)],
-  ['POST', /^\/api\/workspaces\/remove$/, (req, m, body) => removeWorkspace(body)],
+  ['GET', /^\/api\/sessions$/, () => workspacePayload()],
+  ['POST', /^\/api\/workspaces$/, (req, m, body) => { const r = addWorkspace(body); notifyWorkspace({ invalidate: true }); return r; }],
+  ['POST', /^\/api\/workspaces\/remove$/, (req, m, body) => { const r = removeWorkspace(body); notifyWorkspace({ invalidate: true }); return r; }],
   // 删除工作区: out of the sidebar, and its conversations (archived ones too) to the trash, kept 7 days. The page has
   // put away those the console ran; one still running (in a terminal) is left as it is and said. With `files`, the
   // folder itself goes too, to the system's recycle bin (deleteWorkspaceFolder): checked before anything is done.
@@ -1004,7 +1076,7 @@ export const routes = [
     if (!cwd || !path.isAbsolute(cwd)) throw httpError(400, '无效的目录');
     if (host?.recovering || host?.restarting) throw httpError(409, '控制台正在恢复会话，请稍后再试');
     const live = await running();
-    const mine = listAllSessions().filter((s) => s.cwd && same(s.cwd, cwd));
+    const mine = (await listAllSessions({ fresh: true })).filter((s) => s.cwd && same(s.cwd, cwd));
     const busy = (s) => live.has(s.id) || sessionOpenIn(s.id) || pendingSessions.has(s.id);
     if (body.files) {
       folderDeletable(cwd);
@@ -1020,6 +1092,7 @@ export const routes = [
     saveWorkspaces(addedWorkspaces().filter((w) => !same(w.cwd, cwd)));
     let folder = null;
     if (body.files) folder = await deleteWorkspaceFolder(cwd);
+    notifyWorkspace({ invalidate: true });
     return { trashed, kept, folder };
   }],
   ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)$/, async (req, [dir, id]) => {
@@ -1036,29 +1109,38 @@ export const routes = [
   ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/export$/, (req, [dir, id]) => ({ raw: { type: 'text/markdown; charset=utf-8', data: sessionMarkdown(dir, id), name: `claude-pro-${id.slice(0, 8)}.md` } })],
   ['POST', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/rename$/, async (req, [dir, id], body) => {
     if ((await running()).has(id) || sessionOpenIn(id)) throw httpError(409, '会话正在运行：请在它的终端里用 /rename，或在「运行中」里给它发 /rename');
-    return { name: renameSession(dir, id, body?.name) };
+    const name = renameSession(dir, id, body?.name);
+    notifyWorkspace({ invalidate: true });
+    return { name };
   }],
-  ['POST', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/open$/, (req, [dir, id], body) => openSession(dir, id, { terminal: body?.terminal === true || body?.background === false })],
+  ['POST', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/open$/, async (req, [dir, id], body) => {
+    const r = await openSession(dir, id, { terminal: body?.terminal === true || body?.background === false });
+    notifyWorkspace();
+    return r;
+  }],
   ['DELETE', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)$/, (req, [dir, id]) => sessionOperation(id, 'delete', async () => {
     if (host?.recovering || host?.restarting) throw httpError(409, '控制台正在恢复会话，请稍后再试');
     if ((await running()).has(id) || sessionOpenIn(id)) throw httpError(409, '会话正在运行，请先关闭它再删除');
-    return trashSession(dir, id);
+    const r = trashSession(dir, id);
+    notifyWorkspace({ invalidate: true });
+    return r;
   })],
   // 归档: put conversations away from the workspace (or back), several at once (a whole project)
   ['POST', /^\/api\/sessions\/archive$/, (req, m, body) => {
     const ids = Array.isArray(body?.ids) ? body.ids.filter((id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id)) : [];
     if (!ids.length) throw httpError(400, 'ids required');
     setArchived(ids, body?.archived !== false);
+    notifyWorkspace({ invalidate: true });
     return { ok: true, count: ids.length };
   }],
   ['GET', /^\/api\/trash$/, () => ({ items: listTrash() })],
-  ['POST', /^\/api\/trash\/([\w.-]+)\/restore$/, (req, [trashId]) => restoreSession(trashId)],
+  ['POST', /^\/api\/trash\/([\w.-]+)\/restore$/, (req, [trashId]) => { const r = restoreSession(trashId); notifyWorkspace({ invalidate: true }); return r; }],
   ['DELETE', /^\/api\/trash\/([\w.-]+)$/, (req, [trashId]) => ({ removed: purgeTrash({ trashId }) })],
   ['DELETE', /^\/api\/trash$/, () => ({ removed: purgeTrash({ all: true }) })],
 
   ['GET', /^\/api\/live$/, async () => ({ sessions: await runningSessions() })],
   ['GET', /^\/api\/live\/new\/options$/, (req, m, body, url) => newSessionOptions(url)],
-  ['POST', /^\/api\/live\/new$/, (req, m, body) => newSession(body)],
+  ['POST', /^\/api\/live\/new$/, async (req, m, body) => { const r = await newSession(body); notifyWorkspace({ invalidate: true }); return r; }],
   ['POST', /^\/api\/live\/([0-9a-f]{12})\/(send|interrupt|queue|prompt|dialog|options|suggest|list|output|end)$/, async (req, [peerId, type], body) => {
     if (host?.updating && type === 'send') throw httpError(409, '正在安装更新，请稍后再试');
     if (type === 'end' && ![...(host?.sessions || [])].some((s) => !s.exiting && s.peers?.id === peerId)) {
@@ -1068,6 +1150,7 @@ export const routes = [
     const r = await peerRequest(peer, 'POST', '/command', { type, body: body || {} }, { timeout: type === 'options' ? 20_000 : 10_000 });
     if (r.status === 404) throw httpError(409, '这个会话的 claude-pro 版本较旧，不支持网页操作');
     if (!r.body?.ok) throw httpError(409, r.body?.error || '会话没有执行这个操作');
+    if (type === 'end' || type === 'send' || type === 'interrupt') notifyWorkspace();
     return r.body;
   }],
 
@@ -1152,12 +1235,12 @@ export const routes = [
   ['DELETE', /^\/api\/gateway$/, () => { clearGatewayLogin(); return providersView(); }],
 
   ['GET', /^\/api\/memory$/, () => memoryView()],
-  ['GET', /^\/api\/projects$/, () => ({ projects: knownProjects() })],
+  ['GET', /^\/api\/projects$/, async () => ({ projects: await knownProjects() })],
   ['POST', /^\/api\/projects\/open$/, (req, m, body) => openProject(body)],
   ['GET', /^\/api\/projects\/directories$/, (req, m, body, url) => projectDirectories(url.searchParams.get('cwd'))],
-  ['GET', /^\/api\/file$/, (req, m, b, url) => readFileInfo(checkedPath(url.searchParams.get('path')))],
-  ['PUT', /^\/api\/file$/, (req, m, body) => {
-    const file = checkedPath(body?.path);
+  ['GET', /^\/api\/file$/, async (req, m, b, url) => readFileInfo(await checkedPath(url.searchParams.get('path')))],
+  ['PUT', /^\/api\/file$/, async (req, m, body) => {
+    const file = await checkedPath(body?.path);
     const text = String(body?.text ?? '');
     if (/\.json$/i.test(file) && text.trim()) {
       try { JSON.parse(text); } catch (e) { throw httpError(400, `不是有效的 JSON：${e.message}`); }
@@ -1167,8 +1250,8 @@ export const routes = [
     fs.writeFileSync(file, text);
     return readFileInfo(file);
   }],
-  ['DELETE', /^\/api\/file$/, (req, m, b, url) => {
-    const file = checkedPath(url.searchParams.get('path'));
+  ['DELETE', /^\/api\/file$/, async (req, m, b, url) => {
+    const file = await checkedPath(url.searchParams.get('path'));
     if (/settings(\.local)?\.json$/i.test(file)) throw httpError(400, '设置文件不能在这里删除');
     const trash = path.join(CONFIG_DIR, 'trash', 'files', `${Date.now()}__${path.basename(file)}`);
     fs.mkdirSync(path.dirname(trash), { recursive: true });
@@ -1181,11 +1264,11 @@ export const routes = [
   }],
 
   ['GET', /^\/api\/extensions$/, (req, m, b, url) => extensionsView(url.searchParams.get('project'))],
-  ['POST', /^\/api\/mcp$/, (req, m, body) => {
+  ['POST', /^\/api\/mcp$/, async (req, m, body) => {
     // add, replace or remove one MCP server in a settings file (user, or a project's .mcp.json)
     const name = String(body?.name || '').trim();
     if (!/^[\w.-]{1,60}$/.test(name)) throw httpError(400, '名字只能用字母、数字、_ . -');
-    const file = body?.scope === 'project' ? path.join(checkedProject(body.project), '.mcp.json') : settingsFiles(home).user;
+    const file = body?.scope === 'project' ? path.join(await checkedProject(body.project), '.mcp.json') : settingsFiles(home).user;
     updateSettingsFile(file, (json) => {
       json.mcpServers = json.mcpServers && typeof json.mcpServers === 'object' ? json.mcpServers : {};
       if (body.remove) delete json.mcpServers[name];
@@ -1235,7 +1318,7 @@ export const routes = [
   ['DELETE', /^\/api\/terminals\/([0-9a-f]{12})$/, (req, [id]) => closeTerminal(id)],
 ];
 
-function checkedProject(project) {
-  if (!project || !knownProjects().some((p) => same(p.cwd, project)) || !fs.existsSync(project)) throw httpError(400, '请选择一个已知的项目');
+async function checkedProject(project) {
+  if (!project || !(await knownProjects()).some((p) => same(p.cwd, project)) || !fs.existsSync(project)) throw httpError(400, '请选择一个已知的项目');
   return path.resolve(project);
 }

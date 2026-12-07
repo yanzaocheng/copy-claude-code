@@ -9,9 +9,9 @@ const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-test-api-proj-'));
 process.env.CLAUDE_PRO_CONFIG_DIR = cfgDir;
 process.env.CLAUDE_PRO_ONLINE = '0';
 
-const { routes, useHost } = await import('../src/web/api.js');
+const { routes, useHost, subscribeWorkspace, notifyWorkspace } = await import('../src/web/api.js');
 const { SessionStore } = await import('../src/core/session.js');
-const { listAllSessions, dirSize, usageReport } = await import('../src/web/data.js');
+const { listAllSessions, invalidateSessionsCache, dirSize, usageReport } = await import('../src/web/data.js');
 
 async function callRoute(method, urlStr, body = null) {
   const url = new URL(urlStr);
@@ -91,6 +91,7 @@ describe('web API security boundaries & prompt CRUD', () => {
     store.message({ role: 'user', content: [{ type: 'text', text: 'hello test' }] });
     store.setCost(0.12);
 
+    invalidateSessionsCache();
     const sessions = await listAllSessions();
     assert.ok(sessions.some((s) => s.id === store.id && s.firstPrompt === 'hello test'));
     const bytes = await dirSize(path.join(cfgDir, 'projects'));
@@ -98,5 +99,23 @@ describe('web API security boundaries & prompt CRUD', () => {
     const report = await usageReport({ days: 7 });
     assert.equal(report.days.length, 7);
     assert.ok(report.totalSessionCost >= 0.12);
+  });
+
+  it('pushes workspace snapshots over SSE and cleans up on disconnect', async () => {
+    const chunks = [];
+    let closedCount = 0;
+    const listeners = new Map();
+    const fakeRes = {
+      destroyed: false,
+      writableEnded: false,
+      writeHead() {},
+      write(chunk) { chunks.push(chunk); },
+      once(ev, fn) { listeners.set(ev, fn); },
+    };
+    subscribeWorkspace(fakeRes, { closed: () => { closedCount++; } });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(chunks.some((c) => c.includes('event: workspace')));
+    listeners.get('close')?.();
+    assert.equal(closedCount, 1);
   });
 });

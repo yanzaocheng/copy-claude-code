@@ -32,7 +32,7 @@ const DIR = /^[\w.-]{1,250}$/;
 // `state` is where the reading stopped ({ino, offset, count, firstPrompt, meta, lastAt}), good for as long as the
 // file is the same one (a compaction writes a new file) and has not shrunk.
 const META_KEPT = ['cwd', 'created', 'name', 'topic', 'cost', 'firstPrompt'];
-function summarize(file, st = fs.statSync(file), prev = null) {
+function parseSummaryBuffer(buf, st, prev) {
   const same = `${st.ino}:${Math.round(st.birthtimeMs)}`; // (the file itself: a compacted one is a new file)
   const go = prev && prev.ino === same && prev.offset > 0 && prev.offset <= st.size;
   let count = go ? prev.count : 0;
@@ -40,13 +40,6 @@ function summarize(file, st = fs.statSync(file), prev = null) {
   let meta = go ? { ...prev.meta } : {};
   let lastAt = go ? prev.lastAt : 0;
   let offset = go ? prev.offset : 0;
-  let buf;
-  if (!offset) buf = fs.readFileSync(file);
-  else {
-    buf = Buffer.alloc(Math.max(0, st.size - offset));
-    const fd = fs.openSync(file, 'r');
-    try { buf = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, offset)); } finally { fs.closeSync(fd); }
-  }
   // whole lines only: one being written is read the next time
   const whole = buf.lastIndexOf(10) + 1;
   const text = buf.toString('utf8', 0, whole);
@@ -94,21 +87,69 @@ function summarize(file, st = fs.statSync(file), prev = null) {
   };
 }
 
+function summarize(file, st = fs.statSync(file), prev = null) {
+  const same = `${st.ino}:${Math.round(st.birthtimeMs)}`;
+  const go = prev && prev.ino === same && prev.offset > 0 && prev.offset <= st.size;
+  const offset = go ? prev.offset : 0;
+  let buf;
+  if (!offset) buf = fs.readFileSync(file);
+  else {
+    buf = Buffer.alloc(Math.max(0, st.size - offset));
+    const fd = fs.openSync(file, 'r');
+    try { buf = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, offset)); } finally { fs.closeSync(fd); }
+  }
+  return parseSummaryBuffer(buf, st, prev);
+}
+
+async function summarizeAsync(file, st, prev = null) {
+  const same = `${st.ino}:${Math.round(st.birthtimeMs)}`;
+  const go = prev && prev.ino === same && prev.offset > 0 && prev.offset <= st.size;
+  const offset = go ? prev.offset : 0;
+  let buf;
+  if (!offset) buf = await fs.promises.readFile(file);
+  else {
+    const len = Math.max(0, st.size - offset);
+    buf = Buffer.alloc(len);
+    const fh = await fs.promises.open(file, 'r');
+    try {
+      const r = await fh.read(buf, 0, len, offset);
+      buf = buf.subarray(0, r.bytesRead);
+    } finally { await fh.close(); }
+  }
+  return parseSummaryBuffer(buf, st, prev);
+}
+
 const cacheFile = () => path.join(CONFIG_DIR, 'cache', 'web-sessions.json');
 let summaries = null; // file -> {mtime, size, data}
+let summariesReading = null;
 
-function readSummaries() {
+async function readSummaries() {
   if (summaries) return summaries;
-  try { summaries = new Map(Object.entries(JSON.parse(fs.readFileSync(cacheFile(), 'utf8')))); } catch { summaries = new Map(); }
-  return summaries;
+  return summariesReading ||= (async () => {
+    try {
+      const raw = await fs.promises.readFile(cacheFile(), 'utf8');
+      summaries = new Map(Object.entries(JSON.parse(raw)));
+    } catch { summaries = new Map(); }
+    return summaries;
+  })().finally(() => { summariesReading = null; });
 }
 
 // (written a while after a change, not at every look of the page at a session that is working)
 let saving = null;
 function saveSummaries() {
-  saving ??= setTimeout(() => {
+  saving ??= setTimeout(async () => {
     saving = null;
-    try { writeJson(cacheFile(), Object.fromEntries(summaries)); } catch { /* read again next time */ }
+    if (!summaries) return;
+    const file = cacheFile();
+    const tmp = `${file}.${process.pid}.tmp`;
+    try {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(tmp, JSON.stringify(Object.fromEntries(summaries)));
+      try { await fs.promises.rename(tmp, file); } catch {
+        await fs.promises.writeFile(file, JSON.stringify(Object.fromEntries(summaries)));
+        await fs.promises.rm(tmp, { force: true }).catch(() => {});
+      }
+    } catch { /* read again next time */ }
   }, 15_000);
   saving.unref?.();
 }
@@ -126,44 +167,78 @@ function loadSession(file) {
   return loaded;
 }
 
+const SESSIONS_TTL_MS = 3000;
+let sessionsMemo = null; // {at, list}
+let sessionsInflight = null;
+let dirSizeMemo = new Map(); // dir -> {at, bytes}
+
+export function invalidateSessionsCache() {
+  sessionsMemo = null;
+  sessionsInflight = null;
+  dirSizeMemo.clear();
+}
+
+async function runPool(items, concurrency, worker) {
+  let i = 0;
+  const run = async () => {
+    while (i < items.length) {
+      const item = items[i++];
+      await worker(item);
+    }
+  };
+  const n = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: n }, run));
+}
+
 // Every conversation of every project, newest first: {id, dir, file, cwd, title, name, topic, firstPrompt, count,
-// size, mtime, created, cost}.
-export function listAllSessions() {
-  const cache = readSummaries();
-  const seen = new Set();
-  let changed = false;
-  const out = [];
-  let dirs = [];
-  try { dirs = fs.readdirSync(projectsRoot(), { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
-  for (const d of dirs) {
-    const dir = path.join(projectsRoot(), d.name);
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
-    for (const f of files) {
-      const file = path.join(dir, f);
+// size, mtime, created, cost}. Async with bounded concurrency, single-flight dedup and a short TTL cache so the shared
+// console event loop stays responsive while sessions stream.
+export async function listAllSessions({ fresh = false } = {}) {
+  if (!fresh && sessionsMemo && Date.now() - sessionsMemo.at < SESSIONS_TTL_MS) return sessionsMemo.list;
+  if (!fresh && sessionsInflight) return sessionsInflight;
+  let tracked;
+  const work = (async () => {
+    const cache = await readSummaries();
+    const seen = new Set();
+    let changed = false;
+    const out = [];
+    let dirs = [];
+    try { dirs = (await fs.promises.readdir(projectsRoot(), { withFileTypes: true })).filter((d) => d.isDirectory()); } catch { return []; }
+    const candidates = [];
+    await runPool(dirs, 16, async (d) => {
+      const dir = path.join(projectsRoot(), d.name);
+      let files = [];
+      try { files = (await fs.promises.readdir(dir)).filter((f) => f.endsWith('.jsonl')); } catch { return; }
+      for (const f of files) candidates.push({ dirName: d.name, f, file: path.join(dir, f) });
+    });
+    await runPool(candidates, 16, async ({ dirName, f, file }) => {
       let st;
-      try { st = fs.statSync(file); } catch { continue; }
+      try { st = await fs.promises.stat(file); } catch { return; }
       seen.add(file);
       let e = cache.get(file);
       if (!e || e.mtime !== st.mtimeMs || e.size !== st.size) {
-        try { e = { mtime: st.mtimeMs, size: st.size, ...summarize(file, st, e?.state) }; } catch { continue; }
+        try { e = { mtime: st.mtimeMs, size: st.size, ...(await summarizeAsync(file, st, e?.state)) }; } catch { return; }
         cache.set(file, e);
         changed = true;
       }
-      if (!e.data.count) continue;
+      if (!e.data.count) return;
       const s = e.data;
       out.push({
-        id: f.slice(0, -6), dir: d.name, file, cwd: s.cwd, title: s.name || s.topic || s.firstPrompt || '(no prompt)',
+        id: f.slice(0, -6), dir: dirName, file, cwd: s.cwd, title: s.name || s.topic || s.firstPrompt || '(no prompt)',
         name: s.name, topic: s.topic, firstPrompt: s.firstPrompt, count: s.count, size: st.size, mtime: st.mtimeMs,
         created: s.created, cost: s.cost,
       });
-    }
-  }
-  for (const file of cache.keys()) if (!seen.has(file)) { cache.delete(file); changed = true; }
-  if (changed) saveSummaries();
-  const archived = archivedSessions();
-  for (const s of out) if (archived[s.id]) s.archived = archived[s.id].at || true;
-  return out.sort((a, b) => b.mtime - a.mtime);
+    });
+    for (const file of cache.keys()) if (!seen.has(file)) { cache.delete(file); changed = true; }
+    if (changed) saveSummaries();
+    const archived = archivedSessions();
+    for (const s of out) if (archived[s.id]) s.archived = archived[s.id].at || true;
+    out.sort((a, b) => b.mtime - a.mtime);
+    sessionsMemo = { at: Date.now(), list: out };
+    return out;
+  })();
+  if (!fresh) tracked = sessionsInflight = work.finally(() => { if (sessionsInflight === tracked) sessionsInflight = null; });
+  return work;
 }
 
 // ---------------------------------------------------------------- finding words in conversations
@@ -251,7 +326,7 @@ export async function searchSessionContent(query, { limit = 100 } = {}) {
   const until = Date.now() + SEARCH_BUDGET_MS;
   const hits = [];
   let more = false;
-  for (const s of listAllSessions()) {
+  for (const s of await listAllSessions()) {
     if (s.archived) continue;
     if (inFiles && !inFiles.has(path.resolve(s.file).toLowerCase())) continue;
     if (hits.length >= limit || Date.now() > until) { more = true; break; }
@@ -364,8 +439,8 @@ export function sessionMarkdown(dir, id) {
 // messages up to there (with their times), the done lines under them, and the system prompt it ran behind (so that
 // the branch goes on from the same prompt cache), named after it. `turn`: that done line as the page shows it
 // ("✻ Done at 17:37 · worked …"); `nth`: which of the lines that read the same, counted from the last (0).
-export function forkSession(id, { turn, nth = 0 } = {}) {
-  const s = listAllSessions().find((x) => x.id === id);
+export async function forkSession(id, { turn, nth = 0 } = {}) {
+  const s = (await listAllSessions()).find((x) => x.id === id);
   if (!s) throw httpError(404, '会话不存在');
   const loaded = SessionStore.load(s.file);
   const want = stripAnsi(String(turn || '')).trim();
@@ -381,6 +456,7 @@ export function forkSession(id, { turn, nth = 0 } = {}) {
   for (let i = 0; i < mark.after; i++) store.append({ type: 'message', message: loaded.messages[i], at: loaded.times[i] || Date.now() });
   store.setTurns(loaded.turns.filter((t) => t.after <= mark.after));
   if (store.lost) throw httpError(500, '分支没能写下来（磁盘满了？）');
+  invalidateSessionsCache();
   return { id: store.id, dir: path.basename(store.dir), file: store.file, cwd };
 }
 
@@ -388,6 +464,7 @@ export function renameSession(dir, id, name) {
   const file = sessionFile(dir, id);
   const clean = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   fs.appendFileSync(file, `${JSON.stringify({ type: 'meta', name: clean || null, at: Date.now() })}\n`);
+  invalidateSessionsCache();
   return clean;
 }
 
@@ -405,6 +482,7 @@ export function trashSession(dir, id) {
     try { fs.renameSync(trace, path.join(base, `trace${suffix}`)); } catch { /* none */ }
   }
   fs.writeFileSync(path.join(base, 'info.json'), JSON.stringify({ dir, id, cwd: info.cwd, title: info.name || info.topic || info.firstPrompt || '(no prompt)', count: info.count, deletedAt: stamp }));
+  invalidateSessionsCache();
   return { trashId: path.basename(base) };
 }
 
@@ -440,6 +518,7 @@ export function restoreSession(trashId) {
     try { fs.renameSync(from, path.join(dir, 'traces', `${info.id}${suffix}`)); } catch { /* left in the trash */ }
   }
   fs.rmSync(base, { recursive: true, force: true });
+  invalidateSessionsCache();
   return info;
 }
 
@@ -504,14 +583,14 @@ const localDay = (iso) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-function traceRows(file) {
+async function traceRowsAsync(file) {
   let st;
-  try { st = fs.statSync(file); } catch { return []; }
+  try { st = await fs.promises.stat(file); } catch { return []; }
   const kept = usageMemo.get(file);
   if (kept && kept.mtime === st.mtimeMs && kept.size === st.size) return kept.rows;
   const rows = [];
   let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  try { text = await fs.promises.readFile(file, 'utf8'); } catch { return []; }
   for (const line of text.split('\n')) {
     if (!line.includes('"type":"request_end"')) continue;
     let e;
@@ -527,7 +606,7 @@ function traceRows(file) {
 // Tokens and (where the model has a price here) cost by day (by hour too for today alone, `days` 1), model, project
 // and conversation, from every project's traces; and each conversation's own total (its meta), which covers what
 // the traces do not price.
-export function usageReport({ days = 30 } = {}) {
+export async function usageReport({ days = 30 } = {}) {
   const since = localDay(new Date(Date.now() - (days - 1) * 86_400_000).toISOString());
   const byDay = new Map();
   const byModel = new Map();
@@ -541,25 +620,27 @@ export function usageReport({ days = 30 } = {}) {
     if (r.cost == null) e.unpriced++; else e.cost += r.cost;
     map.set(key, e);
   };
-  const sessions = listAllSessions();
+  const sessions = await listAllSessions();
   const cwdOfDir = new Map(sessions.filter((s) => s.cwd).map((s) => [s.dir, s.cwd]));
   let dirs = [];
-  try { dirs = fs.readdirSync(projectsRoot(), { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { /* none */ }
-  for (const d of dirs) {
+  try { dirs = (await fs.promises.readdir(projectsRoot(), { withFileTypes: true })).filter((d) => d.isDirectory()); } catch { /* none */ }
+  const traceFiles = [];
+  await runPool(dirs, 16, async (d) => {
     const traces = path.join(projectsRoot(), d.name, 'traces');
     let files = [];
-    try { files = fs.readdirSync(traces).filter((f) => /\.jsonl(\.\d+)?$/.test(f)); } catch { continue; }
-    for (const f of files) {
-      for (const r of traceRows(path.join(traces, f))) {
-        if (r.day < since) continue;
-        add(byDay, r.day, r);
-        add(byModel, r.model, r);
-        add(byProject, cwdOfDir.get(d.name) || d.name, r);
-        if (r.session) add(bySession, r.session, r);
-        if (days === 1) add(byHour, r.hour, r);
-      }
+    try { files = (await fs.promises.readdir(traces)).filter((f) => /\.jsonl(\.\d+)?$/.test(f)); } catch { return; }
+    for (const f of files) traceFiles.push({ dirName: d.name, file: path.join(traces, f) });
+  });
+  await runPool(traceFiles, 12, async ({ dirName, file }) => {
+    for (const r of await traceRowsAsync(file)) {
+      if (r.day < since) continue;
+      add(byDay, r.day, r);
+      add(byModel, r.model, r);
+      add(byProject, cwdOfDir.get(dirName) || dirName, r);
+      if (r.session) add(bySession, r.session, r);
+      if (days === 1) add(byHour, r.hour, r);
     }
-  }
+  });
   const dayList = [];
   for (let i = days - 1; i >= 0; i--) {
     const key = localDay(new Date(Date.now() - i * 86_400_000).toISOString());
@@ -585,17 +666,29 @@ export function usageReport({ days = 30 } = {}) {
 
 // ---------------------------------------------------------------- disk
 
-export function dirSize(dir) {
+const DIR_SIZE_TTL_MS = 30_000;
+export async function dirSize(dir) {
+  const key = path.resolve(dir);
+  const kept = dirSizeMemo.get(key);
+  if (kept && Date.now() - kept.at < DIR_SIZE_TTL_MS) return kept.bytes;
   let total = 0;
-  const walk = (d) => {
-    let entries = [];
-    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else { try { total += fs.statSync(p).size; } catch { /* gone */ } }
-    }
-  };
-  walk(dir);
+  const queue = [key];
+  while (queue.length) {
+    const batch = queue.splice(0, 16);
+    await Promise.all(batch.map(async (d) => {
+      let entries = [];
+      try { entries = await fs.promises.readdir(d, { withFileTypes: true }); } catch { return; }
+      const files = [];
+      for (const e of entries) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) queue.push(p);
+        else files.push(p);
+      }
+      await runPool(files, 16, async (p) => {
+        try { total += (await fs.promises.stat(p)).size; } catch { /* gone */ }
+      });
+    }));
+  }
+  dirSizeMemo.set(key, { at: Date.now(), bytes: total });
   return total;
 }

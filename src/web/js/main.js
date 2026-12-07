@@ -4,7 +4,7 @@
 import { esc, main, api, toast, fail, $ } from "./util.js";
 import { modal } from "./dialogs.js";
 import { view, route } from "./router.js";
-import { loadWorkspace, wireSidebar } from "./workspace.js";
+import { loadWorkspace, watchWorkspace, workspaceLive, wireSidebar } from "./workspace.js";
 import { scheduleUpdateCheck, updateCardShowsReload } from "./update.js";
 import "./dock.js";
 
@@ -149,9 +149,13 @@ api("/api/ping").then((p) => {
   if (p.repo) { $("#repoLink").href = p.repo; $("#repoLink").classList.remove("hidden"); $("#repoSep").classList.remove("hidden"); }
   route();
   loadWorkspace();
+  watchWorkspace();
   scheduleUpdateCheck();
   noticeNoProvider();
 }).catch(() => {});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !workspaceLive) { watchWorkspace(); loadWorkspace(); }
+});
 // A first start (nothing connected, not even 7bit.fun): said at once, with the way to the page that adds one. Once a
 // browser session, and not on that page.
 function noticeNoProvider() {
@@ -173,9 +177,9 @@ function noticeNoProvider() {
     $("#goAddProvider", m.el).focus();
   }).catch(() => {});
 }
-// the sidebar follows the sessions (and keeps the server from stopping while the page is open)
+// keep server version/update status fresh every 30s; only fall back to polling the sidebar if SSE is disconnected
 setInterval(() => {
   const visible = document.visibilityState === "visible";
-  if (visible) loadWorkspace();
-  if (!visible || ++pingTick % 6 === 0) api("/api/ping").then((p) => { noteServerCode(p); notePending(p); }).catch(() => {}); // (every 30 s while looked at)
-}, 5000);
+  if (visible && !workspaceLive) loadWorkspace();
+  if (!visible || ++pingTick % 2 === 0) api("/api/ping").then((p) => { noteServerCode(p); notePending(p); }).catch(() => {});
+}, 15_000);

@@ -43,6 +43,19 @@ export const projectKey = (cwd) => shortPath(cwd || "").toLowerCase().replace(/\
 export const baseName = (cwd) => shortPath(cwd || "").replace(/\/+$/, "").split("/").pop() || cwd || "?";
 
 let workspaceLoad;
+let wsStream = null;
+export let workspaceLive = false;
+
+function applyWorkspace(s) {
+  ws.sessions = s.sessions || [];
+  ws.projectOpen = s.projectOpen || {};
+  ws.workspaces = Array.isArray(s.workspaces) ? s.workspaces : [];
+  if (s.live) ws.live = s.live;
+  ws.loaded = true;
+  if (!sidebarMenuOpen()) drawWorkspace();
+  drawAuthRequests();
+}
+
 export async function loadWorkspace({ afterPending = false } = {}) {
   if (workspaceLoad) {
     if (!afterPending) return workspaceLoad;
@@ -51,17 +64,30 @@ export async function loadWorkspace({ afterPending = false } = {}) {
   return workspaceLoad ||= (async () => {
     try {
       const s = await api("/api/sessions");
-      ws.sessions = s.sessions;
-      ws.projectOpen = s.projectOpen || {};
-      ws.workspaces = Array.isArray(s.workspaces) ? s.workspaces : [];
-      ws.live = s.live || (await api("/api/live")).sessions;
-      ws.loaded = true;
-      if (!sidebarMenuOpen()) drawWorkspace();
-      drawAuthRequests();
+      if (!s.live) s.live = (await api("/api/live")).sessions;
+      applyWorkspace(s);
     } catch (e) {
       if (!ws.loaded) $("#ws").innerHTML = `<div class="ws-empty">加载失败：${esc(e.message)}</div>`;
     }
   })().finally(() => { workspaceLoad = null; });
+}
+
+// Subscribe to the server's workspace SSE stream so the sidebar updates on change without 5s full polling.
+export function watchWorkspace() {
+  if (wsStream) return;
+  try {
+    const es = new EventSource("/api/workspace/events");
+    wsStream = es;
+    es.addEventListener("workspace", (e) => {
+      workspaceLive = true;
+      try { applyWorkspace(JSON.parse(e.data)); } catch { /* skip malformed */ }
+    });
+    es.onopen = () => { workspaceLive = true; };
+    es.onerror = () => {
+      workspaceLive = false;
+      if (es.readyState === EventSource.CLOSED) wsStream = null;
+    };
+  } catch { workspaceLive = false; }
 }
 
 const sidebarMenuOpen = () => $("#ws :is([data-session-menu], [data-pmenu])[aria-expanded=true]");

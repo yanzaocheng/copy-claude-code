@@ -126,7 +126,7 @@ async function serve() {
   // changed)
   const etags = Object.fromEntries(VENDOR.map((f) => [f, `"${crypto.createHash('sha1').update(pages[f]).digest('base64url').slice(0, 16)}"`]));
   const pty = await import('./pty.js');
-  const { routes, useHost } = await import('./api.js');
+  const { routes, useHost, subscribeWorkspace } = await import('./api.js');
   const data = await import('./data.js');
   const ra = await import('./remote-access.js');
   const { SessionHost } = await import('./host.js');
@@ -387,6 +387,10 @@ async function serve() {
       const termEvents = /^\/api\/terminals\/([0-9a-f]{12})\/events$/.exec(url.pathname);
       if (termEvents && req.method === 'GET') {
         return pty.pipeTerminalEvents(termEvents[1], res, { opened: () => { streams++; }, closed: () => { streams--; lastActivity = Date.now(); } });
+      }
+      // the sidebar's global event stream: pushes workspace/session changes instead of polling every 5s
+      if (url.pathname === '/api/workspace/events' && req.method === 'GET') {
+        return subscribeWorkspace(res, { opened: () => { streams++; }, closed: () => { streams--; lastActivity = Date.now(); } });
       }
 
       for (const [method, pattern, handler] of routes) {
