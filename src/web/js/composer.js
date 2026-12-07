@@ -81,10 +81,12 @@ const suggestNote = (d) => (d === "file" ? "文件" : d === "directory" ? "目�
   .replace(/^session · this computer · /, "会话 · 本机 · ").replace(/^session · /, "会话 · ").replace(/ · busy$/, " · 忙"));
 
 // A rounded box with the text, images (pasted, dropped or added with +), what goes left and right of the send button.
-// onSend(text, images) resolves when sent (the box is emptied) or throws (it is kept). `suggest(text, cursor)`: the
+// onSend(text, images, {now}) resolves when sent (the box is emptied) or throws (it is kept); `now`: sent with
+// Ctrl+Enter (立即发送: not queued behind the running task). `onSendNow()`: Ctrl+Enter with nothing typed (what waits in
+// the queue goes now). `suggest(text, cursor)`: the
 // completions of what is typed at the cursor, `@` (files, and sessions here and on the other computers) and
 // `/commands`, as the terminal's input box offers them ({items, from, to}); without it there are none.
-export function composer(box, { placeholder, onSend, left = "", right = "", dropZone = box, draftKey = "", suggest = null }) {
+export function composer(box, { placeholder, onSend, onSendNow = null, left = "", right = "", dropZone = box, draftKey = "", suggest = null }) {
   box.innerHTML = `<form class="composer"><div class="quotes hidden"></div><div class="thumbs hidden"></div><textarea rows="1" placeholder="${esc(placeholder)}"></textarea>
       <div class="composer-bar"><button type="button" class="icon-btn" data-add title="添加图片（也可以粘贴或拖进来）" aria-label="添加图片">${ICON.add}</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         <span class="composer-left">${left}</span><span class="grow"></span><span class="composer-right">${right}</span>
@@ -96,6 +98,7 @@ export function composer(box, { placeholder, onSend, left = "", right = "", drop
   // with the draft
   let quotes = draftKey ? [...(draftQuotes.get(draftKey) || [])] : [];
   let sending = false;
+  let urgent = false; // (the submit comes from Ctrl+Enter)
   const keep = () => { saveDraft(draftKey, input.value, images); if (draftKey) { if (quotes.length) draftQuotes.set(draftKey, [...quotes]); else draftQuotes.delete(draftKey); } };
   const ready = () => { send.disabled = sending || (!input.value.trim() && !images.length && !quotes.length); };
   const paintQuotes = () => {
@@ -209,6 +212,7 @@ export function composer(box, { placeholder, onSend, left = "", right = "", drop
   input.addEventListener("input", () => { autosize(); keep(); askSuggest(); });
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { e.preventDefault(); urgent = true; form.requestSubmit(); return; }
     if (sugg) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -231,7 +235,10 @@ export function composer(box, { placeholder, onSend, left = "", right = "", drop
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const typed = input.value;
-    if (sending || (!typed.trim() && !images.length && !quotes.length)) return;
+    const now = urgent;
+    urgent = false;
+    if (sending) return;
+    if (!typed.trim() && !images.length && !quotes.length) { if (now) onSendNow?.(); return; }
     // the quotes first, each a Markdown block quote, then what was typed
     const quoted = quotes.map((q) => q.split(/\r?\n/).map((l) => `> ${l}`.trimEnd()).join("\n")).join("\n\n");
     const text = quoted ? `${quoted}${typed.trim() ? `\n\n${typed}` : ""}` : typed;
@@ -240,7 +247,7 @@ export function composer(box, { placeholder, onSend, left = "", right = "", drop
     input.readOnly = true;
     ready();
     try {
-      await onSend(text, images.map(({ media_type, data }) => ({ media_type, data })));
+      await onSend(text, images.map(({ media_type, data }) => ({ media_type, data })), { now });
       input.value = "";
       for (const img of images) URL.revokeObjectURL(img.url);
       images = [];
@@ -265,6 +272,17 @@ export function composer(box, { placeholder, onSend, left = "", right = "", drop
   return {
     input,
     submit: () => form.requestSubmit(),
+    // text given back to the box (a message taken out of the queue), when nothing is being written there
+    restore(text) {
+      if (!text || sending || input.value.trim()) return false;
+      input.value = text;
+      autosize();
+      keep();
+      ready();
+      input.focus();
+      input.setSelectionRange(text.length, text.length);
+      return true;
+    },
     // a passage of the conversation quoted in the message being written (引用文本)
     quote(text) {
       const t = String(text || "").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 4000);

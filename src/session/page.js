@@ -273,7 +273,9 @@ export const remoteMethods = {
   // A message from the page: as if typed in the input box and sent (a turn, queued while one runs; /commands, !,
   // #, @session), its images as if pasted there. Images alone go as their placeholders, which is what the input box
   // sends for them.
-  remoteSend(text, images) {
+  // `now` (立即发送, Ctrl+Enter): while a turn runs, the message does not wait for it to end: the turn stops, and the
+  // message goes as the next one with whatever else waited.
+  remoteSend(text, images, { now = false } = {}) {
     const pictures = remoteImages(images);
     let value = String(text ?? '').replace(/\r\n/g, '\n');
     if (!value.trim() && pictures.length) value = pictures.map((_, i) => `[Image #${i + 1}]`).join(' ');
@@ -286,9 +288,32 @@ export const remoteMethods = {
     if (this.isTurnRunning() && value.trim().startsWith('/') && !this.modelSwitchAtPause(value.trim())) throw new Error('Commands wait until the current task is done (or stopped).');
     if (this.dialogs.length && !this.isTurnRunning()) throw new Error('A question is open: answer it first.');
     const queued = this.isTurnRunning();
+    const waiting = this.queue.length;
     this.onSubmit(value, value, pictures);
+    if (queued && now && this.queue.length > waiting) { this.remoteInterrupt(); return { queued: false, now: true }; }
     this.changed();
     return { queued };
+  },
+
+  // The page's buttons on a message waiting in the queue (`index`, `text` as the status showed it, so that a queue
+  // changed meanwhile is refused): 立即发送 (`send`: the turn stops, and what waited goes as the next turn, this one
+  // first) or 取消 (`cancel`: it leaves the queue; its text is given back for the page's message box).
+  remoteQueue({ action, index, text } = {}) {
+    const q = Number.isInteger(index) ? this.queue[index] : null;
+    if (!q || (typeof text === 'string' && String(q.display ?? q.text) !== text)) throw new Error('这条消息已经不在排队中了');
+    if (action === 'cancel') {
+      this.queue.splice(index, 1);
+      this.changed();
+      return { text: q.peer ? '' : q.text, images: q.peer ? 0 : (q.images || []).length };
+    }
+    if (action === 'send') {
+      this.queue.splice(index, 1);
+      this.queue.unshift(q);
+      if (this.isTurnRunning()) this.remoteInterrupt();
+      else { this.sendWhatWaited(); this.changed(); }
+      return { sent: true };
+    }
+    throw new Error('Unknown queue action.');
   },
 
   // Esc: the turn stops, and the questions waiting for an answer are cancelled.
@@ -394,8 +419,9 @@ export const remoteMethods = {
   // A command of the local web console's live view: the same ones the gateway's page sends (see remote.js).
   pageCommand(type, body = {}) {
     const handlers = {
-      send: (b) => this.remoteSend(b.text, b.images),
+      send: (b) => this.remoteSend(b.text, b.images, { now: b.now === true }),
       interrupt: () => this.remoteInterrupt(),
+      queue: (b) => this.remoteQueue(b),
       dialog: (b) => this.answerDialog(b),
       options: () => this.remoteOptions(),
       suggest: (b) => this.remoteSuggest(b),
@@ -404,7 +430,7 @@ export const remoteMethods = {
       end: (b) => this.pageEnd(b),
     };
     if (!Object.hasOwn(handlers, type)) throw new Error(`Unknown command: ${type}`);
-    if (['send', 'interrupt', 'dialog', 'end'].includes(type)) {
+    if (['send', 'interrupt', 'queue', 'dialog', 'end'].includes(type)) {
       if (this.exiting) throw new Error('The session is ending.');
     }
     return handlers[type](body);

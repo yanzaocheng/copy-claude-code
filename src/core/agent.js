@@ -828,7 +828,9 @@ export class Agent {
 
       const outcome = await this.runTools(toolUses, signal);
       const resultContent = [...outcome.results];
-      const queued = toQueuedBlocks(this.io.takeQueued?.() || []);
+      // (stopped: what the user queued is not folded into the interrupted step, where no reply would follow; it stays
+      // queued and goes as the next turn, which is what 立即发送 on the web console counts on)
+      const queued = outcome.interrupted ? [] : toQueuedBlocks(this.io.takeQueued?.() || []);
       await fitImagesIn(queued);
       resultContent.push(...queued);
       if (!this.isSubagent) resultContent.push(...this.drainNotifications());

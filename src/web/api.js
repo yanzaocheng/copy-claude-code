@@ -929,7 +929,7 @@ export const routes = [
   ['GET', /^\/api\/live$/, async () => ({ sessions: await runningSessions() })],
   ['GET', /^\/api\/live\/new\/options$/, (req, m, body, url) => newSessionOptions(url)],
   ['POST', /^\/api\/live\/new$/, (req, m, body) => newSession(body)],
-  ['POST', /^\/api\/live\/([0-9a-f]{12})\/(send|interrupt|dialog|options|suggest|list|output|end)$/, async (req, [peerId, type], body) => {
+  ['POST', /^\/api\/live\/([0-9a-f]{12})\/(send|interrupt|queue|dialog|options|suggest|list|output|end)$/, async (req, [peerId, type], body) => {
     if (host?.updating && type === 'send') throw httpError(409, '正在安装更新，请稍后再试');
     if (type === 'end' && ![...(host?.sessions || [])].some((s) => !s.exiting && s.peers?.id === peerId)) {
       throw httpError(409, '请在对应的终端结束这个会话');

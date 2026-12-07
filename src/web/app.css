@@ -668,9 +668,16 @@ details.proj > div { padding: 0 0 6px 18px; }
 .todo-row.done { color: var(--faint); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--faint) 60%, transparent); }
 .todo-row.done .todo-icon { color: var(--ok); }
 .queue { display: grid; gap: 6px; }
-.queue-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface); font-size: 13px; color: var(--text-2); }
-.queue-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px 5px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface); font-size: 13px; color: var(--text-2); }
+.queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-tag { flex: none; padding: 0 7px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font-size: 11px; font-weight: 600; line-height: 18px; }
+.queue-actions { flex: none; display: flex; gap: 4px; }
+.queue-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s, color .12s; }
+.queue-btn:hover { border-color: var(--accent-line); color: var(--text); }
+.queue-btn.now { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.queue-btn.now:hover { border-color: var(--accent); }
+.queue-btn kbd { font: inherit; font-size: 10.5px; font-weight: 500; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 10%, transparent); opacity: .8; }
+@media (max-width: 860px) { .queue-btn kbd { display: none; } }
 .dialog-box { max-height: 45vh; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: var(--radius); padding: 14px 16px; background: var(--warn-soft); display: grid; gap: 10px; box-shadow: var(--shadow-sm); }
 .dialog-box .opts { display: grid; gap: 6px; }
 .dialog-box .opt { text-align: left; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; font: inherit; color: var(--text); transition: border-color .12s, box-shadow .12s; }

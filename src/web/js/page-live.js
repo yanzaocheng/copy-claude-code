@@ -49,17 +49,19 @@ export function liveView(peerId) {
   const post = (type, body = {}) => api(`/api/live/${peerId}/${type}`, { method: "POST", body });
   const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140;
   const c = composer($("#lcomp", el), {
-    placeholder: "发消息继续这个对话，/命令、!命令、@会话 都可以。Enter 发送，Shift+Enter 换行",
+    placeholder: "发消息继续这个对话，/命令、!命令、@会话 都可以。Enter 发送，Shift+Enter 换行，忙时 Ctrl+Enter 立即发送",
     right: `<button type="button" class="chip maker-chip" id="lmaker" title="切换厂家"><i class="chip-logo"></i><span></span>${ICON.caret}</button><button type="button" class="chip" id="lmodel" title="切换模型"><span></span>${ICON.caret}</button><button type="button" class="chip" id="leffort" title="切换推理强度"><span></span>${ICON.caret}</button>`,
     dropZone: el,
     draftKey: `live:${peerId}`,
     suggest: (text, cursor) => post("suggest", { text, cursor }),
-    onSend: async (text, images) => {
+    onSend: async (text, images, { now = false } = {}) => {
       if (/^\s*\/(exit|quit|restart|reload|update)(\s|$)/i.test(text)) throw new Error("结束、重启会话和更新 claude-pro 只能在终端里操作");
-      const r = await post("send", { text, images });
-      if (r.queued) toast("会话正忙：已排队，当前任务结束后处理");
+      const r = await post("send", { text, images, ...(now ? { now: true } : {}) });
+      if (r.now) toast("已停止当前任务，马上发送");
+      else if (r.queued) toast("会话正忙：已排队，当前任务结束后处理（点「立即发送」或 Ctrl+Enter 不等）");
       setTimeout(() => { scroller.scrollTop = scroller.scrollHeight; }, 50);
     },
+    onSendNow: () => { if (status.queue?.length) queueAction("send", 0); },
   });
   c.onStop(() => post("interrupt").catch(fail));
   // three menus: the maker, its models, the reasoning effort
@@ -232,11 +234,57 @@ export function liveView(peerId) {
     $("#lstats", el).textContent = stats.join("  ·  ");
     renderBackground(Array.isArray(status.background) ? status.background : []);
     renderTodos(Array.isArray(status.todos) ? status.todos : []);
-    $("#lqueue", el).innerHTML = (status.queue || []).map((q) => `<div class="queue-row"><span class="queue-tag">排队中</span><span>${esc(String(q).replace(/\s+/g, " ").slice(0, 200))}</span></div>`).join("");
+    renderQueue(Array.isArray(status.queue) ? status.queue : []);
     renderDialog(status.dialog);
     renderStatus();
     layout(near()); // (执行中 or 执行过程 on the last turn's steps)
   }
+  // what the user sent while the session worked: each waits for the task to end, unless sent now (立即发送, Ctrl+Enter:
+  // the task stops and what waited goes) or taken back (取消, Esc for the last one: its text back in the box)
+  let queueShown = "";
+  function renderQueue(queue) {
+    const kbd = (k) => `<kbd>${k}</kbd>`;
+    const html = queue.map((q, i) => {
+      const last = i === queue.length - 1;
+      return `<div class="queue-row"><span class="queue-tag">排队中</span><span class="queue-text">${esc(String(q).replace(/\s+/g, " ").slice(0, 200))}</span>`
+        + `<span class="queue-actions"><button type="button" class="queue-btn now" data-queue="send" data-i="${i}" title="停止当前任务，马上发送（Ctrl+Enter）">立即发送${i === 0 ? kbd("Ctrl+↵") : ""}</button>`
+        + `<button type="button" class="queue-btn" data-queue="cancel" data-i="${i}" title="取消排队，文字放回输入框${last ? "（Esc）" : ""}">取消${last ? kbd("Esc") : ""}</button></span></div>`;
+    }).join("");
+    if (html !== queueShown) { $("#lqueue", el).innerHTML = html; queueShown = html; }
+  }
+  let queueBusy = false;
+  async function queueAction(action, index) {
+    const queue = status.queue || [];
+    if (queueBusy || !(index >= 0 && index < queue.length)) return;
+    queueBusy = true;
+    try {
+      const r = await post("queue", { action, index, text: String(queue[index]) });
+      if (action === "cancel") {
+        const back = c.restore(r.text);
+        toast(back ? `已取消排队，文字放回了输入框${r.images ? "（图片没有放回）" : ""}` : "已取消排队");
+      } else toast("已停止当前任务，马上发送");
+    } catch (err) { fail(err); } finally { queueBusy = false; }
+  }
+  $("#lqueue", el).addEventListener("click", (e) => {
+    const b = e.target.closest("[data-queue]");
+    if (b) queueAction(b.dataset.queue, Number(b.dataset.i));
+  });
+  // Esc: the last message queued is taken back; Ctrl+Enter outside the box: what waits goes now. Not while a menu,
+  // a window or the find bar has the key, nor from the side panel (its editor and terminal use Esc).
+  const onQueueKey = (e) => {
+    if (e.defaultPrevented || e.isComposing || !status.queue?.length || !el.isConnected) return;
+    if (view.closeMenu || $(".modal-back") || $("#userMenu:not(.hidden)")) return;
+    if (!(el.contains(e.target) || e.target === document.body)) return;
+    if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      if (e.target.closest?.(".find-bar, #ldialog")) return;
+      e.preventDefault();
+      queueAction("cancel", status.queue.length - 1);
+    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.target !== c.input && !e.target.closest?.("input, textarea, [contenteditable]")) {
+      e.preventDefault();
+      queueAction("send", 0);
+    }
+  };
+  document.addEventListener("keydown", onQueueKey);
   function renderDialog(d) {
     const box = $("#ldialog", el);
     if (!d) { box.innerHTML = ""; dialogShown = null; return; }
@@ -368,6 +416,6 @@ export function liveView(peerId) {
   }
   const onFind = (e) => { if (e.detail?.sessionId && e.detail.sessionId === status.sessionId && state.items.length) findAsked(); };
   document.addEventListener("cp-find", onFind);
-  view.cleanup = () => { try { savePlace(); } catch { /* (the place is not kept) */ } es.close(); clearInterval(tick); c.dispose(); wholes.disconnect(); unquote(); finder.dispose(); document.removeEventListener("cp-find", onFind); };
+  view.cleanup = () => { try { savePlace(); } catch { /* (the place is not kept) */ } es.close(); clearInterval(tick); c.dispose(); document.removeEventListener("keydown", onQueueKey); wholes.disconnect(); unquote(); finder.dispose(); document.removeEventListener("cp-find", onFind); };
   if (!mobileLayout.matches) c.input.focus();
 }
