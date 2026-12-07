@@ -86,6 +86,8 @@ writeJson('package-lock.json', { ...lock, version, packages: { ...lock.packages,
 try {
   step('启动自检');
   run('npm', ['run', 'check', '--silent']);
+  step('核心契约测试');
+  run('npm', ['test', '--silent']);
   if (flag('--node22')) {
     step('启动自检（Node 22）');
     run('npm', ['exec', '--yes', '--package=node@22', '--', 'node', 'bin/claude-pro.js', '--self-check']);
