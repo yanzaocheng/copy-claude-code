@@ -6,9 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { c, stripAnsi } from '../ui/ansi.js';
 import { modelInfo } from '../ui/render.js';
-import { defaultEffort, effortSupported } from '../providers/api.js';
 import { CONFIG_DIR } from '../config.js';
-import { webModelChoices, effortChoices } from '../ui/commands.js';
+import { webModelChoices, effortChoices, shownEffort } from '../providers/choices.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
 import { formatClock } from '../providers/ratelimit.js';
 import { estimateTokens, INTERRUPT_MESSAGE } from '../core/agent.js';
@@ -44,12 +43,7 @@ export function remoteImages(images) {
   });
 }
 
-// The effort the page shows for the session: the level its requests carry (the one chosen, as the model takes it),
-// else the model's default, else auto (none is sent); null for a model that takes no effort.
-export function shownEffort(cfg) {
-  const { effort } = modelInfo(cfg);
-  return effort || defaultEffort(cfg.model, cfg) || (effortSupported(cfg.model, cfg) ? 'auto' : null);
-}
+export { shownEffort };
 
 export const remoteMethods = {
   // The images of the user's messages, in order (what transcriptItems numbers {k: 'image', n}).
