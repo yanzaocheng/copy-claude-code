@@ -5,3 +5,7 @@ node_modules/
 dist/
 .github/
 .codebuddy/
+# Keep a local operator's relay state and plaintext hand-off files out of git.
+console-relay.sqlite
+console-relay.sqlite-*
+*.delivery.json

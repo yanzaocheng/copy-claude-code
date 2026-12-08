@@ -1,25 +1,27 @@
-// 远程访问 of the web console: https://<prefix>.7bit.fun reaches this computer's console through the gateway (a
-// WebSocket the console's server keeps open, see TunnelClient), and asks for a password first. The password is checked
-// here (the gateway never knows it): its scrypt hash, the logged-in devices and the recent logins are kept in
-// CONFIG_DIR/web-remote.json, readable by the user alone.
+// 远程访问: a dedicated relay forwards browser traffic over an outbound WebSocket to this console. The relay is
+// trusted with that traffic, but the password check, sessions and rate limits stay here (web-remote.json).
+// Its operator-issued credential is separate from those settings and from all model provider credentials.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { CONFIG_DIR, VERSION, normalizeGatewayUrl } from '../config.js';
+import { isIP } from 'node:net';
+import { CONFIG_DIR, VERSION } from '../config.js';
 import { writeJson } from '../utils/jsonfile.js';
 
 export const remoteFile = () => path.join(CONFIG_DIR, 'web-remote.json');
+export const relayFile = () => path.join(CONFIG_DIR, 'web-remote-relay.json');
+export const NEEDS_RELAY = '需要配置独立中继';
 export const MIN_PASSWORD = 10;
 const SESSION_DAYS = 30;
 const LOGINS_KEPT = 30;
 
 export function readRemote() {
   try {
-    const data = JSON.parse(fs.readFileSync(remoteFile(), 'utf8'));
-    return data && typeof data === 'object' ? data : {};
+    const data = JSON.parse(fs.readFileSync(remoteFile(), 'utf8').replace(/^\uFEFF/, ''));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
   } catch { return {}; }
 }
 
@@ -48,7 +50,7 @@ export function checkPassword(password, data = readRemote()) {
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
-// This computer's id among the account's computers (the gateway lists them by it).
+// This computer's stable id in the relay's computer chooser.
 export function computerId() {
   const data = readRemote();
   if (/^[\w-]{6,64}$/.test(data.computer || '')) return data.computer;
@@ -57,30 +59,101 @@ export function computerId() {
   return id;
 }
 
-export function setEnabled(on) { return writeRemote((d) => { d.enabled = Boolean(on); }); }
+// Only ever parse an explicit origin. Do not let URL turn credentials, a path (even /..), escaped characters or
+// a non-literal spelling of a loopback address into something that looks safe after normalization.
+const problem = (message, status = 400) => Object.assign(new Error(message), { status });
+const dnsLabel = /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i;
+const dnsName = (s) => typeof s === 'string' && s.length <= 253 && s.split('.').every((part) => dnsLabel.test(part));
+const handleRule = /^[a-z][a-z0-9-]{1,18}[a-z0-9]$/;
+function validIssuedHost(handle, domain) {
+  if (typeof handle !== 'string' || !handleRule.test(handle) || !dnsName(domain) || !domain.includes('.') || isIP(domain)) return false;
+  const host = `${handle}.${domain.toLowerCase()}`;
+  // Also reject names that browsers cannot use as written (e.g. ambiguous numeric TLDs or invalid IDNA).
+  try { return host.length <= 253 && new URL(`https://${host}`).hostname === host; } catch { return false; }
+}
+export const validRelayToken = (s) => typeof s === 'string' && s.length === 47 && /^cpr_[A-Za-z0-9_-]{43}$/.test(s);
+export function normalizeRelayUrl(value) {
+  const bad = () => problem('中继地址须为 HTTPS 源地址，不能包含账号、路径、查询或片段；开发时 HTTP 仅限回环 IP 字面量');
+  if (typeof value !== 'string' || value.length > 512 || /\s/.test(value)) throw bad();
+  const m = /^(https?):\/\/(\[[a-f\d:]+\]|[a-z\d.-]+)(?::(\d{1,5}))?\/?$/i.exec(value);
+  if (!m || (m[3] && (+m[3] < 1 || +m[3] > 65535))) throw bad();
+  const host = m[2].toLowerCase();
+  if (host.startsWith('[') ? isIP(host.slice(1, -1)) !== 6 : !dnsName(host)) throw bad();
+  let url;
+  try { url = new URL(value); } catch { throw bad(); }
+  const loopback = (isIP(host) === 4 && host.startsWith('127.')) || (host.startsWith('[') && url.hostname === '[::1]');
+  if (url.protocol === 'http:' && !loopback) throw bad();
+  if (!host.startsWith('[') && host !== url.hostname) throw bad();
+  return url.origin;
+}
 
-// The address's prefix (<prefix>.7bit.fun), kept by the account at the gateway: asked for (handle null) or set with
-// the gateway key (/v1/remote/contacts: named after the 通讯录 that is gone, where the prefix was the 通讯号), the
-// gateway checking the form, its reserved names and that no other account has it. {handle, auto, domain}; `auto`: still the one the gateway made up (cp and 6
-// characters of its alphabet), not one the user chose. Throws with the gateway's words and a status for the page.
-export async function addressPrefix(login, handle = null, { fetchImpl = globalThis.fetch } = {}) {
-  if (!login?.apiKey) throw Object.assign(new Error('远程访问需要先连接 7bit.fun'), { status: 409 });
-  const base = normalizeGatewayUrl(login.url);
+// Private process-to-process configuration: a single atomic record, never included in an API response.
+export function readRelay() {
+  try {
+    const { url, token } = JSON.parse(fs.readFileSync(relayFile(), 'utf8').replace(/^\uFEFF/, ''));
+    return validRelayToken(token) ? { relayUrl: normalizeRelayUrl(url), token } : null;
+  } catch { return null; }
+}
+export const sameRelay = (a, b) => a?.relayUrl === b?.relayUrl && a?.token === b?.token;
+const assertCurrent = (relay) => { if (!sameRelay(relay, readRelay())) throw problem('中继配置已更改，请重新确认', 409); };
+
+// Never surface upstream bodies, exception messages or redirect targets: even an error page may echo the bearer.
+export async function addressPrefix(relay, handle = null, { fetchImpl = globalThis.fetch, signal } = {}) {
+  if (!relay || !validRelayToken(relay.token)) throw problem(NEEDS_RELAY, 409);
+  const url = `${normalizeRelayUrl(relay.relayUrl)}/v1/console/handle`;
+  if (handle !== null && (typeof handle !== 'string' || !handleRule.test(handle))) throw problem('域名前缀须为 3–20 个小写字母、数字或 -，字母开头且不以 - 结尾');
   let r;
   try {
-    r = await fetchImpl(`${base}/v1/remote/contacts${handle ? '/handle' : ''}`, {
-      method: handle ? 'POST' : 'GET',
-      headers: { authorization: `Bearer ${login.apiKey}`, ...(handle ? { 'content-type': 'application/json' } : {}) },
-      ...(handle ? { body: JSON.stringify({ handle }) } : {}),
-      signal: AbortSignal.timeout(15_000),
+    const timeout = AbortSignal.timeout(15_000);
+    r = await fetchImpl(url, {
+      method: handle === null ? 'GET' : 'POST', redirect: 'error', credentials: 'omit',
+      headers: { authorization: `Bearer ${relay.token}`, ...(handle === null ? {} : { 'content-type': 'application/json' }) },
+      ...(handle === null ? {} : { body: JSON.stringify({ handle }) }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-  } catch (e) { throw Object.assign(new Error(`连不上网关：${e.message}`), { status: 502 }); }
+  } catch { throw problem('连接独立中继失败（不接受重定向）', 502); }
+  if (!r.ok) {
+    r.body?.cancel().catch(() => {});
+    if (r.status === 401 || r.status === 403) throw problem('中继拒绝授权，请检查专用令牌和操作权限', 403);
+    if (r.status === 409) throw problem('域名前缀不可用', 409);
+    if (r.status === 400) throw problem('中继拒绝了这个请求，请检查域名前缀', 400);
+    throw problem('独立中继暂时不可用', 502);
+  }
   const j = await r.json().catch(() => null);
-  if (!r.ok) throw Object.assign(new Error(j?.error?.message || (typeof j?.error === 'string' ? j.error : '') || `网关返回 ${r.status}`), { status: r.status === 409 || r.status === 400 ? r.status : 502 });
-  const now = String(j?.handle || '');
-  let domain = '7bit.fun';
-  try { domain = new URL(base).hostname; } catch { /* the default */ }
-  return { handle: now, auto: /^cp[a-hjkmnp-z2-9]{6}$/.test(now), domain };
+  // The control origin and the public DNS zone need not be the same. Only take an issued DNS name, never a URL.
+  if (!j || !validIssuedHost(j.handle, j.domain) || j.auto !== false || typeof j.canRename !== 'boolean' || (handle !== null && j.handle !== handle)) {
+    throw problem('中继返回了无效的域名前缀或域名', 502);
+  }
+  return { handle: j.handle, domain: j.domain.toLowerCase(), auto: false, canRename: j.canRename };
+}
+
+export async function configureRelay({ url, token } = {}, options) {
+  if (!validRelayToken(token)) throw problem('请填写运营方签发的专用中继令牌（不是模型 API Key）');
+  const relayUrl = normalizeRelayUrl(url);
+  const before = readRelay();
+  if (before && before.relayUrl !== relayUrl && before.token === token) throw problem('更换中继地址须使用新中继签发的令牌，旧令牌不会发送', 409);
+  const prefix = await addressPrefix({ relayUrl, token }, null, options);
+  assertCurrent(before);
+  writeJson(relayFile(), { url: relayUrl, token }, { pretty: true, mode: 0o600 });
+  return prefix;
+}
+
+export async function renameHandle(handle) {
+  const relay = readRelay();
+  const prefix = await addressPrefix(relay);
+  if (prefix.handle === handle) return prefix;
+  if (!prefix.canRename) throw problem('运营方未允许修改域名前缀', 403);
+  assertCurrent(relay);
+  const next = await addressPrefix(relay, handle);
+  assertCurrent(relay);
+  return next;
+}
+
+export function setEnabled(on) {
+  writeRemote((d) => {
+    if (on && !readRelay()) throw problem(NEEDS_RELAY, 409);
+    if (on && !hasPassword(d)) throw problem('先设一个远程访问密码');
+    d.enabled = Boolean(on);
+  });
 }
 
 // ---------------------------------------------------------------- logged-in devices
@@ -169,101 +242,168 @@ export function loginFailed(ip) {
 }
 export function loginPassed(ip) { failures.delete(ip); }
 
-// ---------------------------------------------------------------- the tunnel to the gateway
+// ---------------------------------------------------------------- the tunnel to the independent relay
 
-// The console's end of the tunnel (see the gateway's tunnel.mjs): each request the gateway passes on is made to this
-// server itself on 127.0.0.1 with `secret` in a header (it never leaves this process, so nothing else can claim to be
-// a remote request), and the answer goes back as it comes.
+// Forward browser data, never proxy, framing, authorization or internal x-cpweb-* headers. Node owns framing on a
+// fresh loopback connection per request; the untrusted path must be origin-form, never another authority.
+const browserHeaders = new Set(['accept', 'accept-language', 'content-type', 'cookie', 'if-none-match', 'last-event-id', 'origin', 'range', 'user-agent']);
+const bodyMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+function localPath(p) {
+  if (typeof p !== 'string' || p.length > 8192 || !/^\/(?!\/)/.test(p) || /[\\#\x00-\x20\x7f-\uffff]|%(?![\da-f]{2})/i.test(p)) return false;
+  try {
+    const url = new URL(p, 'http://127.0.0.1');
+    const pathname = decodeURIComponent(url.pathname);
+    return url.origin === 'http://127.0.0.1' && !pathname.startsWith('//') && !/[\\\x00-\x1f\x7f]/.test(pathname);
+  } catch { return false; }
+}
+
 export class TunnelClient {
-  constructor({ gatewayUrl, apiKey, localPort, secret, onState = () => {} }) {
-    this.wsUrl = `${normalizeGatewayUrl(gatewayUrl).replace(/^http/, 'ws')}/v1/tunnel`;
-    this.apiKey = apiKey;
+  #relay;
+  #secret;
+  #stop = new AbortController();
+
+  constructor({ relayUrl, token, localPort, secret, onState = () => {} }) {
+    this.#relay = { relayUrl: normalizeRelayUrl(relayUrl), token };
+    if (!validRelayToken(token)) throw problem('无效的专用中继令牌');
+    if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 || typeof secret !== 'string' || !secret) throw problem('无效的本机控制台配置');
     this.localPort = localPort;
-    this.secret = secret;
+    this.#secret = secret;
     this.onState = onState;
     this.state = { status: 'connecting', host: null, error: null, since: null };
-    this.local = new Map(); // id -> the request to this server
-    this.closed = false;
+    this.local = new Map();
     this.wait = 1000;
-    this.open();
+    this.#open();
   }
 
-  set(patch) { this.state = { ...this.state, ...patch }; try { this.onState(this.state); } catch { /* ignore */ } }
+  set(status, error = null, host = null) {
+    this.state = { status, error, host, since: status === 'online' ? Date.now() : null };
+    try { this.onState(this.state); } catch { /* observer */ }
+  }
 
-  open() {
-    if (this.closed) return;
-    let ws;
-    try { ws = new WebSocket(this.wsUrl); } catch (e) { this.retry(e.message); return; }
+  async #open() {
+    if (this.#stop.signal.aborted) return;
+    const { relayUrl, token } = this.#relay;
+    const wsUrl = `${relayUrl.replace(/^http/, 'ws')}/v1/console/tunnel`;
+    let host, ws;
+    try {
+      const prefix = await addressPrefix(this.#relay, null, { signal: this.#stop.signal });
+      if (this.#stop.signal.aborted) return;
+      host = `${prefix.handle}.${prefix.domain}`;
+      // The WHATWG WebSocket handshake refuses redirects. No credential in its URL, headers or subprotocol.
+      ws = new WebSocket(wsUrl);
+    } catch (e) {
+      if (!this.#stop.signal.aborted) this.retry(e.status ? e.message : '连接独立中继失败', e.status === 403);
+      return;
+    }
     this.ws = ws;
-    let ready = false;
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', key: this.apiKey, computer: computerId(), machine: machineLabel(), version: VERSION }));
-    ws.onmessage = (event) => {
+    const current = () => this.ws === ws && !this.#stop.signal.aborted;
+    let ready = false, refused = false;
+    const refuse = () => { ready = false; refused = true; ws.close(); };
+    this.handshake = setTimeout(() => { if (current()) ws.close(); }, 15_000);
+    this.handshake.unref?.();
+    ws.onopen = () => {
+      if (!current()) return;
+      if (ws.url !== wsUrl) return refuse();
+      try { ws.send(JSON.stringify({ t: 'hello', token, computer: computerId(), machine: machineLabel(), version: VERSION })); }
+      catch { ws.close(); }
+    };
+    ws.onmessage = ({ data }) => {
+      if (!current() || refused) return;
       let msg;
-      try { msg = JSON.parse(String(event.data)); } catch { return; }
-      if (msg.t === 'ready') { ready = true; this.wait = 1000; this.set({ status: 'online', host: msg.host, error: null, since: Date.now() }); return; }
-      if (msg.t === 'error') { this.fatal = msg.message; this.set({ status: 'error', error: msg.message }); return; }
-      this.fromGateway(msg);
+      try { msg = JSON.parse(String(data)); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'ready') {
+        if (typeof msg.host !== 'string' || msg.host.toLowerCase() !== host) return refuse();
+        clearTimeout(this.handshake);
+        ready = true; this.wait = 1000;
+        this.set('online', null, host);
+      } else if (msg.t === 'error') refuse(); // never expose the relay's diagnostic (may contain the token)
+      else if (ready) this.fromRelay(ws, msg, host);
     };
     ws.onclose = (event) => {
-      for (const req of this.local.values()) req.destroy();
-      this.local.clear();
-      if (this.closed) return;
-      // refused for good (a bad key, a prefix that is not a host name): tried again only slowly
-      if (event.code === 4003 || event.code === 4005) { this.wait = 5 * 60_000; this.set({ status: 'error', error: this.fatal || '网关拒绝了这台电脑' }); }
-      else if (!ready) this.set({ status: 'connecting', error: this.state.error });
-      else this.set({ status: 'connecting' });
-      this.retry();
+      if (!current()) return;
+      this.dropSocket();
+      // A newer connection for this computer owns its slot. Do not have the two clients evict each other forever.
+      if (event.code === 4004 || /replaced/i.test(event.reason)) { this.set('error', '本机连接已被新的控制台接替'); return; }
+      if (refused || event.code === 4003) this.retry('独立中继拒绝了这台电脑或访问域名不匹配', true);
+      // 4005 can be a rename on another computer: look up the new prefix promptly. A revoked token will fail GET.
+      else this.retry('与独立中继断开，正在重试');
     };
-    ws.onerror = () => {};
+    ws.onerror = () => {}; // followed by close
   }
 
-  retry(error) {
-    if (this.closed) return;
-    if (error) this.set({ status: 'connecting', error });
+  retry(message, slow = false) {
+    if (this.#stop.signal.aborted) return;
+    this.set('error', message);
+    if (this.#stop.signal.aborted) return; // the observer can close this client
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.open(), this.wait);
+    this.timer = setTimeout(() => this.#open(), slow ? 300_000 : this.wait);
     this.timer.unref?.();
     this.wait = Math.min(this.wait * 2, 60_000);
   }
 
-  send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
+  send(ws, msg) { if (this.ws === ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
 
-  fromGateway(msg) {
-    if (msg.t === 'req') return this.start(msg);
+  fromRelay(ws, msg, host) {
+    if (!((typeof msg.id === 'string' && msg.id.length > 0 && msg.id.length <= 128) || Number.isSafeInteger(msg.id))) return;
+    if (msg.t === 'req') {
+      if (this.local.has(msg.id)) return;
+      try { this.start(ws, msg, host); } catch {
+        this.send(ws, { t: 'res', id: msg.id, status: 400, headers: {} });
+        this.send(ws, { t: 'end', id: msg.id });
+      }
+      return;
+    }
     const req = this.local.get(msg.id);
     if (!req) return;
-    if (msg.t === 'body') req.write(Buffer.from(String(msg.data || ''), 'base64'));
-    else if (msg.t === 'end') req.end();
-    else if (msg.t === 'abort') { req.destroy(); this.local.delete(msg.id); }
+    if (msg.t === 'abort') { this.local.delete(msg.id); req.destroy(); }
+    else if (!req.writableEnded && !req.destroyed) {
+      if (msg.t === 'body' && bodyMethods.has(req.method) && typeof msg.data === 'string') req.write(Buffer.from(msg.data, 'base64'));
+      else if (msg.t === 'end') req.end();
+    }
   }
 
-  start(msg) {
-    const headers = { ...(msg.headers || {}) };
-    for (const k of Object.keys(headers)) if (/^x-cpweb-/i.test(k)) delete headers[k];
+  start(ws, { id, method, path: target, headers: incoming, host: claimed, origin = `https://${this.state.host}`, ip }, host) {
+    // `origin` describes where the *browser* is, not a target to request. It must name this credential's issued host;
+    // plain browser HTTP is only used with an explicitly loopback development control origin.
+    if ((claimed !== undefined && claimed !== host) || (origin !== `https://${host}` && !(this.#relay.relayUrl.startsWith('http:') && origin === `http://${host}`)) ||
+        !localPath(target) || !(method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || bodyMethods.has(method))) throw problem('bad request');
+    const headers = Object.create(null);
+    for (const [k, v] of Object.entries(incoming || {})) if (browserHeaders.has(k.toLowerCase()) && typeof v === 'string') headers[k.toLowerCase()] = v;
     headers.host = `127.0.0.1:${this.localPort}`;
-    headers['x-cpweb-tunnel'] = this.secret;
-    headers['x-cpweb-ip'] = String(msg.ip || '');
-    headers['x-cpweb-host'] = String(msg.host || this.state.host || '');
-    headers['x-cpweb-origin'] = String(msg.origin || `https://${headers['x-cpweb-host']}`);
-    const req = http.request({ host: '127.0.0.1', port: this.localPort, method: msg.method, path: msg.path, headers }, (res) => {
-      this.send({ t: 'res', id: msg.id, status: res.statusCode, headers: res.headers });
+    headers['x-cpweb-tunnel'] = this.#secret;
+    headers['x-cpweb-ip'] = typeof ip === 'string' && !ip.includes('%') && isIP(ip) ? ip : 'unknown';
+    headers['x-cpweb-host'] = host;
+    headers['x-cpweb-origin'] = origin;
+    if (bodyMethods.has(method)) headers['transfer-encoding'] = 'chunked';
+    // Late data, errors or completion from an aborted request cannot address even a reused id on a new socket.
+    const reply = (frame) => { if (this.local.get(id) === req) this.send(ws, { ...frame, id }); };
+    const end = () => { if (this.local.get(id) === req) { reply({ t: 'end' }); this.local.delete(id); } };
+    const req = http.request({ hostname: '127.0.0.1', port: this.localPort, agent: false, method, path: target, headers }, (res) => {
+      reply({ t: 'res', status: res.statusCode, headers: res.headers });
       res.on('data', (chunk) => {
-        for (let i = 0; i < chunk.length; i += 256 * 1024) this.send({ t: 'body', id: msg.id, data: chunk.subarray(i, i + 256 * 1024).toString('base64') });
+        for (let i = 0; i < chunk.length; i += 256 * 1024) reply({ t: 'body', data: chunk.subarray(i, i + 256 * 1024).toString('base64') });
       });
-      res.on('end', () => { this.send({ t: 'end', id: msg.id }); this.local.delete(msg.id); });
-      res.on('error', () => { this.send({ t: 'end', id: msg.id }); this.local.delete(msg.id); });
+      res.on('end', end); res.on('error', end);
     });
-    req.on('error', () => { this.send({ t: 'res', id: msg.id, status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' } }); this.send({ t: 'end', id: msg.id }); this.local.delete(msg.id); });
-    this.local.set(msg.id, req);
+    req.on('error', () => { if (!req.res) reply({ t: 'res', status: 502, headers: {} }); end(); });
+    this.local.set(id, req);
+  }
+
+  dropSocket() {
+    this.ws = null;
+    clearTimeout(this.handshake);
+    for (const req of this.local.values()) req.destroy();
+    this.local.clear();
   }
 
   close() {
-    this.closed = true;
+    this.#stop.abort();
     clearTimeout(this.timer);
-    for (const req of this.local.values()) req.destroy();
-    this.local.clear();
-    try { this.ws?.close(); } catch { /* gone */ }
-    this.set({ status: 'off', host: null });
+    const ws = this.ws;
+    this.dropSocket();
+    try { ws?.close(); } catch { /* gone */ }
+    this.set('off');
   }
 }
 

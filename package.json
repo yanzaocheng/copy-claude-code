@@ -19,11 +19,13 @@
     "ai"
   ],
   "bin": {
-    "claude-pro": "bin/claude-pro.js"
+    "claude-pro": "bin/claude-pro.js",
+    "claude-pro-remote": "bin/claude-pro-remote.js"
   },
   "files": [
     "bin/",
     "src/",
+    "deploy/console-relay/",
     "README.md",
     "LICENSE"
   ],
@@ -45,7 +47,8 @@
     "@lydell/node-pty": "1.2.0-beta.18",
     "@noble/curves": "^2.4.0",
     "@xterm/addon-serialize": "^0.14.0",
-    "@xterm/headless": "^6.0.0"
+    "@xterm/headless": "^6.0.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@codemirror/language-data": "^6.5.2",

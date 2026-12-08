@@ -1,0 +1,24 @@
+[Unit]
+Description=claude-pro remote web console relay
+After=network.target
+
+[Service]
+Type=simple
+# Create this dedicated user/group and initialize the state directory as that user before starting.
+User=claude-pro-remote
+Group=claude-pro-remote
+StateDirectory=claude-pro-remote
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/claude-pro
+# Adjust to a Node 24+ runtime accessible to this service user (not an nvm binary inside /root).
+ExecStart=/opt/node24/bin/node /opt/claude-pro/bin/claude-pro-remote.js serve --state /var/lib/claude-pro-remote --port 8791
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,39 @@
+# Example for a dedicated domain. Replace example.org; merge existing global options / catch-all rather than
+# creating duplicates. On shared infrastructure first use only the explicit remote + user host sites below.
+{
+	on_demand_tls {
+		ask http://127.0.0.1:8791/internal/tunnel-ask
+	}
+}
+
+(console_relay_backend) {
+	@private path /internal/*
+	respond @private 404
+	reverse_proxy 127.0.0.1:8791 {
+		header_up X-Forwarded-For {remote_host}
+		flush_interval -1
+	}
+}
+
+remote.example.org {
+	import console_relay_backend
+}
+
+# First-user cutover on a shared domain (explicit certificate; do NOT switch the old global ask yet):
+# laptop.example.org {
+#     import console_relay_backend
+# }
+
+# Use this catch-all ONLY once all the console names on the domain have migrated. More specific sites win.
+https:// {
+	tls {
+		on_demand
+	}
+	@console host *.example.org
+	handle @console {
+		import console_relay_backend
+	}
+	handle {
+		abort
+	}
+}

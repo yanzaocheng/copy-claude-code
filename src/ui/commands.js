@@ -582,13 +582,13 @@ export function buildCommands(app) {
   add({
     name: 'disconnect',
     argHint: '[provider]',
-    description: 'Forget a provider\'s key (7bit.fun\'s too: this computer\'s sessions go offline there)',
+    description: 'Forget a model provider\'s key (including 7bit.fun); remote console access is independent',
     async run(args) {
       const cfg = app.runtime.config;
       let id = args.trim().toLowerCase();
       if (!id) {
         const options = connectedProviders().map((p) => ({ label: p.name, value: p.id, description: `${p.id}/<model>` }));
-        if (gatewayLogin(cfg.gatewayUrl)) options.unshift({ label: '7bit.fun', value: GATEWAY_PROVIDER, description: 'the gateway: its models, and this computer\'s sessions online there' });
+        if (gatewayLogin(cfg.gatewayUrl)) options.unshift({ label: '7bit.fun', value: GATEWAY_PROVIDER, description: 'disconnect its model API key' });
         if (!options.length) { out(c.dim('No provider is connected. /connect connects one.')); return; }
         id = await app.showDialog(new SelectDialog({
           title: 'Disconnect a provider',
@@ -819,16 +819,17 @@ export function buildCommands(app) {
     },
   });
 
-  // The local web console, and its 远程访问 (https://<prefix>.7bit.fun with a password, see web/remote-access.js).
+  // The local web console and password-protected remote access through its own operator-issued relay credential.
+  const remoteUsage = '/web remote [setup|on|off|rename|password|logout]';
   add({
     name: 'web',
-    argHint: '[remote [on|off|password|logout]]',
-    description: 'Open the web console in your browser; /web remote on reaches it from your phone at <prefix>.7bit.fun with a password',
+    argHint: '[remote [setup|on|off|rename|password|logout]]',
+    description: 'Open the local web console; /web remote setup configures its independent relay, /web remote on enables password-protected access',
     async run(args) {
-      const [what = '', action = ''] = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const [what = '', action = '', ...extra] = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const web = await import('../web/server.js');
-      if (what === 'remote') return remoteAccess(web, action);
-      if (what) { out(c.red('/web, or /web remote [on|off|password|logout]')); return; }
+      if (what === 'remote' && !extra.length) return remoteAccess(web, action);
+      if (what) { out(c.red(`/web, or ${remoteUsage}（不要在命令行附上令牌）`)); return; }
       out(c.dim('Starting the web console…'));
       try {
         const { url, port } = await web.ensureWebServer();
@@ -845,7 +846,7 @@ export function buildCommands(app) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const first = await app.showDialog(new TextInputDialog({
         title: '远程访问密码',
-        body: [`在手机或别的电脑上打开控制台时要输入它。至少 ${ra.MIN_PASSWORD} 位（空格不算）；它能让人在这台电脑上执行命令，请用强密码。`, c.dim('只在这台电脑上保存它的哈希，网关不知道它。')],
+        body: [`在手机或别的电脑上打开控制台时要输入它。至少 ${ra.MIN_PASSWORD} 位（空格不算）；它能让人在这台电脑上执行命令，请用强密码。`, c.dim('本机只保存密码哈希；登录流量经过中继，请只使用信任的运营方。')],
         question: '密码:',
         secret: true,
         validate: (t) => (t.replace(/\s+/g, '').length < ra.MIN_PASSWORD ? `至少 ${ra.MIN_PASSWORD} 位` : null),
@@ -859,26 +860,63 @@ export function buildCommands(app) {
     return null;
   }
 
-  // What the console server says of 远程访问 (GET /api/remote), started if need be.
-  async function remoteStatus(web, { start = true, waitOnline = 0 } = {}) {
-    let state = null;
-    try { state = JSON.parse(fs.readFileSync(web.stateFile(), 'utf8')); } catch { /* not started */ }
-    if (start) state = { ...state, ...(await web.ensureWebServer()) };
+  // Only the local console secret goes to this verified loopback server. The relay credential is never a CLI
+  // argument and is not passed to this API by the terminal.
+  async function consoleRemote(web, suffix = '', body) {
+    const state = JSON.parse(fs.readFileSync(web.stateFile(), 'utf8'));
+    if (!(await web.consoleIsOurs(state))) throw new Error('本机控制台身份未验证');
+    const res = await fetch(`http://127.0.0.1:${state.port}/api/remote${suffix}`, {
+      method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(body ? 35_000 : 3000),
+      headers: { authorization: `Bearer ${state.token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || '本机控制台请求失败');
+    return result;
+  }
+
+  async function remoteStatus(web, waitOnline = 0) {
+    await web.ensureWebServer();
     const until = Date.now() + waitOnline;
     for (;;) {
-      try {
-        const token = JSON.parse(fs.readFileSync(web.stateFile(), 'utf8')).token;
-        const res = await fetch(`http://127.0.0.1:${state.port}/api/remote`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3000) });
-        const view = await res.json();
-        if (Date.now() >= until || view.tunnel?.status === 'online' || view.tunnel?.status === 'error') return view;
-      } catch (e) { if (Date.now() >= until) throw e; }
+      const view = await consoleRemote(web);
+      if (typeof view.relayConfigured !== 'boolean') throw new Error('控制台还在运行旧版本，请等待会话空闲后再试');
+      if (Date.now() >= until || ['online', 'error'].includes(view.tunnel?.status)) return view;
       await new Promise((r) => setTimeout(r, 700));
     }
   }
 
+  async function setupRelay(ra, web) {
+    if (app.host) { out(c.red('请在本机终端或本机控制台「远程访问」页配置中继')); return; }
+    const before = ra.readRelay();
+    const url = await app.showDialog(new TextInputDialog({
+      title: '配置独立中继', question: '运营方提供的中继控制地址:', placeholder: 'https://remote.7bit.fun', initial: before?.relayUrl || '',
+      body: ['中继会转发登录和控制台流量。请核对运营方提供的 HTTPS 源地址，不要输入带账号、路径或查询参数的地址。', '开发时仅回环 IP 字面量可以用 HTTP。'],
+      validate: (s) => { try { ra.normalizeRelayUrl(s); return null; } catch (e) { return e.message; } },
+    }));
+    if (url === null) return;
+    const relayUrl = ra.normalizeRelayUrl(url);
+    const token = await app.showDialog(new TextInputDialog({
+      title: '信任此中继并验证', question: '该运营方签发的专用中继令牌:', secret: true,
+      body: [`只发送到：${relayUrl}`, ...(before && before.relayUrl !== relayUrl ? [`将替换中继 ${before.relayUrl}，必须使用新中继的令牌。`] : []),
+        '不要输入模型 API Key。地址和令牌验证后一起保存在本机；Esc 取消。',
+        ...(before ? ['换令牌也可能改变访问域名和选机列表，不会自动清除已有登录。不再信任旧中继时请先关闭访问并修改密码。'] : []),
+        ra.readRemote().enabled ? '远程访问已开启，保存后这台电脑会接入此中继。' : '保存配置不会开启远程访问。'],
+      validate: (s) => ra.validRelayToken(s) ? null : '令牌格式不正确，请检查运营方提供的专用令牌',
+    }));
+    if (token === null) return;
+    const h = await ra.configureRelay({ url: relayUrl, token });
+    const d = ra.readRemote();
+    out([`独立中继已验证，已分配地址：${h.handle}.${h.domain}`, c.dim(`${d.enabled ? '/web remote 查看连接状态' : '/web remote on 使用这个前缀开启访问'}${h.canRename ? '；/web remote rename 修改前缀' : '；运营方未开放改名'}。`)]);
+    if (d.enabled && ra.hasPassword(d)) await web.ensureWebServer();
+  }
+
   async function remoteAccess(web, action) {
     const ra = await import('../web/remote-access.js');
-    const cfg = app.runtime.config;
+    if (action === 'setup') {
+      try { await setupRelay(ra, web); } catch (e) { out(c.red(e.message)); }
+      return;
+    }
     if (action === 'off') {
       ra.setEnabled(false);
       out(`${c.green('✔')} 远程访问已关闭：${c.dim('外网打不开这台电脑的控制台了（本机的 /web 照常可用）。')}`);
@@ -896,41 +934,51 @@ export function buildCommands(app) {
       out(`${c.green('✔')} 密码已修改，所有远程登录的设备都已退出。`);
       return;
     }
+    const relay = ra.readRelay();
+    const setupHint = `${ra.NEEDS_RELAY}：在本机运行 /web remote setup。`;
+    if (action === 'rename') {
+      if (app.host) { out(c.red('只能在本机终端或本机控制台修改域名前缀')); return; }
+      if (!relay) { out(c.red(setupHint)); return; }
+      try {
+        const h = await ra.addressPrefix(relay);
+        if (!h.canRename) { out(c.yellow('运营方未允许修改域名前缀')); return; }
+        const wanted = await app.showDialog(new TextInputDialog({ title: '修改域名前缀', initial: h.handle, question: '新前缀:',
+          body: [`当前地址：${h.handle}.${h.domain}。修改后旧地址将失效，同一令牌下的电脑都会使用新地址。`, '3–20 个小写字母、数字或 -，字母开头且不以 - 结尾。'] }));
+        if (!wanted || wanted === h.handle) return;
+        await web.ensureWebServer();
+        if (!ra.sameRelay(relay, ra.readRelay())) throw new Error('中继配置已更改，请重新确认');
+        const next = await consoleRemote(web, '/handle', { handle: wanted.trim().toLowerCase() });
+        out(`已更新域名前缀：${next.handle}.${next.domain}`);
+      } catch (e) { out(c.red(e.message)); }
+      return;
+    }
     if (action === 'on') {
-      const login = gatewayLogin(cfg.gatewayUrl);
-      if (!login) { out(c.red(`远程访问通过 7bit.fun 网关：先 /connect 7bit.fun 连上网关。`)); return; }
+      if (!relay) { out(c.red(setupHint)); return; }
       if (!ra.hasPassword()) {
         const pw = await askPassword(ra);
         if (!pw) { out(c.dim('远程访问没有开启。')); return; }
         ra.setPassword(pw);
       }
-      // the address's prefix: chosen by the user the first time, not the one the gateway made up
-      let prefix;
-      try { prefix = await ra.addressPrefix(login); } catch (e) { out(c.red(`读不到域名前缀：${e.message}`)); return; }
-      while (prefix.auto) {
-        const wanted = await app.showDialog(new TextInputDialog({
-          title: '远程访问域名',
-          body: [`选一个域名前缀：https://<前缀>.${prefix.domain}`, '3–20 个小写字母、数字或 -，字母开头、不以 - 结尾；要唯一。'],
-          question: '前缀:',
-        }));
-        if (wanted === null || !String(wanted).trim()) { out(c.dim('远程访问没有开启。')); return; }
-        try { prefix = await ra.addressPrefix(login, String(wanted).trim().toLowerCase()); } catch (e) { out(c.yellow(e.message)); }
-      }
-      ra.setEnabled(true);
-      out(c.dim('正在连接网关…'));
-    } else if (action) { out(c.red('/web remote [on|off|password|logout]')); return; }
+      try {
+        await ra.addressPrefix(relay);
+        if (!ra.sameRelay(relay, ra.readRelay())) throw new Error('中继配置已更改，请重新确认');
+        ra.setEnabled(true);
+      } catch (e) { out(c.red(e.message)); return; }
+      out(c.dim('正在连接独立中继…'));
+    } else if (action) { out(c.red(remoteUsage)); return; }
     const d = ra.readRemote();
-    if (!d.enabled) {
-      out([`远程访问：${c.dim('关闭')}`, c.dim('/web remote on 开启：第一次选一个域名前缀，在手机上打开 https://<前缀>.7bit.fun，输入密码就能用这台电脑的 claude-pro 控制台。')]);
+    if (!d.enabled || !relay) {
+      out([`远程访问：${d.enabled ? c.yellow('未连接') : c.dim('关闭')}`, !relay ? setupHint : c.dim('/web remote on 使用已分配的前缀开启密码访问。'),
+        c.dim('/web remote password 设置或修改密码 · /web remote logout 让设备全部退出 · /web remote off 关闭')]);
       return;
     }
     let view;
-    try { view = await remoteStatus(web, { waitOnline: action === 'on' ? 12_000 : 0 }); } catch (e) { out(c.red(`控制台没有启动：${e.message}`)); return; }
+    try { view = await remoteStatus(web, action === 'on' ? 12_000 : 0); } catch (e) { out(c.red(`读不到控制台状态：${e.message}`)); return; }
     const t = view.tunnel || {};
     const lines = [];
     if (t.status === 'online') lines.push(`${c.green('✔')} 远程访问已开启：${c.bold(c.blue(`https://${t.host}`))}`, c.dim('在手机上打开它，输入密码。电脑休眠或关机时打不开；claude-pro 的任何会话启动时都会把它重新接上。'));
     else if (t.status === 'error') lines.push(c.red(`远程访问没有接上：${t.error}`));
-    else lines.push(c.yellow(`远程访问正在连接网关…${t.error ? c.dim(`（${t.error}）`) : ''}`));
+    else lines.push(c.yellow(`远程访问正在连接独立中继…${t.error ? c.dim(`（${t.error}）`) : ''}`));
     lines.push(c.dim(`登录着的设备 ${view.sessions?.length || 0} 台 · /web remote logout 让它们全部退出 · /web remote password 改密码 · /web remote off 关闭`));
     out(lines);
   }

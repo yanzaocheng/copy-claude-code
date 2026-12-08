@@ -16,7 +16,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from '../utils/proc.js';
 import { fileURLToPath } from 'node:url';
-import { CONFIG_DIR, VERSION, readGatewayLogin } from '../config.js';
+import { CONFIG_DIR, VERSION } from '../config.js';
 import { writeJson } from '../utils/jsonfile.js';
 import { machineName } from '../remote/peers.js';
 import { autostartStatus, setAutostart } from './autostart.js';
@@ -36,7 +36,7 @@ const BODY_LIMIT = 48 * 1024 * 1024; // (a message with six pictures of 5 MB, in
 const COOKIE = 'cpweb';
 export const stateFile = () => path.join(CONFIG_DIR, 'web.json');
 
-// (__Host-: only this host can set it, not a page of another 7bit.fun subdomain; plain on http, in tests)
+// __Host-: only the issued host can set it, not a page on a sibling subdomain. Plain on HTTP in loopback development.
 const REMOTE_COOKIE = 'cpremote';
 const remoteCookieName = (origin) => (String(origin).startsWith('https:') ? `__Host-${REMOTE_COOKIE}` : REMOTE_COOKIE);
 // the page's script: ES modules in js/ (main.js starts it), each served as /js/<name>.js
@@ -137,7 +137,7 @@ async function serve() {
   process.on('unhandledRejection', (e) => host?.unexpected(e, 'unhandled rejection'));
   // 远程访问: what marks a request that came through the tunnel (made by this process to itself; never leaves it)
   const tunnelSecret = crypto.randomBytes(24).toString('base64url');
-  let tunnel = null;
+  let tunnel = null, tunnelRelay = null;
   data.purgeTrash();
   let port = PORT;
   let lastActivity = Date.now();
@@ -188,36 +188,30 @@ async function serve() {
     return send(res, 200, { ok: true }, { 'set-cookie': `${remoteCookieName(origin)}=${value}; Path=/; HttpOnly; SameSite=Lax${origin.startsWith('https:') ? '; Secure' : ''}${maxAge ? `; Max-Age=${maxAge}` : ''}` });
   }
 
-  function remoteView() {
-    const d = ra.readRemote();
+  function remoteView(remote) {
+    const d = ra.readRemote(), relay = ra.readRelay();
+    const hasPassword = ra.hasPassword(d);
+    const error = !relay ? ra.NEEDS_RELAY : !hasPassword ? '需要设置远程访问密码' : null;
     const now = Date.now();
     return {
-      enabled: Boolean(d.enabled), hasPassword: ra.hasPassword(d), minPassword: ra.MIN_PASSWORD,
-      tunnel: tunnel ? tunnel.state : { status: d.enabled ? 'connecting' : 'off', host: null, error: null },
-      gateway: Boolean(gatewayLoginNow()),
+      enabled: Boolean(d.enabled), hasPassword, minPassword: ra.MIN_PASSWORD,
+      relayConfigured: Boolean(relay), relayUrl: !remote && relay ? relay.relayUrl : null, canConfigureRelay: !remote,
+      tunnel: d.enabled && !error && ra.sameRelay(tunnelRelay, relay) && tunnel ? tunnel.state :
+        { status: !d.enabled ? 'off' : error ? 'error' : 'connecting', host: null, since: null, error: d.enabled ? error : null },
       sessions: Object.entries(d.sessions || {}).filter(([, s]) => s.expires > now).map(([id, s]) => ({ id, created: s.created, lastSeen: s.lastSeen, expires: s.expires, ip: s.ip, ua: s.ua, remember: s.remember })),
       logins: (d.logins || []).slice(0, 15),
     };
   }
 
-  // The tunnel follows web-remote.json (changed here, or by /web remote in a session) and the gateway login.
-  // (as everywhere: an address saved before 2026-11-19 read as the gateway's present one)
-  function gatewayLoginNow() {
-    const g = readGatewayLogin();
-    return g?.apiKey ? { url: g.url || process.env.CLAUDE_PRO_GATEWAY_URL || 'https://7bit.fun', apiKey: g.apiKey } : null;
-  }
-  const gatewayHandle = (handle = null) => ra.addressPrefix(gatewayLoginNow(), handle);
-
-  function syncTunnel() {
-    const want = ra.readRemote().enabled && ra.hasPassword();
-    const login = want ? gatewayLoginNow() : null;
-    const key = login ? `${login.url}|${login.apiKey}` : '';
-    if (tunnel && tunnel.key === key) return;
+  // Settings may change in a terminal as well as in this process. No credential (including an enabled legacy
+  // installation) means no outbound connection at all. Never replace the password, sessions or desired toggle here.
+  function syncTunnel(force = false) {
+    const d = ra.readRemote();
+    const relay = d.enabled && ra.hasPassword(d) ? ra.readRelay() : null;
+    if (!force && ra.sameRelay(relay, tunnelRelay)) return;
     tunnel?.close();
-    tunnel = null;
-    if (!login) return;
-    tunnel = new ra.TunnelClient({ gatewayUrl: login.url, apiKey: login.apiKey, localPort: port, secret: tunnelSecret });
-    tunnel.key = key;
+    tunnelRelay = relay;
+    tunnel = relay ? new ra.TunnelClient({ ...relay, localPort: port, secret: tunnelSecret }) : null;
   }
 
   const server = http.createServer(async (req, res) => {
@@ -227,14 +221,22 @@ async function serve() {
     res.setHeader('referrer-policy', 'no-referrer');
     // only requests for this server by its own name: a page elsewhere cannot reach it through a name that points here
     if (!hosts().has(String(req.headers.host || '').toLowerCase())) return send(res, 421, { error: 'wrong host' });
-    let url; // (a path such as // is no address)
-    try { url = new URL(req.url, `http://127.0.0.1:${port}`); } catch { return send(res, 400, { error: 'bad request' }); }
-    // 远程访问: through the tunnel, from https://<prefix>.7bit.fun: its own password and cookie, and its own origin
-    const remote = equal(req.headers['x-cpweb-tunnel'], tunnelSecret) && /^(?:127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '');
-    // (the address the browser is at, https://<prefix>.7bit.fun, as the gateway says: changes must come from it)
+    let url;
+    try {
+      if (!req.url.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) throw new Error();
+      url = new URL(req.url, `http://127.0.0.1:${port}`);
+    } catch { return send(res, 400, { error: 'bad request' }); }
+    // Tunneled requests never use local auth, even if they happen to supply its cookie or bearer.
+    const remote = req.headers['x-cpweb-tunnel'] !== undefined;
+    if (remote && !(equal(req.headers['x-cpweb-tunnel'], tunnelSecret) && req.socket.remoteAddress === '127.0.0.1')) return send(res, 403, { error: 'invalid tunnel' });
+    // TunnelClient pins this origin to the host issued for the currently authenticated relay credential.
     const remoteOrigin = remote ? String(req.headers['x-cpweb-origin'] || '').toLowerCase() : '';
     const ip = remote ? String(req.headers['x-cpweb-ip'] || '') : '127.0.0.1';
     try {
+      if (remote) {
+        const d = ra.readRemote();
+        if (!d.enabled || !ra.hasPassword(d) || !ra.sameRelay(tunnelRelay, ra.readRelay()) || !tunnel?.state.host || req.headers['x-cpweb-host'] !== tunnel.state.host) return send(res, 403, { error: '远程访问未连接' });
+      }
       if (req.method === 'GET' && PUBLIC_ASSETS.has(url.pathname)) {
         const [file, type] = STATIC[url.pathname];
         res.writeHead(200, { 'content-type': type, 'cache-control': 'max-age=86400' });
@@ -248,11 +250,11 @@ async function serve() {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'" });
           return res.end(fs.readFileSync(path.join(HERE, 'login.html')));
         }
+        if (req.method !== 'GET' && req.method !== 'HEAD' && (!remoteOrigin || String(req.headers.origin || '').toLowerCase() !== remoteOrigin)) return send(res, 403, { error: 'cross-site request refused' });
         if (url.pathname === '/api/logout' && req.method === 'POST') {
           ra.endSession(cookieOf(req, remoteCookieName(remoteOrigin)));
           return send(res, 200, { ok: true }, { 'set-cookie': `${remoteCookieName(remoteOrigin)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${remoteOrigin.startsWith('https:') ? '; Secure' : ''}` });
         }
-        if (req.method !== 'GET' && req.method !== 'HEAD' && String(req.headers.origin || '').toLowerCase() !== remoteOrigin) return send(res, 403, { error: 'cross-site request refused' });
       }
       // Whether this is the console that holds the secret, asked before claude-pro sends it here (someone else may be
       // listening on the port of a console that has ended): the answer proves it without giving it away.
@@ -287,7 +289,7 @@ async function serve() {
         return res.end(pages[file]);
       }
       if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
-      const bearer = equal(String(req.headers.authorization || '').replace(/^Bearer /, ''), token);
+      const bearer = !remote && equal(String(req.headers.authorization || '').replace(/^Bearer /, ''), token);
       const authed = remote || bearer || equal(cookieOf(req, COOKIE), token);
       if (!authed) return send(res, 401, { error: '需要从 claude-pro 打开：在会话里输入 /web，或运行 claude-pro web' });
       // the cookie lives on while the page is used (an installed app opens at / and has no ?t= to renew it)
@@ -312,35 +314,41 @@ async function serve() {
       // a newer console was started (ensureWebServer): this one gives way once its sessions are idle
       if (url.pathname === '/api/handover' && req.method === 'POST') { host?.requestHandover(); return send(res, 200, { ok: true }); }
       // 远程访问's own settings: on or off, the password, the devices logged in, the recent logins
-      if (url.pathname === '/api/remote' && req.method === 'GET') return send(res, 200, remoteView());
+      if (url.pathname === '/api/remote' && req.method === 'GET') return send(res, 200, remoteView(remote));
+      if (url.pathname === '/api/remote/relay' && req.method === 'POST') {
+        if (remote) return send(res, 403, { error: '只能在本机控制台配置独立中继' });
+        const body = await readBody(req, { limit: 4096, timeoutMs: 10_000 });
+        const prefix = await ra.configureRelay({ url: body?.url, token: body?.token });
+        syncTunnel(true);
+        return send(res, 200, prefix);
+      }
       // 开机自动启动 (on the 远程访问 page): the console started at log-in
       if (url.pathname === '/api/autostart' && req.method === 'GET') return send(res, 200, autostartStatus());
       if (url.pathname === '/api/autostart' && req.method === 'POST') {
         const body = (await readBody(req)) || {};
         try { return send(res, 200, await setAutostart(body.enabled === true)); } catch (e) { return send(res, 400, { error: e.message }); }
       }
-      if (url.pathname === '/api/remote/handle' && req.method === 'GET') {
-        try { return send(res, 200, await gatewayHandle()); } catch (e) { return send(res, e.status || 502, { error: e.message }); }
+      if (url.pathname === '/api/remote/handle' && req.method === 'GET') return send(res, 200, await ra.addressPrefix(ra.readRelay()));
+      if (url.pathname === '/api/remote/handle' && req.method === 'POST') {
+        if (remote) return send(res, 403, { error: '只能在本机控制台修改域名前缀' });
+        const { handle } = (await readBody(req, { limit: 1024 })) || {};
+        if (typeof handle !== 'string' || !handle) return send(res, 400, { error: '需要填写域名前缀' });
+        const prefix = await ra.renameHandle(handle);
+        syncTunnel(true);
+        return send(res, 200, prefix);
       }
       if (url.pathname === '/api/remote' && req.method === 'POST') {
-        const body = (await readBody(req)) || {};
-        // the prefix chosen (the first time, or changed): set at the gateway before anything else
-        if (typeof body.handle === 'string' && body.handle.trim()) {
-          try { await gatewayHandle(body.handle.trim().toLowerCase()); } catch (e) { return send(res, e.status || 502, { error: e.message }); }
-          // (an open tunnel took its host when it connected: again, for the new one)
-          tunnel?.close();
-          tunnel = null;
-        }
+        const body = (await readBody(req, { limit: 64 * 1024 })) || {};
+        // No alternate way to set a relay, target or prefix, including through an already authenticated tunnel.
+        if (Object.keys(body).some((k) => !['enabled', 'password', 'logoutAll'].includes(k))) return send(res, remote ? 403 : 400, { error: '请在本机通过独立中继设置配置地址或域名前缀' });
+        if (body.enabled === true && !ra.readRelay()) return send(res, 409, { error: ra.NEEDS_RELAY });
         if (typeof body.password === 'string' && body.password) {
           try { ra.setPassword(body.password); } catch (e) { return send(res, 400, { error: e.message }); }
         }
-        if (typeof body.enabled === 'boolean') {
-          if (body.enabled && !ra.hasPassword()) return send(res, 400, { error: '先设一个密码' });
-          ra.setEnabled(body.enabled);
-        }
+        if (typeof body.enabled === 'boolean') ra.setEnabled(body.enabled);
         if (body.logoutAll) ra.endAllSessions();
         syncTunnel();
-        return send(res, 200, remoteView());
+        return send(res, 200, remoteView(remote));
       }
 
       // an image of a running session's conversation, from its peer server
@@ -482,10 +490,10 @@ const linkCodes = new Map(); // one-time log-in codes -> until when
 // console of claude-pro 0.18 and before, which does not answer that, one whose process is this user's. Nothing is sent
 // to the port before (another user of the computer may listen there once the console has ended).
 export async function consoleIsOurs(state) {
-  if (!state?.port || !state.token) return false;
+  if (!Number.isInteger(state?.port) || state.port < 1 || state.port > 65535 || !state.token) return false;
   const n = crypto.randomBytes(18).toString('base64url');
   try {
-    const res = await fetch(`http://127.0.0.1:${state.port}/api/hello?n=${n}`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`http://127.0.0.1:${state.port}/api/hello?n=${n}`, { redirect: 'error', signal: AbortSignal.timeout(1500) });
     if (res.ok) return equal(String((await res.json())?.proof || ''), consoleProof(state.token, n));
     if (res.status !== 401) return false;
   } catch { return false; }
@@ -495,7 +503,7 @@ export async function consoleIsOurs(state) {
 async function ping(state) {
   if (!(await consoleIsOurs(state))) return null;
   try {
-    const res = await fetch(`http://127.0.0.1:${state.port}/api/ping`, { headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`http://127.0.0.1:${state.port}/api/ping`, { redirect: 'error', headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) });
     return res.ok ? await res.json() : null;
   } catch { return null; }
 }
@@ -510,7 +518,7 @@ export async function ensureWebServer() {
   if (alive && alive.code !== codeStamp()) {
     if (alive.hosted) {
       // it runs sessions: they are not cut off, it gives way once they are idle, handing them over (it is used meanwhile)
-      await fetch(`http://127.0.0.1:${state.port}/api/handover`, { method: 'POST', headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) }).catch(() => {});
+      await fetch(`http://127.0.0.1:${state.port}/api/handover`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) }).catch(() => {});
     } else {
       try { process.kill(alive.pid); } catch { /* gone already */ }
       await sleep(300);
@@ -538,7 +546,7 @@ export async function ensureWebServer() {
   }
   let code = null;
   try {
-    const res = await fetch(`http://127.0.0.1:${state.port}/api/link`, { method: 'POST', headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`http://127.0.0.1:${state.port}/api/link`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) });
     if (res.ok) code = (await res.json()).code;
   } catch { /* an older console: the secret in the link */ }
   return { url: `http://127.0.0.1:${state.port}/?${code ? `c=${code}` : `t=${state.token}`}`, port: state.port, started };
