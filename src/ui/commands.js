@@ -890,7 +890,7 @@ export function buildCommands(app) {
     if (app.host) { out(c.red('请在本机终端或本机控制台「远程访问」页配置中继')); return; }
     const before = ra.readRelay();
     const url = await app.showDialog(new TextInputDialog({
-      title: '配置独立中继', question: '运营方提供的中继控制地址:', placeholder: 'https://remote.7bit.fun', initial: before?.relayUrl || '',
+      title: '配置独立中继', question: '运营方提供的中继控制地址:', placeholder: 'https://remote.market3.fun', initial: before?.relayUrl || '',
       body: ['中继会转发登录和控制台流量。请核对运营方提供的 HTTPS 源地址，不要输入带账号、路径或查询参数的地址。', '开发时仅回环 IP 字面量可以用 HTTP。'],
       validate: (s) => { try { ra.normalizeRelayUrl(s); return null; } catch (e) { return e.message; } },
     }));

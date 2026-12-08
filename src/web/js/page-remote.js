@@ -103,7 +103,7 @@ export async function remotePage() {
 function setupDialog(v, done) {
   const m = modal({
     title: "配置独立中继", sub: "中继会转发登录和控制台流量。请核对运营方提供的地址，只信任你认可的运营方。",
-    body: `<form id="rRelayForm" autocomplete="off"><label class="field">中继控制地址<small>HTTPS 源地址，不含路径、账号或查询参数。开发时仅回环 IP 可以用 HTTP。</small><input type="url" required id="rRelayUrl" spellcheck="false" placeholder="https://remote.7bit.fun" value="${esc(v.relayUrl || "")}"></label>
+    body: `<form id="rRelayForm" autocomplete="off"><label class="field">中继控制地址<small>HTTPS 源地址，不含路径、账号或查询参数。开发时仅回环 IP 可以用 HTTP。</small><input type="url" required id="rRelayUrl" spellcheck="false" placeholder="https://remote.market3.fun" value="${esc(v.relayUrl || "")}"></label>
       <label class="field">专用中继令牌<small>粘贴该中继签发的令牌，不是模型 API Key。已保存的令牌不会回显或自动填入。</small><input type="password" required id="rRelayToken" autocomplete="off" spellcheck="false" pattern="cpr_[A-Za-z0-9_\\-]{43}" placeholder="cpr_…"></label></form>
       <p class="muted">地址与令牌会一起验证、一起保存。换地址必须使用新中继的令牌。${v.relayConfigured ? "换令牌也可能改变访问域名和选机列表，不会清除已有登录。不再信任旧中继时，请先关闭访问并修改密码。" : ""}${v.enabled ? "远程访问已开启，验证成功后这台电脑会接入该中继。" : "保存配置不会开启远程访问。"}</p>`,
     foot: '<span class="modal-error"></span><button class="button secondary" data-close>取消</button><button type="submit" form="rRelayForm" class="button" id="rSaveRelay">信任此中继，验证并保存</button>',
