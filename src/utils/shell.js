@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from './proc.js';
-import { OutputDecoder } from './encoding.js';
+import { execFile, spawn, spawnSync } from './proc.js';
+import { OutputDecoder, decodeOutput } from './encoding.js';
 
 const isWin = process.platform === 'win32';
 let shellCache;
@@ -227,7 +227,6 @@ export function killTreeSync(child, { orphans = false } = {}) {
   }
 }
 
-// Run a quick command and return stdout (used for git info etc.). Never throws.
 // The environment of what the program starts (Bash, REPL, hooks, MCP servers): non-interactive and colour free, and
 // without what makes a process a restartable session of this program (a hook that ran `claude-pro -p` was given the
 // Restart tool and the prompt about its own source).
@@ -239,6 +238,48 @@ export function childEnv() {
   return env;
 }
 
+// Windows: a process keeps the environment it started with and hands it on, so a program installed after claude-pro
+// (or its console) started, by an installer that adds its folder to the PATH in the registry, was "command not found"
+// in the Bash tool and in the console's terminals, while a PowerShell the user opened anew found it (agy,
+// 2026-12-08). This appends to this process's PATH the registry's entries it lacks (at the end, so what the process
+// put first stays first), and what starts after it inherits them. Two reg.exe calls, about 40 ms: at most every few
+// seconds.
+const REGISTRY_ENV = ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', 'HKCU\\Environment'];
+let pathRefresh = null;
+let pathReadAt = 0;
+const pathKey = (entry) => entry.trim().replace(/^"(.*)"$/, '$1').replace(/[\\/]+$/, '').toLowerCase();
+
+function registryPath(key) {
+  const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+  return new Promise((resolve) => {
+    execFile(reg, ['query', key, '/v', 'Path'], { windowsHide: true, encoding: 'buffer', timeout: 5000 }, (e, out) => {
+      resolve(e ? '' : /^\s+Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/mi.exec(decodeOutput(out))?.[1].trim() || '');
+    });
+  });
+}
+
+export function refreshPath() {
+  if (!isWin) return Promise.resolve(false);
+  if (pathRefresh) return pathRefresh;
+  if (Date.now() - pathReadAt < 3000) return Promise.resolve(false);
+  pathRefresh = Promise.all(REGISTRY_ENV.map(registryPath)).then((values) => {
+    const current = process.env.PATH || '';
+    const have = new Set(current.split(';').map(pathKey));
+    const added = [];
+    for (const raw of values.join(';').split(';')) {
+      const entry = raw.trim().replace(/%([^%;]+)%/g, (all, name) => process.env[name] ?? all);
+      const key = pathKey(entry);
+      if (!key || entry.includes('%') || have.has(key)) continue; // ("%JAVA_HOME%\bin" of an unset variable: skipped)
+      have.add(key);
+      added.push(entry);
+    }
+    if (added.length) process.env.PATH = [current.replace(/;+$/, ''), ...added].filter(Boolean).join(';');
+    return added.length > 0;
+  }).catch(() => false).finally(() => { pathRefresh = null; pathReadAt = Date.now(); });
+  return pathRefresh;
+}
+
+// Run a quick command and return stdout (used for git info etc.). Never throws.
 export function run(cmd, args, { cwd, timeout = 5000, maxBuffer = 1024 * 1024 } = {}) {
   try {
     const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout, maxBuffer, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });

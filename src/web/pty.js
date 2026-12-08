@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, onPath } from '../utils/proc.js';
 import { CONFIG_DIR } from '../config.js';
-import { findShell } from '../utils/shell.js';
+import { findShell, refreshPath } from '../utils/shell.js';
 import { httpError } from './data.js';
 
 const isWin = process.platform === 'win32';
@@ -170,6 +170,7 @@ export async function createTerminal(body) {
   const list = shells();
   const sh = list.find((x) => x.id === body.shell) || list[0];
   if (!sh) throw httpError(409, '这台电脑上没有找到可用的 shell');
+  await refreshPath();
   const env = terminalEnv();
   // (a console started without a login session's environment, on Linux or macOS: the shell in the C locale draws a
   // Chinese file name as escapes. Git Bash sets it itself, in its login profile.)

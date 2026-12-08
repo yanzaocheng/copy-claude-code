@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { childEnv, findShell, killTree, spawnShell, watchShell } from '../utils/shell.js';
+import { childEnv, findShell, killTree, refreshPath, spawnShell, watchShell } from '../utils/shell.js';
 import { stripAnsi } from '../ui/ansi.js';
 import { toolResultsDir } from '../core/session.js';
 import { startShell, listShells, readShell, killShell, endShells, releaseShells, adoptShells } from '../core/shells.js';
@@ -84,6 +84,7 @@ When you commit (the system prompt says when): run git status, git diff and git 
       const stdinText = typeof input.stdin === 'string' ? input.stdin : undefined;
       let cwd = ctx.cwd;
       if (!fs.existsSync(cwd)) cwd = ctx.projectRoot;
+      await refreshPath();
 
       if (input.run_in_background) {
         let id;

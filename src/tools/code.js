@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from '../utils/proc.js';
-import { killTree, killTreeSync } from '../utils/shell.js';
+import { killTree, killTreeSync, refreshPath } from '../utils/shell.js';
 import { OutputDecoder } from '../utils/encoding.js';
 import { stripAnsi } from '../ui/ansi.js';
 import { childEnv, truncateOutput, saveFullOutput } from './bash.js';
@@ -379,6 +379,7 @@ Use it to work with data: load a log, a JSON or CSV file, a database or an API r
       const { label } = LANGUAGES[lang];
       const code = typeof input.code === 'string' ? input.code : '';
       const key = `${config?.owner || ''} ${lang}`;
+      if (input.reset || !interpreters.get(key)?.alive) await refreshPath(); // (a new process: with programs installed since)
       let interp = interpreters.get(key);
       const notes = [];
       if (input.reset && interp) {
