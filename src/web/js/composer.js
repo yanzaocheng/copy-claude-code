@@ -1,6 +1,7 @@
 // The message box of a new conversation and of a live one: text, images, quotes, @ and / completions, the model.
 
-import { esc, toast, fail, fmtTokens, ICON, $ } from "./util.js";
+import { api, esc, toast, fail, fmtTokens, ICON, $ } from "./util.js";
+import { captureDrop, resolveDrop, pathInsertion } from "./composer-drop.js";
 import { vendorIcon, vendorOf, makerOf, MAKER_NAMES } from "./vendor-icons.js";
 import { MAX_IMAGES, prepareImage } from "./images.js";
 import { view } from "./view.js";
@@ -87,7 +88,7 @@ const suggestNote = (d) => (d === "file" ? "文件" : d === "directory" ? "目�
 // completions of what is typed at the cursor, `@` (files, and sessions here and on the other computers) and
 // `/commands`, as the terminal's input box offers them ({items, from, to}); without it there are none.
 export function composer(box, { placeholder, onSend, onSendNow = null, onRecall = null, left = "", right = "", dropZone = box, draftKey = "", suggest = null }) {
-  box.innerHTML = `<form class="composer"><div class="quotes hidden"></div><div class="thumbs hidden"></div><textarea rows="1" placeholder="${esc(placeholder)}"></textarea>
+  box.innerHTML = `<form class="composer"><div class="quotes hidden"></div><div class="thumbs hidden"></div><textarea rows="1" title="可拖入应用快捷方式来插入路径，或拖入图片作为附件" placeholder="${esc(placeholder)}"></textarea>
       <div class="composer-bar"><button type="button" class="icon-btn" data-add title="添加图片（也可以粘贴或拖进来）" aria-label="添加图片">${ICON.add}</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         <span class="composer-left">${left}</span><span class="grow"></span><span class="composer-right">${right}</span>
         <button type="button" class="round-btn stop hidden" data-stop title="停止当前任务（Esc）">${ICON.stop}</button><button type="submit" class="round-btn" data-send title="发送（Enter）" disabled>${ICON.send}</button></div></form>`;
@@ -97,10 +98,10 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
   // 引用: passages of the conversation chosen with 引用文本, sent before the message as Markdown quotes; kept
   // with the draft
   let quotes = draftKey ? [...(draftQuotes.get(draftKey) || [])] : [];
-  let sending = false;
+  let sending = false, readingDrop = false, disposed = false;
   let urgent = false; // (the submit comes from Ctrl+Enter)
   const keep = () => { saveDraft(draftKey, input.value, images); if (draftKey) { if (quotes.length) draftQuotes.set(draftKey, [...quotes]); else draftQuotes.delete(draftKey); } };
-  const ready = () => { send.disabled = sending || (!input.value.trim() && !images.length && !quotes.length); };
+  const ready = () => { send.disabled = sending || readingDrop || (!input.value.trim() && !images.length && !quotes.length); };
   const paintQuotes = () => {
     quoteBox.classList.toggle("hidden", !quotes.length);
     quoteBox.innerHTML = quotes.map((q, i) => `<div class="quote-chip" title="${esc(q)}"><span class="quote-mark" aria-hidden="true">“</span><span class="quote-text">${esc(q.replace(/\s+/g, " "))}</span><button type="button" data-unquote="${i}" title="去掉这条引用" aria-label="去掉这条引用">×</button></div>`).join("");
@@ -125,7 +126,11 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
     const list = [...files].filter((f) => f && f.type.startsWith("image/"));
     for (const f of list) {
       if (images.length >= MAX_IMAGES) { toast(`一条消息最多 ${MAX_IMAGES} 张图片`, "error"); break; }
-      try { images.push(await prepareImage(f)); } catch (err) { fail(err); }
+      try {
+        const image = await prepareImage(f);
+        if (disposed || !box.isConnected) { URL.revokeObjectURL(image.url); return; }
+        images.push(image);
+      } catch (err) { fail(err); }
     }
     paint();
     input.focus();
@@ -230,15 +235,55 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
     const files = [...(e.clipboardData?.items || [])].filter((it) => it.kind === "file").map((it) => it.getAsFile());
     if (files.some((f) => f?.type.startsWith("image/"))) { e.preventDefault(); add(files); }
   });
-  dropZone.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); box.classList.add("dropping"); } });
+  const localConsole = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const desktopLookup = localConsole && /win/i.test(navigator.userAgentData?.platform || navigator.platform)
+    ? async (files) => (await api("/api/desktop-drop", { method: "POST", body: { files } })).paths : null;
+  dropZone.addEventListener("dragover", (e) => {
+    if ([...(e.dataTransfer?.types || [])].some((t) => t === "Files" || t === "text/uri-list")) {
+      e.preventDefault(); e.dataTransfer.dropEffect = "copy"; box.classList.add("dropping");
+    }
+  });
   dropZone.addEventListener("dragleave", (e) => { if (!dropZone.contains(e.relatedTarget)) box.classList.remove("dropping"); });
-  dropZone.addEventListener("drop", (e) => { box.classList.remove("dropping"); if (e.dataTransfer?.files?.length) { e.preventDefault(); add(e.dataTransfer.files); } });
+  dropZone.addEventListener("drop", async (e) => {
+    box.classList.remove("dropping");
+    const data = captureDrop(e.dataTransfer);
+    if (!data) {
+      if ([...(e.dataTransfer?.types || [])].includes("Files")) {
+        e.preventDefault(); toast("浏览器没有提供这个图标的路径；请在资源管理器中「复制为路径」后粘贴。", "error");
+      }
+      return; // ordinary text and web links keep their native behavior
+    }
+    e.preventDefault();
+    if (sending || readingDrop) return toast("请等当前操作完成，再拖入文件");
+    const before = input.value, start = input.selectionStart, end = input.selectionEnd;
+    readingDrop = true; ready();
+    try {
+      const dropped = await resolveDrop(data, desktopLookup);
+      if (disposed || !box.isConnected) return;
+      if (dropped.paths.length) {
+        // If the user typed or moved the caret during a lookup, don't replace a newly selected passage.
+        const unchanged = input.value === before && input.selectionStart === start && input.selectionEnd === end;
+        const to = input.selectionEnd, from = unchanged ? start : to;
+        input.setRangeText(pathInsertion(input.value, from, to, dropped.paths), from, to, "end");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      }
+      if (dropped.images.length) await add(dropped.images);
+      if (disposed || !box.isConnected) return;
+      const notes = [];
+      if (dropped.missing) notes.push(`${dropped.missing} 项未能取得完整路径。可在资源管理器中右键「复制为路径」，再粘贴到输入框。`);
+      if (dropped.skipped) notes.push(`一次最多拖入 16 项，已略过 ${dropped.skipped} 项。`);
+      if (!localConsole && dropped.paths.length) notes.push("已插入浏览器所在电脑的路径，请确认运行会话的电脑也能访问。");
+      if (notes.length) toast(notes.join(" "), dropped.missing || dropped.skipped ? "error" : "ok");
+    } catch (err) { if (!disposed) fail(err); }
+    finally { readingDrop = false; ready(); }
+  });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const typed = input.value;
     const now = urgent;
     urgent = false;
-    if (sending) return;
+    if (sending || readingDrop) return;
     if (!typed.trim() && !images.length && !quotes.length) { if (now) onSendNow?.(); return; }
     // the quotes first, each a Markdown block quote, then what was typed
     const quoted = quotes.map((q) => q.split(/\r?\n/).map((l) => `> ${l}`.trimEnd()).join("\n")).join("\n\n");
@@ -305,7 +350,7 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
     setBusy(busy) { $("[data-stop]", box).classList.toggle("hidden", !busy); },
     onStop(fn) { $("[data-stop]", box).addEventListener("click", fn); },
     // (images of a draft stay: they come back with it)
-    dispose() { for (const img of images) if (!draftImages.get(draftKey)?.includes(img)) URL.revokeObjectURL(img.url); },
+    dispose() { disposed = true; for (const img of images) if (!draftImages.get(draftKey)?.includes(img)) URL.revokeObjectURL(img.url); },
   };
 }
 

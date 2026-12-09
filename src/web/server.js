@@ -62,7 +62,7 @@ const PUBLIC_ASSETS = new Set(['/favicon.svg', '/manifest.webmanifest', '/icon-1
 // started by older code gives way to the new one.
 export function codeStamp() {
   const routeFiles = fs.readdirSync(path.join(HERE, 'routes')).filter((f) => f.endsWith('.js')).map((f) => path.join('routes', f));
-  const files = ['server.js', 'api.js', ...routeFiles, 'data.js', 'files.js', 'git.js', 'pty.js', 'remote-access.js', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'logo.svg', 'manifest.webmanifest'].map((f) => path.join(HERE, f));
+  const files = ['server.js', 'api.js', ...routeFiles, 'data.js', 'files.js', 'git.js', 'pty.js', 'remote-access.js', 'desktop-drop.js', 'desktop-drop.ps1', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'logo.svg', 'manifest.webmanifest'].map((f) => path.join(HERE, f));
   files.push(path.join(HERE, '..', 'remote', 'live.js'), path.join(HERE, '..', 'remote', 'remote.js'), path.join(HERE, '..', 'core', 'session.js'), path.join(HERE, '..', 'providers', 'choices.js'), path.join(HERE, '..', 'config.js'), path.join(HERE, '..', 'updater.js'));
   const times = files.map((f) => { try { return Math.round(fs.statSync(f).mtimeMs); } catch { return 0; } });
   return `${VERSION}:${crypto.createHash('sha1').update(times.join(',')).digest('hex').slice(0, 10)}`;
@@ -299,6 +299,13 @@ async function serve() {
         // a change only from the console's own page
         if (!origins().has(String(req.headers.origin || '').toLowerCase())) return send(res, 403, { error: 'cross-site request refused' });
         if (req.headers['content-length'] && req.headers['content-length'] !== '0' && !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return send(res, 415, { error: 'JSON body required' });
+      }
+      if (url.pathname === '/api/desktop-drop' && req.method === 'POST') {
+        if (remote) return send(res, 403, { error: '只能在本机控制台解析桌面文件' });
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON body required' });
+        const body = await readBody(req, { limit: 32 * 1024, timeoutMs: 3000 });
+        const { resolveDesktopDrop } = await import('./desktop-drop.js');
+        return send(res, 200, { paths: await resolveDesktopDrop(body) });
       }
       // a log-in link (see /?c=), for claude-pro on this computer
       if (url.pathname === '/api/link' && req.method === 'POST') {
