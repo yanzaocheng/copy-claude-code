@@ -1,10 +1,34 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, hydrate } from '../src/web/js/transcript-model.js';
+import { applyEvent, applyBatch, hydrate } from '../src/web/js/transcript-model.js';
 import { transcriptItems, snapshotItems } from '../src/remote/remote.js';
 import { INTERRUPT_MESSAGE, INTERRUPT_TOOL_MESSAGE } from '../src/core/agent.js';
 
 describe('transcript-model reducer', () => {
+  it('reduces all deltas/progress in order but draws each item once, without regrouping unchanged history', () => {
+    const s = hydrate([{ k: 'text', text: 'a', open: true }, { k: 'tool', id: 'tool', status: 'running', sub: [], subCount: 0 }]);
+    const events = [{ t: 'delta', text: 'b' }, { t: 'progress', id: 'tool', text: '1' }, { t: 'sub', id: 'tool', head: 'head' }, { t: 'delta', text: 'c' }, { t: 'progress', id: 'tool', text: '2' }];
+    const reference = hydrate(structuredClone(s.items));
+    for (const e of events) applyEvent(reference, e);
+    const r = applyBatch(s, events);
+    assert.deepEqual(s, reference);
+    assert.deepEqual([...r.dirty], s.items);
+    assert.equal(r.regroup, false);
+    assert.equal(applyBatch(s, [{ t: 'progress', id: 'unknown' }]).dirty.size, 0);
+  });
+
+  it('updates implicitly closed streams and regroups on appended items, completed tools or output boundaries', () => {
+    const s = hydrate([]);
+    const first = applyBatch(s, [{ t: 'start', kind: 'thinking' }, { t: 'delta', text: 'plan' }]);
+    assert.equal(first.regroup, true);
+    const second = applyBatch(s, [{ t: 'start', kind: 'text' }, { t: 'delta', text: 'answer' }, { t: 'stop' }]);
+    assert.deepEqual([...second.dirty], s.items);
+    assert.equal(s.items[0].open, false); assert.equal(s.items[1].open, false);
+    applyBatch(s, [{ t: 'tool', id: 'a' }, { t: 'output', lines: [''] }]);
+    assert.equal(applyBatch(s, [{ t: 'done', id: 'a', head: 'final', status: 'done' }]).regroup, true);
+    assert.equal(applyBatch(s, [{ t: 'output', lines: ['✻ Done at 11:00'] }]).regroup, true);
+  });
+
   it('reduces streamed text, thinking, tools, and adjacent output lines', () => {
     const state = hydrate([]);
     applyEvent(state, { t: 'user', text: 'hello' });

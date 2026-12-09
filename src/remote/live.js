@@ -44,10 +44,12 @@ export class LiveFeed {
   attach(res) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
     res.socket?.setNoDelay?.(true);
+    // A snapshot already includes pending events. Deliver them only to the earlier viewers before admitting this one.
+    if (this.active && this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; this.flush(); }
     if (!this.state) this.state = hydrate(this.items());
-    this.clients.add(res);
     const status = this.status();
-    this.lastStatus = statusKey(status);
+    if (!this.active) this.lastStatus = statusKey(status);
+    this.clients.add(res);
     this.write(res, { t: 'snapshot', items: snapshotItems(this.state.items), status });
     res.on('close', () => this.detach(res));
     this.statusTimer ??= setInterval(() => this.checkStatus(), STATUS_MS);
@@ -126,8 +128,12 @@ export class LiveFeed {
       if (applyEvent(this.state, ev)) this.events.push(ev);
     }
     this.progress.clear();
-    if (this.events.length) this.broadcast({ t: 'batch', events: this.events.splice(0) });
-    this.checkStatus();
+    if (!this.events.length) return;
+    const events = this.events.splice(0);
+    this.broadcast({ t: 'batch', events });
+    // Status reads prompt metadata from disk. Sample on the status timer, not on each streaming/progress flush;
+    // still show turn and tool transitions promptly, without waiting for the timer.
+    if (events.some(e => e.t === 'user' || e.t === 'start' || e.t === 'stop' || e.t === 'tool' || e.t === 'done')) this.checkStatus();
   }
 
   checkStatus() {

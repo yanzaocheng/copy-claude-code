@@ -10,7 +10,7 @@ export function truncated(item) {
 }
 
 // Watches the tool calls in `root` whose output was shortened; when one comes near the view its whole output is
-// fetched (fetch(id) → text) and handed to onWhole(id, text). Returns {observe(), disconnect()}.
+// fetched (fetch(id) → text) and handed to onWhole(id, text). Returns {observe(scope = root), disconnect()}.
 export function wholeOutputs(root, fetch, onWhole) {
   const asked = new Set();
   const io = new IntersectionObserver((entries) => {
@@ -24,7 +24,7 @@ export function wholeOutputs(root, fetch, onWhole) {
     }
   }, { root: root.closest(".chat-scroll") || null, rootMargin: "600px 0px" });
   return {
-    observe() { for (const n of root.querySelectorAll("[data-cut]")) if (!asked.has(n.dataset.cut)) io.observe(n); },
+    observe(scope = root) { for (const n of scope.querySelectorAll("[data-cut]")) if (!asked.has(n.dataset.cut)) io.observe(n); },
     disconnect() { io.disconnect(); },
   };
 }

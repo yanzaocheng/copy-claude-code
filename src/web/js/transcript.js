@@ -5,7 +5,7 @@ import { ansi, ansiLines, plain, md } from "./markdown.js";
 import { folded } from "./images.js";
 import { truncated } from "./dialogs.js";
 
-export { applyEvent, hydrate } from "./transcript-model.js";
+export { applyEvent, applyBatch, hydrate } from "./transcript-model.js";
 
 const trimBlank = (lines) => {
   const out = Array.isArray(lines) ? lines.slice() : [];
@@ -187,7 +187,8 @@ const shownHead = new WeakMap();
 // a box of procHtml brought up to date: its line, and open or folded unless the user chose (data-user)
 export function updateProc(box, p, { open, running = false }) {
   if (box.dataset.user !== "1" && box.classList.contains("open") !== open) setProcOpen(box, open);
-  box.dataset.complete = p.complete ? "1" : "0";
+  const complete = p.complete ? "1" : "0";
+  if (box.dataset.complete !== complete) box.dataset.complete = complete;
   const html = procHead(p, running);
   if (shownHead.get(box) !== html) { box.firstElementChild.innerHTML = html; shownHead.set(box, html); }
 }

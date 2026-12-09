@@ -1,8 +1,8 @@
 // A running session, live: its transcript as it streams, its status, its dialogs, and the message box.
 
 import { esc, api, toast, fail, fmtTokens, fmtUsd, fmtDuration, pathButton, writeClipboard, ICON, $, $$ } from "./util.js";
-import { ansi, ansiLines, md, plain } from "./markdown.js";
-import { applyEvent, hydrate, itemHtml, wireForks, wireCopies, processBlocks, procHtml, procOpen, updateProc, setProcOpen, procToggleButton, wireProcToggle } from "./transcript.js";
+import { ansi, ansiLines, md, plain, updateStream } from "./markdown.js";
+import { applyBatch, hydrate, itemHtml, wireForks, wireCopies, processBlocks, procHtml, procOpen, updateProc, setProcOpen, procToggleButton, wireProcToggle } from "./transcript.js";
 import { wholeOutputs } from "./dialogs.js";
 import { view, page, mobileLayout } from "./view.js";
 import { ws, loadWorkspace, archive, putAway } from "./workspace.js";
@@ -148,8 +148,9 @@ export function liveView(peerId) {
     }, { title: "迁移到其他目录", action: "迁移到这个目录" });
   }
 
-  function render(item) {
+  function render(item, observe = true) {
     let node = elements.get(item);
+    if (node && item.k === "text" && item.open) { updateStream(node.querySelector(".md"), item.text); return; }
     const html = itemHtml(item, { full, canExpand: true, canEdit: true, image: (n) => `/api/live/${peerId}/image/${n}`, cwd: status.cwd });
     if (!node) {
       if (!html) return;
@@ -161,7 +162,7 @@ export function liveView(peerId) {
     const open = node.querySelector("details")?.open;
     node.innerHTML = html;
     if (open) { const det = node.querySelector("details"); if (det) det.open = true; }
-    if (item.k === "tool" && item.status !== "running") wholes?.observe();
+    if (observe && item.k === "tool" && item.status !== "running") wholes?.observe(node);
   }
   // 执行过程: the items' nodes in the boxes of their turn's steps (transcript.js processBlocks), each node moved only
   // when it is out of place. `stick`: the view follows the end, so a turn's steps that just ended fold (else they stay
@@ -201,13 +202,14 @@ export function liveView(peerId) {
     procs.clear();
     ended.clear();
     keep.clear();
-    for (const it of state.items) render(it);
+    for (const it of state.items) render(it, false); // observe the snapshot once, after its nodes are in place
     layout();
     syncInterrupted();
     wholes?.observe();
     if (!state.items.length) log.innerHTML = '<div class="chat-empty">还没有消息：在下面输入，或在它的终端里输入</div>';
     scroller.scrollTop = scroller.scrollHeight;
   }
+  let statusHtml = null, stopShown = null;
   function renderStatus() {
     const s = status;
     const busy = Boolean(s.turn ?? s.busy);
@@ -220,9 +222,12 @@ export function liveView(peerId) {
       if (s.aborting) parts.push("正在停止…");
       html = `<span class="work">${frames[Math.floor(Date.now() / 120) % frames.length]} ${esc(s.verb || "Working")}…</span> <span class="muted">(${parts.join(" · ")})</span>`;
     }
-    $("#lstatus", el).innerHTML = html;
-    for (const t of $$("#lbg [data-since]", el)) t.textContent = fmtDuration(Math.max(0, Date.now() - Number(t.dataset.since)));
-    c.setBusy(busy);
+    if (html !== statusHtml) { $("#lstatus", el).innerHTML = html; statusHtml = html; }
+    for (const t of $$("#lbg [data-since]", el)) {
+      const time = fmtDuration(Math.max(0, Date.now() - Number(t.dataset.since)));
+      if (t.textContent !== time) t.textContent = time;
+    }
+    if (busy !== stopShown) { c.setBusy(busy); stopShown = busy; }
   }
   // what runs in the background for the session (its background agents, its run_in_background commands)
   function renderBackground(list) {
@@ -245,7 +250,9 @@ export function liveView(peerId) {
       }).join("")}</div></details>` : "";
   }
   function setStatus(next) {
+    const wasBusy = Boolean(status.turn ?? status.busy), hadQueue = Boolean(status.queue?.length);
     status = next || {};
+    const busy = Boolean(status.turn ?? status.busy);
     statusAt = Date.now();
     if (status.cwd) setDockWorkspace(status.cwd);
     $("#ltitle", el).textContent = status.title || status.name || "claude-pro";
@@ -271,9 +278,9 @@ export function liveView(peerId) {
     renderQueue(Array.isArray(status.queue) ? status.queue : []);
     renderDialog(status.dialog);
     renderStatus();
-    layout(near()); // (执行中 or 执行过程 on the last turn's steps)
-    syncInterrupted();
-    if (!(status.turn ?? status.busy)) maybeRestoreStopped();
+    if (wasBusy !== busy) layout(near()); // only a turn transition can change the last group's header
+    if (wasBusy !== busy || hadQueue !== Boolean(status.queue?.length)) syncInterrupted();
+    if (!busy) maybeRestoreStopped();
   }
   // what the user sent while the session worked: each waits for the task to end, unless sent now (立即发送, Ctrl+Enter:
   // the task stops and what waited goes) or taken back (取消, Esc for the last one: its text back in the box)
@@ -509,16 +516,15 @@ export function liveView(peerId) {
     }
     if (msg.t === "status") { setStatus(msg.status); return; }
     if (msg.t === "batch") {
-      const stick = near();
-      log.querySelector(".chat-empty")?.remove();
-      let interrupted = false;
-      for (const ev of msg.events || []) {
-        const it = applyEvent(state, ev);
-        if (it) render(it);
-        if (ev.t === "output" && (ev.lines || []).some((l) => /Interrupted by user/.test(plain(l)))) interrupted = true;
-      }
-      layout(stick);
-      syncInterrupted();
+      const events = msg.events || [];
+      const wasEmpty = !state.items.length;
+      const { dirty, regroup } = applyBatch(state, events);
+      if (!dirty.size) return;
+      const stick = near(); // before mutating the DOM: don't pull someone reading older messages to the end
+      if (wasEmpty) log.querySelector(".chat-empty")?.remove();
+      for (const it of dirty) render(it);
+      if (regroup) { layout(stick); syncInterrupted(); }
+      const interrupted = regroup && events.some((ev) => ev.t === "output" && (ev.lines || []).some((l) => /Interrupted by user/.test(plain(l))));
       if (interrupted && Date.now() >= keptFor && !status.queue?.length) {
         pendingStopRestore = true;
         if (!(status.turn ?? status.busy)) maybeRestoreStopped();

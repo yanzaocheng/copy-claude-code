@@ -62,6 +62,21 @@ export function applyEvent(state, ev) {
   }
 }
 
+// Apply every event in wire order, but tell the page to draw each changed item only in its final state for this batch.
+export function applyBatch(state, events) {
+  const count = state.items.length, dirty = new Set();
+  let regroup = false;
+  for (const ev of events) {
+    if (ev.t === "start" && state.open) dirty.add(state.open); // a new stream implicitly closes the preceding one
+    const it = applyEvent(state, ev);
+    if (!it) continue;
+    dirty.add(it);
+    // A tool's final heading may change; even an existing output can become visible or acquire a turn boundary.
+    if (ev.t === "done" || ev.t === "output") regroup = true;
+  }
+  return { dirty, regroup: regroup || state.items.length !== count };
+}
+
 export function hydrate(items) {
   const state = { items, open: null, tools: {} };
   for (const it of items) {
