@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from './proc.js';
-import { MAX_IMAGE_BYTES } from './images.js';
+import { MAX_IMAGE_BYTES, MAX_IMAGE_EDGE } from './images.js';
 
 const IMAGE_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
@@ -44,7 +44,7 @@ if ($env:CLAUDE_PRO_IMG_SOURCE) {
   }
 }
 if ($img -eq $null) { exit 2 }
-$max = 1568
+$max = ${MAX_IMAGE_EDGE}
 $scale = [Math]::Min(1.0, $max / [Math]::Max($img.Width, $img.Height))
 if ($scale -lt 1.0) {
   $w = [int][Math]::Round($img.Width * $scale); $h = [int][Math]::Round($img.Height * $scale)

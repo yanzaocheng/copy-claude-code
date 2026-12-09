@@ -22,7 +22,7 @@ const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError
 // succeeds or /clear): one that cannot succeed would otherwise cost its requests again on every prompt.
 const MAX_COMPACT_FAILURES = 3;
 
-const IMAGE_TOKENS = 1600; // roughly what a 1568px image costs; its base64 is not text
+const IMAGE_TOKENS = 3000; // roughly what a 2000px screenshot costs (utils/images.js); its base64 is not text
 
 export function estimateTokens(value) {
   let images = 0;

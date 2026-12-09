@@ -1,14 +1,18 @@
-// Images for the model. The API refuses an image wider or taller than 8000 px, and in a request that carries many
-// images (a long session that looked at screenshots) one beyond 2000 px. It scales anything whose long edge is over
-// 1568 px down to that anyway, so images are scaled here to fit 1568 px before they go into the conversation:
-// the model loses nothing it would have seen, and the conversation never carries an image that a later request
-// is refused for. There is no image library: Windows scales with System.Drawing (PowerShell), macOS with sips,
-// elsewhere ImageMagick when it is installed.
+// Images for the model. The API refuses an image wider or taller than 8000 px, and in a request that carries more
+// than 20 images (a long session that looked at screenshots) one beyond a stricter limit (2000 px a side when this
+// was written). A model scales a larger image down itself (Claude 4.7 and later to 2576 px a side and 4784 visual
+// tokens of 28×28 px, older ones to 1568 px) and bills those tokens. Images are scaled here before they go into
+// the conversation as the official Claude Code scales them by default: to 2000 px a side and 4784 tokens. At
+// 1568 px a screenshot of a 2560 px screen lost two fifths of its width and its small text came out blurred, to
+// the user and to the model; 2000 px costs ~1.6× the tokens of that. The conversation never carries an image that
+// a later request is refused for. There is no image library: Windows scales with System.Drawing (PowerShell),
+// macOS with sips, elsewhere ImageMagick when it is installed.
 //
 // A heavy PNG goes as JPEG (see PNG_AS_JPEG_BYTES). A screenshot of a 3D scene or a photo hardly compresses as
 // PNG (2.3MB at 723×1568, 180KB as JPEG), and every request carries the whole conversation: a session that
-// looked at eleven of them sent 31MB a request, which took the gateway past its memory limit and is close to the
-// API's 32MB. Images are billed by their pixels, not their bytes, so tokens stay the same.
+// looked at eleven of them sent 31MB a request, which took the gateway past its memory limit. Images are billed by
+// their pixels, not their bytes, so tokens stay the same. A screen of text and UI stays a sharp PNG: 540KB at
+// 2000×1125 (a JPEG blurs the edges of letters).
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -16,10 +20,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from './proc.js';
 
-export const MAX_IMAGE_EDGE = 1568;
+export const MAX_IMAGE_EDGE = 2000;
+export const MAX_IMAGE_TOKENS = 4784; // ⌈w/28⌉×⌈h/28⌉
 const API_MAX_EDGE = 2000; // what a request with many images accepts: sent as it is when it cannot be scaled
 export const MAX_IMAGE_BYTES = 3_750_000; // ~5MB once base64 encoded
-export const PNG_AS_JPEG_BYTES = 512 * 1024; // a PNG larger than this goes as JPEG (quality 85) when that is smaller
+// a PNG larger than this goes as JPEG (quality 85) when that is smaller: a photo or a 3D scene (~2 bytes a pixel),
+// not a screen of text (~0.25)
+export const PNG_AS_JPEG_BYTES = 1.5 * 1024 * 1024;
+
+// The long edge an image of width×height is scaled to: at most MAX_IMAGE_EDGE, and few enough visual tokens.
+export function fitEdge(width, height) {
+  const long = Math.max(width, height), short = Math.min(width, height);
+  let edge = Math.min(long, MAX_IMAGE_EDGE);
+  while (edge > 28 && Math.ceil(edge / 28) * Math.ceil(Math.ceil(short * edge / long) / 28) > MAX_IMAGE_TOKENS) edge--;
+  return edge;
+}
 
 // {width, height} from the header of a PNG, JPEG, GIF or WebP; null for anything else.
 export function imageSize(buf) {
@@ -154,19 +169,20 @@ export async function fitImage({ data, media_type }) {
   const keep = { data, media_type, width: size?.width ?? null, height: size?.height ?? null, from: null, changed: false };
   if (!size) return keep; // not a format it knows: the API will say what it thinks of it
   const edge = Math.max(size.width, size.height);
+  const target = fitEdge(size.width, size.height);
   const heavyPng = media_type === 'image/png' && buf.length > PNG_AS_JPEG_BYTES;
-  if (edge <= MAX_IMAGE_EDGE && buf.length <= MAX_IMAGE_BYTES && !heavyPng) return keep;
+  if (target >= edge && buf.length <= MAX_IMAGE_BYTES && !heavyPng) return keep;
   const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' }[media_type] || '.img';
   const input = path.join(os.tmpdir(), `claude-pro-img-in-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
   let scaled = null;
   try {
     fs.writeFileSync(input, buf);
-    scaled = await scaleFile(input, { max: Math.min(edge, MAX_IMAGE_EDGE), jpeg: media_type === 'image/jpeg' });
+    scaled = await scaleFile(input, { max: target, jpeg: media_type === 'image/jpeg' });
   } catch { /* scaled stays null */ } finally {
     fs.rm(input, { force: true }, () => {});
   }
   const got = scaled && imageSize(scaled.buffer);
-  const smaller = edge > MAX_IMAGE_EDGE; // in pixels
+  const smaller = target < edge; // in pixels
   // the new one when it fits, and is needed or at least lighter (a PNG that stayed PNG may not be)
   if (got && Math.max(got.width, got.height) <= API_MAX_EDGE && scaled.buffer.length <= MAX_IMAGE_BYTES && (smaller || buf.length > MAX_IMAGE_BYTES || scaled.buffer.length < buf.length)) {
     return { data: scaled.buffer.toString('base64'), media_type: scaled.media_type, width: got.width, height: got.height, from: smaller ? size : null, changed: true };
