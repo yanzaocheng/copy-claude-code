@@ -183,6 +183,10 @@ function withoutOldestHalf(messages) {
 
 const notificationBlocks = (notes) => notes.map((n) => ({ type: 'text', text: n.text }));
 
+const todoLines = (todos) => todos.map((t) => `- [${t.status}] ${t.content}`).join('\n');
+// Responses with tool calls after which a todo list they all left as it was is shown to the model again (Claude Code: 10).
+const TODO_RECALL_EVERY = 10;
+
 // Queued input may arrive as plain strings or as ready-made content blocks (text + images).
 const toQueuedBlocks = (items) => items.map((q) => (typeof q === 'string' ? { type: 'text', text: q } : q));
 
@@ -408,6 +412,7 @@ export class Agent {
     this.workState = null; // last validated state emitted by compaction; the transcript remains the source on resume
     this.userTurns = 0; // turns the user started (see noteUserTurn)
     this.todosTurn = 0; // ... and the one in which the todo list was last written
+    this.responsesSinceTodos = 0; // responses with tool calls since the todo list was last written or recalled (see todoRecall)
     this.fileState = new Map();
     this.projectRoot = cwd;
     this.cwd = cwd;
@@ -705,7 +710,23 @@ export class Agent {
     const fromUser = toBlocks(content).some((b) => b.type === 'image' || (b.type === 'text' && !/^<(task-notification|system-reminder)>/.test(b.text)));
     if (!fromUser) return;
     this.userTurns++;
-    if (this.todos.length && this.todosTurn < this.userTurns - 1) this.todos = [];
+    if (!this.todos.length) return;
+    if (this.todosTurn < this.userTurns - 1) { this.todos = []; return; }
+    // Kept for this turn, which may go on with it; the model is told it is still on screen, so that a list it left
+    // unticked at the end of the work is put away now rather than showing a turn longer.
+    this.responsesSinceTodos = 0;
+    this.addReminder(`Your todo list from before this message is still shown to the user:\n${todoLines(this.todos)}\nIf this message goes on with that work, keep the list current. If that work is done or this message is about something else, put the list away (TodoWrite with an empty list) together with your first tool calls.`);
+  }
+
+  // The todo list is on the user's screen while the model works. A list written at the start and never updated showed
+  // 0/10 under a finished 47-minute turn (2026-12-11), so after TODO_RECALL_EVERY responses that left it as it was, it
+  // goes back to the model, as Claude Code does, in the message of tool results: no request of its own.
+  todoRecall(toolUses) {
+    if (this.isSubagent) return null;
+    if (!this.todos.length || toolUses.some((t) => t.name === 'TodoWrite')) { this.responsesSinceTodos = 0; return null; }
+    if (++this.responsesSinceTodos < TODO_RECALL_EVERY) return null;
+    this.responsesSinceTodos = 0;
+    return `<system-reminder>Your todo list has not changed in your last ${TODO_RECALL_EVERY} responses. The user sees it as your progress:\n${todoLines(this.todos)}\nIf it is behind, update it together with your next tool calls: mark what is done completed and what you are on in_progress, and remove items that no longer apply. If it is current, carry on and do not mention this note.</system-reminder>`;
   }
 
   async run(userContent, { signal } = {}) {
@@ -834,6 +855,8 @@ export class Agent {
       await fitImagesIn(queued);
       resultContent.push(...queued);
       if (!this.isSubagent) resultContent.push(...this.drainNotifications());
+      const todoNote = outcome.interrupted ? null : this.todoRecall(toolUses);
+      if (todoNote) resultContent.push({ type: 'text', text: todoNote });
       if (outcome.interrupted) {
         resultContent.push({ type: 'text', text: INTERRUPT_TOOL_MESSAGE });
         this.pushMessage({ role: 'user', content: resultContent });
@@ -1322,7 +1345,7 @@ export class Agent {
       throw err;
     }
     const state = this.compactWorkState(res);
-    const todoNote = this.todos.length ? `\n\n<system-reminder>Current todo list:\n${this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}</system-reminder>` : '';
+    const todoNote = this.todos.length ? `\n\n<system-reminder>Current todo list:\n${todoLines(this.todos)}</system-reminder>` : '';
     const userMessages = keptUserMessages(this.messages);
     this.replaceMessages([{ role: 'user', content: [{ type: 'text', text: continuationMessage(summary, { auto, workState: state.state, workStateWarning: state.warning, userMessages }) + todoNote }] }]);
     this.cache.noteCompacted();
