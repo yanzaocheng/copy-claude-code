@@ -43,7 +43,7 @@ export function mtime(file) {
 // The file as text: {text, crlf, bom, encoding, lossy} (see utils/encoding.js), or null for binary data.
 // `crlf` is true when CRLF is the file's main line ending. Editing rewrites every line ending, so a
 // mostly-LF file with one stray CRLF must stay LF instead of being converted wholesale.
-function readText(file, buf = fs.readFileSync(file)) {
+export function readText(file, buf = fs.readFileSync(file)) {
   const decoded = decodeText(buf);
   if (!decoded) return null;
   const crlfCount = (decoded.text.match(/\r\n/g) || []).length;
@@ -322,13 +322,23 @@ export function checkFreshness(file, ctx, { full = false } = {}) {
 }
 
 // In the encoding, BOM and line endings the file had (`meta`, from readText); checked with unwritable() first.
-// Returns the hash of what was written, for the file state.
-function writeText(file, text, { crlf, bom, encoding = 'utf8' }) {
+export function fileBytes(file, text, { crlf, bom, encoding = 'utf8' }) {
   const { buffer, error } = encodeText(crlf ? text.replace(/\r?\n/g, '\r\n') : text, { encoding, bom });
   if (error) throw new Error(`${file}: ${error}`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return buffer;
+}
+
+// ApplyPatch opens its own descriptor (exclusive creation or an existing file, without truncating it first).
+export function writeBytes(file, buffer) {
   fs.writeFileSync(file, buffer);
+  if (typeof file === 'number') fs.ftruncateSync(file, buffer.length);
   return hashOf(buffer);
+}
+
+function writeText(file, text, meta) {
+  const buffer = fileBytes(file, text, meta);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return writeBytes(file, buffer);
 }
 
 // Where the new text of an edit is, for its result: "lines 12-18", "line 12", or "text removed at line 12".
@@ -560,7 +570,7 @@ Usage:
 - When editing text from Read tool output, ensure you preserve the exact indentation (tabs/spaces) as it appears AFTER the line number prefix. The line number prefix format is: line number + tab. Everything after that tab is the actual file content to match. Never include any part of the line number prefix in the old_string or new_string.
 - The edit will FAIL if \`old_string\` is not unique in the file. Either provide a larger string with more surrounding context to make it unique or use \`replace_all\` to change every instance of \`old_string\`. When it is not found, the error shows the most similar lines of the file.
 - Use \`replace_all\` for replacing and renaming strings across the file. This parameter is useful if you want to rename a variable for instance.
-- More than one change to a file: make them all in one MultiEdit call, not one Edit per response. Changes to several files: put their Edit or MultiEdit calls in the same response (they are made in the order given). Every response is a round trip that sends the whole conversation again and takes tens of seconds.
+- When changes don't depend on intermediate results, group them in one response; use MultiEdit for several changes to one file.
 - To create a new file, pass an empty old_string with the full content as new_string (the file must not exist).`,
   input_schema: {
     type: 'object',
@@ -645,11 +655,10 @@ export const MultiEditTool = {
   description: `Makes several exact string replacements in one file in one call. The edits are applied in the order given, each to the text as the previous one left it, and either all of them are made or none (the error says which one failed and why).
 
 Usage:
-- Use it whenever you know more than one change to a file, instead of an Edit per change: every response is a round trip that sends the whole conversation again and takes tens of seconds.
+- Group changes when you don't need to inspect intermediate results.
 - Each edit has old_string, new_string and optionally replace_all, with the rules of Edit: old_string is the exact text to replace (as the edits before it leave the file) and must occur once unless replace_all is set; never include the line number prefix of Read output.
 - Order the edits so that an earlier one does not change the text a later one looks for.
-- To create a file, use Write (or a first edit with an empty old_string, for a file that does not exist).
-- Changes to several files: one MultiEdit or Edit call per file, all in the same response.`,
+- To create a file, use Write (or a first edit with an empty old_string, for a file that does not exist).`,
   input_schema: {
     type: 'object',
     properties: {

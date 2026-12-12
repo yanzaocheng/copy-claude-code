@@ -1,4 +1,5 @@
 import { ReadTool, WriteTool, EditTool, MultiEditTool } from './files.js';
+import { ApplyPatchTool } from './patch.js';
 import { makeBashTool, BashOutputTool, KillShellTool } from './bash.js';
 import { GlobTool, GrepTool } from './search.js';
 import { makeWebFetchTool, WebSearchTool } from './web.js';
@@ -30,6 +31,7 @@ export function buildTools(config, { agents, skills, mcpTools = [], restart = fa
     ReadTool,
     EditTool,
     MultiEditTool,
+    ApplyPatchTool,
     WriteTool,
     NotebookEditTool,
     makeWebFetchTool(config),
