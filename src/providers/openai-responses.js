@@ -2,21 +2,14 @@
 // /rewind and other providers. Only a matching route gets the ordered provider items on the next request.
 import { createHash } from 'node:crypto';
 import { upstreamToolName } from './openai-chat.js';
-import { GATEWAY_PROVIDER, providerInfo } from './providers.js';
+import { GATEWAY_PROVIDER } from './providers.js';
+import { isAstra63, refuseFreeform, requestSettings } from './model-routing.js';
+import { wellFormed } from '../utils/text.js';
+import { fingerprint } from '../core/cache.js';
+export { isAstra63, responsesRoute } from './model-routing.js';
 
 const digest = (s) => createHash('sha256').update(s).digest('hex').slice(0, 32);
 const blocks = (v) => typeof v === 'string' ? [{ type: 'text', text: v }] : v || [];
-export const isAstra63 = (id) => /^gpt-6\.3-astra(?:-\d{4}-?\d{2}-?\d{2})?$/i.test(id);
-
-// A compatible third-party Chat Completions provider is not necessarily a Responses provider.
-export function responsesRoute(model) {
-  const id = typeof model === 'string' ? model : model?.id;
-  if (!/^gpt-(?:[5-9]|\d{2,})(?:[.-]|$)/i.test(id) || /[:@]/.test(id)) return null;
-  const provider = model?.provider || GATEWAY_PROVIDER;
-  if (provider === GATEWAY_PROVIDER || provider === 'openai') return provider;
-  const preset = providerInfo(provider)?.preset;
-  return preset === GATEWAY_PROVIDER || preset === 'openai' ? preset : null;
-}
 
 function inputPart(b) {
   const s = b.source;
@@ -42,7 +35,7 @@ function toolResult(b, custom) {
   return { type: custom ? 'custom_tool_call_output' : 'function_call_output', call_id: b.tool_use_id, output };
 }
 
-function inputItems(messages, scope, persistent, omitReasoning) {
+function inputItems(messages, scope, persistent, omitReasoning, provider) {
   const input = [];
   const customIds = new Set();
   for (const m of messages) {
@@ -73,8 +66,9 @@ function inputItems(messages, scope, persistent, omitReasoning) {
     for (const b of content) {
       if (b.type === 'text' && b.text) input.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: b.text }] });
       else if (b.type === 'tool_use') input.push({ type: 'function_call', call_id: b.id, name: upstreamToolName(b.name), arguments: JSON.stringify(b.input ?? {}) });
-      else if (!omitReasoning && !saved && b.type === 'thinking' && b.signature?.startsWith('cgw1:')) {
-        // Sessions from the old Messages adapter, after api.js has stripped foreign signatures.
+      else if (!omitReasoning && !saved && provider === GATEWAY_PROVIDER && (b.origin || GATEWAY_PROVIDER) === provider &&
+        b.type === 'thinking' && b.signature?.startsWith('cgw1:')) {
+        // Only the original gateway can read legacy Codex signatures (before scoped replay envelopes).
         input.push({ type: 'reasoning', summary: [], encrypted_content: b.signature.slice(5) });
       }
     }
@@ -82,23 +76,32 @@ function inputItems(messages, scope, persistent, omitReasoning) {
   return input;
 }
 
-export function buildResponsesRequest(params, { scope, gateway, sessionId, omitReasoning = false, functionPatch = false }) {
-  const effort = params.output_config?.effort;
+// Compatibility for callers of the original exported helpers. The runner never constructs SDK params.
+function fromParams(params) {
+  return { model: params.model, messages: params.messages, tools: params.tools, maxTokens: params.max_tokens,
+    instructions: (params.system || []).map((b) => b.text).join('\n\n'), effort: params.output_config?.effort };
+}
+
+export function buildResponsesRequest(params, options) {
+  return payloadFor(fromParams(params), options);
+}
+
+function payloadFor(request, { scope, gateway, sessionId, omitReasoning = false, functionPatch = false, provider = gateway ? GATEWAY_PROVIDER : 'openai' }) {
+  const { model, instructions, effort, maxTokens, messages } = request;
   const persistent = effort === 'persistent';
-  const tools = (params.tools || []).map((t) => {
+  const tools = (request.tools || []).map((t) => {
     if (t.type?.startsWith('web_search')) return { type: 'web_search' };
-    if (!functionPatch && t.name === 'ApplyPatch' && isAstra63(params.model)) {
+    if (!functionPatch && t.name === 'ApplyPatch' && isAstra63(model)) {
       return { type: 'custom', name: 'apply_patch', description: t.description, format: { type: 'text' } };
     }
     const { $schema, ...schema } = t.input_schema || {};
     return { type: 'function', name: upstreamToolName(t.name), description: t.description || '', parameters: { type: 'object', properties: {}, ...schema }, strict: false };
   });
   if (persistent && !gateway) tools.push({ type: 'clock' });
-  const instructions = (params.system || []).map((b) => b.text).join('\n\n');
   const payload = {
-    model: params.model, stream: true, store: false, include: ['reasoning.encrypted_content'],
+    model, stream: true, store: false, include: ['reasoning.encrypted_content'],
     ...(instructions ? { instructions } : {}),
-    input: inputItems(params.messages, scope, persistent, omitReasoning),
+    input: inputItems(messages, scope, persistent, omitReasoning, provider),
     ...(tools.length ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(sessionId ? { prompt_cache_key: digest(`${sessionId}|${scope}`) } : {}),
   };
@@ -107,7 +110,7 @@ export function buildResponsesRequest(params, { scope, gateway, sessionId, omitR
   if (persistent) payload.reasoning = gateway ? { effort: 'disabled' } : { experimental: { persistent: { deadline: '24h' } } };
   else if (effort) payload.reasoning = { effort, ...(gateway && effort !== 'none' ? { summary: 'auto' } : {}) };
   // The gateway uses this as the reservation estimate, not a Codex generation limit.
-  if (params.max_tokens) payload.max_output_tokens = params.max_tokens;
+  if (maxTokens) payload.max_output_tokens = maxTokens;
   return payload;
 }
 
@@ -261,9 +264,13 @@ async function consume(response, { onEvent, names, scope, persistent, signal }) 
   }
 }
 
-export async function openResponses(ep, params, { signal, sessionId, timeout, onEvent, gateway, omitReasoning, functionPatch }) {
-  const scope = digest(`${ep.provider}|${ep.baseURL}|${params.model}|${ep.key}`);
-  const payload = buildResponsesRequest(params, { scope, gateway, sessionId, omitReasoning, functionPatch });
+export async function openResponses(ep, params, options) {
+  return openNative(ep, fromParams(params), options);
+}
+
+async function openNative(ep, request, { signal, sessionId, timeout, onEvent, gateway, omitReasoning, functionPatch }) {
+  const scope = digest(`${ep.provider}|${ep.baseURL}|${request.model}|${ep.key}`);
+  const payload = payloadFor(request, { scope, gateway, sessionId, omitReasoning, functionPatch, provider: ep.provider });
   const url = `${ep.baseURL.replace(/\/+$/, '')}${gateway ? '/v1' : ''}/responses`;
   const headers = { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${ep.key}` };
   if (gateway && sessionId) headers['X-Claude-Code-Session-Id'] = sessionId;
@@ -275,6 +282,61 @@ export async function openResponses(ep, params, { signal, sessionId, timeout, on
     try { message = JSON.parse(text).error?.message; } catch { /* plain error */ }
     throw failure(message || text.slice(0, 500) || `HTTP ${res.status}`, res.status, res.headers);
   }
-  const names = new Map((params.tools || []).map((t) => [upstreamToolName(t.name), t.name]));
-  return () => consume(res, { names, scope, persistent: params.output_config?.effort === 'persistent', signal, onEvent });
+  const names = new Map((request.tools || []).map((t) => [upstreamToolName(t.name), t.name]));
+  return () => consume(res, { names, scope, persistent: request.effort === 'persistent', signal, onEvent });
+}
+
+// Logical cache metadata for CacheStats and trace only. No breakpoints or thinking budget on this wire.
+function cacheInfo(config, request, { model, instructions, effort, tools, messages }) {
+  const last = messages.at(-1);
+  const marked = request.cacheMessages !== false && last?.role === 'user' && (!Array.isArray(last.content) || last.content.length);
+  const caching = !config.promptCachingDisabled() && !!(instructions || tools?.length || marked);
+  return { caching, ttl: caching ? config.cacheTtl(request.cacheBucket ?? 'main') : '5m',
+    fingerprint: fingerprint({ model, system: [{ text: instructions }], tools, output_config: { effort } }) };
+}
+
+export function responsesTransport(config, request, { ep, key, native }, capabilities) {
+  const { maxTokens, effort } = requestSettings(config, request, true);
+  const input = { model: request.model.id, effort, maxTokens,
+    instructions: typeof request.system === 'string' && request.system.trim() ? wellFormed(request.system) : '',
+    messages: wellFormed(request.messages), tools: wellFormed(request.tools) };
+  const gateway = native === GATEWAY_PROVIDER;
+  const persistent = effort === 'persistent';
+  let functionPatch = !capabilities.freeformPatch;
+  let omitReasoning = false;
+  let fallbackReason = null;
+  return {
+    messages: input.messages,
+    get maxTokens() { return input.maxTokens; },
+    limit(n) { input.maxTokens = n; },
+    async open({ signal, onEvent }) {
+      const read = await openNative(ep, input, { signal, onEvent, gateway, functionPatch, omitReasoning,
+        sessionId: config.sessionId, timeout: persistent && !config.env?.API_TIMEOUT_MS ? 86_400_000 : config.apiTimeout });
+      return async () => {
+        const result = await read();
+        if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        const sentEffort = persistent ? (gateway ? 'disabled' : null) : effort || null;
+        if (sentEffort && result.effectiveEffort && sentEffort !== result.effectiveEffort) fallbackReason = 'upstream_effort';
+        return { ...result, sentEffort, protocol: 'responses', fallbackReason, cache: cacheInfo(config, request, input) };
+      };
+    },
+    recover({ status, message }, emitted) {
+      if (emitted) return false;
+      // Only a missing endpoint permits switching protocols. Never downgrade persistent reasoning.
+      if (!persistent && [404, 405, 501].includes(status) && !/model.*(?:not found|does not exist)/i.test(message)) return 'legacy';
+      if (status !== 400) return false;
+      if (!functionPatch && input.tools?.some((t) => t.name === 'ApplyPatch') && /custom tool|['"]custom['"]|tools\[\d+\]\.format/i.test(message)) {
+        refuseFreeform(key);
+        functionPatch = true;
+        fallbackReason = 'patch_as_function';
+        return true;
+      }
+      if (!persistent && !omitReasoning && /invalid_encrypted_content|encrypted.*(?:verified|invalid|decrypt)|reasoning item.*invalid/i.test(message)) {
+        omitReasoning = true;
+        fallbackReason = 'replay_rejected';
+        return true;
+      }
+      return false;
+    },
+  };
 }

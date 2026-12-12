@@ -322,7 +322,7 @@ export function chatFetch({ baseURL, key, provider, quirks: known = {} }, fetchI
     }
     const anth = JSON.parse(typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body));
     const toolNames = new Map((anth.tools || []).filter((t) => t?.name).map((t) => [upstreamToolName(t.name), t.name]));
-    const quirkKey = `${baseURL}|${anth.model}`;
+    const quirkKey = crypto.createHash('sha256').update(JSON.stringify([provider, baseURL, key, anth.model])).digest('hex');
     let res;
     for (let attempt = 0; attempt <= QUIRKS.length; attempt++) {
       const quirks = { ...known, ...quirksOf.get(quirkKey) };
