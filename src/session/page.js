@@ -7,6 +7,7 @@ import path from 'node:path';
 import { c, stripAnsi } from '../ui/ansi.js';
 import { modelInfo } from '../ui/render.js';
 import { CONFIG_DIR } from '../config.js';
+import { messageTokens } from '../core/context-meter.js';
 import { webModelChoices, effortChoices, shownEffort } from '../providers/choices.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
 import { formatClock } from '../providers/ratelimit.js';
@@ -225,7 +226,7 @@ export const remoteMethods = {
     if (this.contextGuess?.key !== key) {
       if (!ready) this.runtime.prepareSnapshot().then(() => this.changed());
       let used = 0;
-      try { used = (ready ? estimateTokens(this.runtime.systemPrompt()) : 0) + estimateTokens(a.toolSchemas()) + estimateTokens(a.messages); } catch { /* 0 */ }
+      try { used = (ready ? estimateTokens(this.runtime.systemPrompt()) : 0) + estimateTokens(a.toolSchemas()) + messageTokens(a.messages); } catch { /* 0 */ }
       this.contextGuess = { key, used };
     }
     return this.contextGuess.used;

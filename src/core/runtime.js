@@ -216,18 +216,23 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   });
 
   // A /resume must claim the new id before it reads the old transcript. If loading fails, keep the previous claim.
-  let ownedId, release;
+  let ownedId, release, generation = 0;
   runtime.useSession = (id, load = () => {}) => {
     if (!id || id === ownedId) return load();
     const next = claimSession(id);
+    const ticket = ++generation;
+    const adopt = (value) => {
+      if (ticket !== generation) { next(); throw new Error('Session switch cancelled'); }
+      release?.();
+      ownedId = id;
+      release = next;
+      return value;
+    };
     let value;
     try { value = load(); } catch (e) { next(); throw e; }
-    release?.();
-    ownedId = id;
-    release = next;
-    return value;
+    return value?.then ? value.then(adopt, (e) => { next(); throw e; }) : adopt(value);
   };
-  runtime.releaseSession = () => { release?.(); ownedId = release = undefined; };
+  runtime.releaseSession = () => { generation++; release?.(); ownedId = release = undefined; };
   // The REPL switches via useSession; print mode can only resume the id given at startup.
   try { runtime.useSession(!io?.store && flags.resumeFile ? (flags.resumeId || sessionId) : sessionId); }
   catch (e) { mcp.close(); throw e; }

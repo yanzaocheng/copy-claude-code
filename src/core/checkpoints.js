@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { estimateTokens } from './agent.js';
+import { messageTokens } from './context-meter.js';
 
 const MAX_SNAPSHOT_BYTES = 200 * 1024 * 1024;
 const keyOf = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
@@ -192,7 +192,7 @@ export function rewind(agent, store, id, mode = 'both') {
     agent.replaceMessages(agent.messages.slice(0, entry.messageIndex));
     agent.fileState.clear(); // what was read after that point is gone from the conversation: Write wants it read again
     agent.todos = [];
-    agent.lastContextTokens = estimateTokens(agent.messages);
+    agent.lastContextTokens = messageTokens(agent.messages);
     agent.tokensSinceUsage = 0;
     if (mode === 'both') store.discardFrom(id); else store.orphanFrom(id);
     out.conversation = true;

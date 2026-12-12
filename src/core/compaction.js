@@ -67,6 +67,28 @@ export function partialSummaryMessage(part, summary, workState = null, userMessa
     : `[Summarized conversation] The later part of this conversation, from the user's message where this summary stands to where it was, was summarized at the user's request. The summary of that part:${state}\n${summary}${keptSection(userMessages)}`;
 }
 
+// A summary can miss the most recent failed check or give stale worker status. Keep a
+// bounded, factual tail independent of the summarizer. No command bodies or tool arguments.
+export function executionNote(messages, workers = []) {
+  const recent = [];
+  for (let i = messages.length - 1; i > 0 && recent.length < 6; i--) {
+    if (messages[i].role !== 'user' || messages[i - 1].role !== 'assistant') continue;
+    const byId = new Map();
+    if (!Array.isArray(messages[i - 1].content) || !Array.isArray(messages[i].content)) continue;
+    for (const b of messages[i - 1].content) if (b.type === 'tool_use') byId.set(b.id, b.name);
+    for (const b of messages[i].content.slice().reverse()) {
+      if (b.type !== 'tool_result' || !byId.has(b.tool_use_id)) continue;
+      const name = byId.get(b.tool_use_id);
+      if (!b.is_error && !['Write','Edit','MultiEdit','ApplyPatch','NotebookEdit','Bash','Task'].includes(name)) continue;
+      recent.unshift(`${name}: ${b.is_error ? 'reported error' : 'returned without tool error'}`);
+      if (recent.length >= 6) break;
+    }
+  }
+  const running = workers.slice(0, 16).map((t) => t.id).join(', ');
+  if (!running && !recent.length) return '';
+  return `\n\n<system-reminder>Execution snapshot at compaction (not a verification of the task):${recent.length ? ` ${recent.join('; ')}.` : ''}${running ? ` Background tasks still running: ${running}. Do not start duplicates.` : ''}</system-reminder>`;
+}
+
 export function continuationMessage(summary, { auto, workState = null, workStateWarning = '', userMessages = [] }) {
   const state = workState ? `\n\nThe validated structured work state is:\n<work-state>\n${JSON.stringify(workState, null, 2)}\n</work-state>` : '';
   const warning = workStateWarning ? `\n\n<system-reminder>${workStateWarning}</system-reminder>` : '';

@@ -28,7 +28,18 @@ function inputPart(b) {
 const isPatch = (item) => item.type === 'custom_tool_call' && item.name === 'apply_patch';
 const isCall = (item) => item.type === 'function_call' || isPatch(item);
 
+// Normalized messages keep the same result blocks. Cache only immutable string payloads,
+// never image arrays, edited results or provider-specific reasoning items.
+const textResults = new WeakMap();
 function toolResult(b, custom) {
+  if (typeof b.content === 'string') {
+    const prior = textResults.get(b);
+    if (prior && prior.content === b.content && prior.error === !!b.is_error && prior.id === b.tool_use_id && prior.custom === custom) return prior.item;
+    const output = b.is_error ? `ERROR:\n${b.content}` : b.content;
+    const item = Object.freeze({ type: custom ? 'custom_tool_call_output' : 'function_call_output', call_id: b.tool_use_id, output });
+    textResults.set(b, { content: b.content, error: !!b.is_error, id: b.tool_use_id, custom, item });
+    return item;
+  }
   const parts = blocks(b.content).map(inputPart);
   if (b.is_error) parts.unshift({ type: 'input_text', text: 'ERROR:' });
   const output = parts.every((p) => p.type === 'input_text') ? parts.map((p) => p.text).join('\n') : parts;

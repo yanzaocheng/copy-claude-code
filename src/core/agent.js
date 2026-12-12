@@ -8,7 +8,9 @@ import { loadGatewayModels } from '../providers/gateway.js';
 import { TaskRun, TaskLimit, activeRun, withRun } from './task-run.js';
 import { resources, scheduleTool } from './scheduler.js';
 import { UNKNOWN_RESULT } from './tool-journal.js';
-import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, SUMMARY_SYSTEM } from './compaction.js';
+import { estimateTokens, messageTokens } from './context-meter.js';
+export { estimateTokens } from './context-meter.js';
+import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, executionNote, SUMMARY_SYSTEM } from './compaction.js';
 import { toolResultsDir } from './session.js';
 import { rebuildFileState } from './filestate.js';
 import { CacheStats, TTL_MS } from './cache.js';
@@ -24,20 +26,6 @@ const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError
 // Automatic compactions that may fail in a row before it is left off for the conversation (until a /compact
 // succeeds or /clear): one that cannot succeed would otherwise cost its requests again on every prompt.
 const MAX_COMPACT_FAILURES = 3;
-
-const IMAGE_TOKENS = 3000; // roughly what a 2000px screenshot costs (utils/images.js); its base64 is not text
-
-export function estimateTokens(value) {
-  let images = 0;
-  const s = typeof value === 'string' ? value : JSON.stringify(value, (k, v) => {
-    if (k === 'responses' && v?.scope && Array.isArray(v.output)) return undefined; // not a second copy of the blocks in the prompt
-    if (v && typeof v === 'object' && v.type === 'image') { images++; return undefined; }
-    return v;
-  });
-  let ascii = 0, other = 0;
-  for (let i = 0; i < (s || '').length; i++) (s.charCodeAt(i) < 128 ? ascii++ : other++);
-  return Math.ceil(ascii / 4 + other * 0.8) + images * IMAGE_TOKENS;
-}
 
 const PREVIEW_CHARS = 2000;
 
@@ -511,7 +499,7 @@ export class Agent {
     return typeof this.systemPrompt === 'function' ? this.systemPrompt() : this.systemPrompt;
   }
 
-  traceRequestStart({ kind = 'turn', messages = this.messages, cacheBucket = 'main', cacheMessages = true, compactionId = null } = {}) {
+  traceRequestStart({ kind = 'turn', messages = this.messages, tools, system, cacheBucket = 'main', cacheMessages = true, compactionId = null } = {}) {
     if (!this.trace?.enabled) return null;
     const model = this.model;
     return this.trace.requestStart({
@@ -522,9 +510,9 @@ export class Agent {
       model: model?.id || model,
       effort: this.effort || this.config.effort,
       context_tokens: this.contextEstimate,
-      message_tokens: estimateTokens(messages),
-      system_tokens: estimateTokens(this.currentSystem()),
-      tool_tokens: estimateTokens(this.toolSchemas()),
+      message_tokens: messageTokens(messages),
+      system_tokens: estimateTokens(system ?? this.currentSystem()),
+      tool_tokens: estimateTokens(tools || []),
       message_count: Array.isArray(messages) ? messages.length : 0,
       cache: {
         bucket: cacheBucket,
@@ -537,7 +525,7 @@ export class Agent {
   }
 
   async streamAgentRequest(request, { signal, kind = 'turn', cacheBucket = 'main', cacheMessages = true, cacheOverride = null, compactionId = null, onEvent = () => {}, waitForRateLimit = true, afterPause = null, pauseControl = null } = {}) {
-    const handle = this.traceRequestStart({ kind, messages: request.messages, cacheBucket, cacheMessages, compactionId });
+    const handle = this.traceRequestStart({ kind, messages: request.messages, tools: request.tools, system: request.system, cacheBucket, cacheMessages, compactionId });
     // A bug in what shows or traces the stream must not fail the request: it had no HTTP status, so it was taken
     // for a network error and the request was sent (and billed) again, up to the retry limit, failing the same way
     // each time. The reply is assembled without the display; the error is said once.
@@ -1349,9 +1337,9 @@ export class Agent {
     const refused = (err, msgs) => {
       if (isAbort(err) || signal?.aborted || !err.promptTooLong) throw err;
       tooLong = err;
-      if (err.promptTokens > 0 && err.promptLimit > 0) over = { tokens: err.promptTokens, limit: err.promptLimit, estimate: Math.max(1, estimateTokens(msgs)) };
+      if (err.promptTokens > 0 && err.promptLimit > 0) over = { tokens: err.promptTokens, limit: err.promptLimit, estimate: Math.max(1, messageTokens(msgs)) };
     };
-    const cannotFit = (msgs) => over != null && estimateTokens(msgs) * (over.tokens / over.estimate) > over.limit * 1.05;
+    const cannotFit = (msgs) => over != null && messageTokens(msgs) * (over.tokens / over.estimate) > over.limit * 1.05;
     if (overflow?.promptTooLong) refused(overflow, messages); // the same request with the instruction at its end is too long as well
     else {
       try {
@@ -1425,7 +1413,7 @@ export class Agent {
     this.fileState.clear(); // the files read in the part summarized are not in view any more: Write wants them read again
     if (part === 'before') this.cache.noteCompacted(); // from its first message on: nothing of it is cached (the start of "after" still is)
     if (part === 'after') this.todos = []; // what they were about may be summarized away; the model keeps them in the summary
-    this.lastContextTokens = estimateTokens(this.messages) + estimateTokens(this.toolSchemas()) + 2000;
+    this.lastContextTokens = messageTokens(this.messages) + estimateTokens(this.toolSchemas()) + 2000;
     this.tokensSinceUsage = 0;
     this.postCompactTokens = null;
     this.trace?.compact({ turnId: this.traceTurnId, agent: this.name, depth: this.depth, part, before_context_tokens: beforeContextTokens, after_context_tokens: this.contextEstimate, summary_chars: summary.length, work_state_valid: Boolean(state.state), duration_ms: Date.now() - compactionStartedAt });
@@ -1462,12 +1450,13 @@ export class Agent {
     const state = this.compactWorkState(res);
     const todoNote = this.todos.length ? `\n\n<system-reminder>Current todo list:\n${todoLines(this.todos)}</system-reminder>` : '';
     const userMessages = keptUserMessages(this.messages);
-    this.replaceMessages([{ role: 'user', content: [{ type: 'text', text: continuationMessage(summary, { auto, workState: state.state, workStateWarning: state.warning, userMessages }) + todoNote }] }]);
+    const tail = executionNote(this.messages, this.tasks?.running() || []);
+    this.replaceMessages([{ role: 'user', content: [{ type: 'text', text: continuationMessage(summary, { auto, workState: state.state, workStateWarning: state.warning, userMessages }) + todoNote + tail }] }]);
     this.cache.noteCompacted();
     await this.refreshSystemPrompt?.(); // the conversation starts over: it may start from a freshly built system prompt
     this.fileState.clear();
     if (!this.isSubagent) this.checkpoints?.markConversationStale(); // the checkpoints are the main conversation's: a sub-agent's own compaction does not end them
-    this.lastContextTokens = estimateTokens(this.messages) + estimateTokens(this.toolSchemas()) + 2000;
+    this.lastContextTokens = messageTokens(this.messages) + estimateTokens(this.toolSchemas()) + 2000;
     this.tokensSinceUsage = 0;
     this.postCompactTokens = null; // measured on the next request
     this.compactFailures = 0;

@@ -170,7 +170,7 @@ export const handoverMethods = {
   },
 
   // In the process a restart started: take up the session where the one before it left it.
-  resumeAfterRestart(state, resumable) {
+  async resumeAfterRestart(state, resumable) {
     const cfg = this.config;
     // The model and effort the session had, none chosen included: the remembered /model and /effort are shared by
     // every window on this machine, and another one may have changed them since (an update restarts them all).
@@ -183,7 +183,7 @@ export const handoverMethods = {
     this.restarts = (Array.isArray(state.restarts) ? state.restarts : []).filter((t) => Number.isFinite(t));
     this.used = state.used !== false; // (a state from before it was kept: a session in use)
     if (resumable) {
-      this.loadSession(state.sessionFile, state.sessionId, { quiet: true });
+      await this.loadSession(state.sessionFile, state.sessionId, { quiet: true });
       if (Array.isArray(state.todos)) this.agent.todos = state.todos;
       if (state.checkpoints) this.runtime.checkpoints.adopt(state.checkpoints);
     }

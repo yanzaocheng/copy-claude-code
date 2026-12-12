@@ -15,6 +15,7 @@ import { INIT_PROMPT, loadCustomPrompt } from '../core/prompts.js';
 import { renderSkill, syncDecisionAgents } from '../core/agents.js';
 import { listBackgroundShells } from '../tools/bash.js';
 import { estimateTokens } from '../core/agent.js';
+import { messageTokens } from '../core/context-meter.js';
 import { quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels, outputLimit } from '../providers/api.js';
 import { hasRipgrep } from '../utils/shell.js';
 import { displayPath, normalizeDir, resolvePath } from '../utils/paths.js';
@@ -738,7 +739,7 @@ export function buildCommands(app) {
       const threshold = cfg.compactWindow();
       const sys = estimateTokens(app.runtime.systemPrompt());
       const tools = estimateTokens(a.toolSchemas());
-      const msgs = estimateTokens(a.messages);
+      const msgs = messageTokens(a.messages);
       const used = a.lastContextTokens ? a.contextEstimate : sys + tools + msgs;
       const barW = 40;
       const fill = Math.min(barW, Math.round((used / window) * barW));
@@ -1126,8 +1127,7 @@ export function buildCommands(app) {
         if (!id) return;
         if (app.isTurnRunning()) { out(c.yellow('A turn started meanwhile: /rewind again once it is done.')); return; }
         if (id === 'previous') {
-          app.agent.resetConversation();
-          app.loadSession(previous.file, previous.id);
+          await app.control.run({ status: 'Resuming' }, (signal) => app.loadSession(previous.file, previous.id, { reset: true, signal }));
           return;
         }
         entry = store.get(id);
@@ -1204,8 +1204,7 @@ export function buildCommands(app) {
       if (app.isTurnRunning()) { out(c.yellow('A turn started meanwhile: /resume again once it is done.')); return; }
       const elsewhere = openElsewhere(chosen.id);
       if (elsewhere) { out(c.yellow(elsewhere)); return; }
-      app.agent.resetConversation();
-      app.loadSession(chosen.file, chosen.id);
+      await app.control.run({ status: 'Resuming' }, (signal) => app.loadSession(chosen.file, chosen.id, { reset: true, signal }));
     },
   });
 

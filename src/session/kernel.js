@@ -28,7 +28,7 @@ import { createRuntime } from '../core/runtime.js';
 import { SessionStore, firstUserText } from '../core/session.js';
 import { SessionControl } from '../core/session-control.js';
 import { sweepShells } from '../core/shells.js';
-import { estimateTokens } from '../core/agent.js';
+import { estimateTokens, messageTokens } from '../core/context-meter.js';
 import { TOPIC_TITLE_SYSTEM, topicTitlePrompt } from '../core/prompts.js';
 import { defaultEffort, quickQuery } from '../providers/api.js';
 import { CONFIG_DIR, APP_NAME } from '../config.js';
@@ -184,8 +184,8 @@ export class SessionKernel {
       const what = Object.entries(kinds).map(([k, label]) => [label, skipped.items.filter((i) => i.kind === k).map((i) => i.name)]).filter(([, n]) => n.length).map(([label, n]) => `${label} ${n.join(', ')}`).join('; ');
       this.notice(`This project's ${what} are off: the project is not trusted (yet). If it is yours or you trust it, /trust turns them on.`, 'warn');
     }
-    if (restart) this.resumeAfterRestart(restart, resumable);
-    else if (this.flags.resumeFile) this.loadSession(this.flags.resumeFile, this.flags.resumeId);
+    if (restart) await this.resumeAfterRestart(restart, resumable);
+    else if (this.flags.resumeFile) await this.loadSession(this.flags.resumeFile, this.flags.resumeId);
     else if (this.flags.resume) await this.commands.get('resume').run('');
     if (this.exiting) return;
     if (!restart && this.flags.name?.trim()) this.renameSession(this.flags.name); // --name, as /rename does
@@ -750,8 +750,15 @@ export class SessionKernel {
   }
 
   // `quiet`: do not print the transcript (a restart: it is still on screen).
-  loadSession(file, id, { quiet = false } = {}) {
-    const loaded = this.runtime.useSession(id, () => SessionStore.load(file));
+  async loadSession(file, id, { quiet = false, reset = false, signal } = {}) {
+    const loaded = await this.runtime.useSession(id, async () => {
+      const data = await SessionStore.loadAsync(file);
+      signal?.throwIfAborted();
+      if (this.exiting) throw new Error('Session closed during resume');
+      return data;
+    });
+    if (this.exiting) return;
+    if (reset) this.agent.resetConversation();
     this.adoptShells(id);
     this.previousSession = null; // the conversation before a /clear: resuming another one ends the offer
     this.seedOutput = [];
@@ -774,7 +781,7 @@ export class SessionKernel {
     this.turnMarks = (loaded.turns || []).map((t) => ({ ...t, msg: loaded.messages[t.after - 1] }));
     this.agent.restoreFileState(loaded.messages, loaded.times);
     this.agent.lastActivityAt = loaded.lastAt; // a long pause before this turn clears old tool results, as it would have
-    this.agent.lastContextTokens = estimateTokens(loaded.messages);
+    this.agent.lastContextTokens = messageTokens(loaded.messages);
     // Continue behind the system prompt the conversation had (and its cache), not a freshly built one.
     this.store.systemPrompt = loaded.systemPrompt;
     this.store.promptCode = loaded.promptCode;
