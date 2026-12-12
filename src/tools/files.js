@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { resolvePath, displayPath } from '../utils/paths.js';
-import { diffLines, makeHunks, countChanges, splitLines } from '../utils/diff.js';
+import { buildPreview, previewFile, splitLines } from '../utils/diff.js';
 import { fitImage, imageSize, MAX_IMAGE_BYTES } from '../utils/images.js';
 import { isAstra63, responsesRoute } from '../providers/openai-responses.js';
 import { decodeText, encodeText, encodingName } from '../utils/encoding.js';
@@ -346,13 +346,21 @@ function writeText(file, text, meta) {
   return writeBytes(file, buffer);
 }
 
+// Count without allocating an array of all the lines before an edit.
+function newlineCount(text, end = text.length) {
+  let n = 0;
+  for (let i = text.indexOf('\n'); i >= 0 && i < end; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+}
+
 // Where the new text of an edit is, for its result: "lines 12-18", "line 12", or "text removed at line 12".
 // The result used to show a snippet of the file around the change; it repeated new_string, which the model has
 // just written, and stayed in the conversation to be re-read by every later request. The line numbers are what
 // it still needs (for a Read with offset/limit); Claude Code's Edit also answers with a short confirmation.
-function changedLines(line, newStr) {
+function changedLines({ before, index, newStr }) {
+  const line = newlineCount(before, index) + 1;
   if (!newStr) return `text removed at line ${line}`;
-  const count = newStr.split('\n').length - (newStr.endsWith('\n') ? 1 : 0);
+  const count = newlineCount(newStr) + (newStr.endsWith('\n') ? 0 : 1);
   return count > 1 ? `lines ${line}-${line + count - 1}` : `line ${line}`;
 }
 
@@ -391,10 +399,8 @@ Usage:
   preview(input, ctx) {
     const file = resolvePath(input.file_path, ctx.cwd);
     const exists = fs.existsSync(file);
-    const newLines = splitLines(input.content);
-    if (!exists) return { kind: 'create', path: file, lines: newLines };
-    const ops = diffLines(splitLines(readText(file)?.text ?? ''), newLines);
-    return { kind: 'diff', path: file, hunks: makeHunks(ops), ...countChanges(ops) };
+    const before = exists ? readText(file)?.text : '';
+    return before === undefined ? null : buildPreview({ file, created: !exists, before, after: input.content });
   },
   async call(input, ctx) {
     const err = this.validate(input, ctx);
@@ -402,16 +408,12 @@ Usage:
     const file = resolvePath(input.file_path, ctx.cwd);
     const exists = fs.existsSync(file);
     // The encoding, BOM and line endings of what was there stay (a binary file it replaces: plain UTF-8).
-    const prev = (exists && readText(file)) || { text: '', crlf: false, bom: false, encoding: 'utf8' };
-    const preview = this.preview(input, ctx);
-    const hash = writeText(file, input.content, prev);
+    const prev = exists ? readText(file) : null;
+    const hash = writeText(file, input.content, prev ?? {});
     ctx.fileState.set(file, { mtimeMs: mtime(file), hash });
-    const n = splitLines(input.content).length;
+    const preview = exists && !prev ? null : await previewFile({ file, created: !exists, before: prev?.text, after: input.content });
     if (!exists) {
-      return {
-        content: `File created successfully at: ${file}`,
-        display: { summary: `Wrote ${n} line${n === 1 ? '' : 's'} to ${displayPath(file, ctx.cwd)}`, preview },
-      };
+      return createdResult(file, ctx, preview, true);
     }
     return {
       content: `The file ${file} has been updated successfully.`,
@@ -420,7 +422,20 @@ Usage:
   },
 };
 
-function changeSummary({ added, removed }) {
+function createdResult(file, ctx, preview, write = false) {
+  const name = displayPath(file, ctx.cwd);
+  let summary = `Created ${name}`;
+  if (!preview) summary += ' (preview omitted)';
+  else if (write) {
+    const n = preview.lines.length;
+    summary = `Wrote ${n} line${n === 1 ? '' : 's'} to ${name}`;
+  }
+  return { content: `File created successfully at: ${file}`, display: { summary, preview } };
+}
+
+function changeSummary(preview) {
+  if (!preview) return 'Updated (diff preview omitted)';
+  const { added, removed } = preview;
   const parts = [];
   if (added) parts.push(`${added} addition${added === 1 ? '' : 's'}`);
   if (removed) parts.push(`${removed} removal${removed === 1 ? '' : 's'}`);
@@ -541,14 +556,15 @@ function missed(r, text, oldStr, unseen, step = '') {
   return unseen ? `${msg} ${UNSEEN_HINT[unseen]}` : msg;
 }
 
-// The lines an edit left changed in the new text, for its result: "lines 12-18, 40 and 77-80" (from the diff).
-function changedRanges(ops, max = 8) {
+// The bounded hunks include every change and its context. Use their absolute numbers
+// across gaps rather than transferring the whole file's ops back from the worker.
+function changedRanges(hunks, max = 8) {
   const ranges = [];
   let line = 0;
   let removedAt = null;
-  for (const op of ops) {
+  for (const op of hunks.flatMap((h) => h.lines)) {
     if (op.op === '-') { removedAt ??= line + 1; continue; }
-    line++;
+    line = op.newNo;
     if (op.op === '+') {
       const last = ranges.at(-1);
       if (last && !last.removed && last.to === line - 1) last.to = line;
@@ -622,29 +638,22 @@ Usage:
     return { file, before, after: r.result, index: r.index, count: r.count, meta, newStr, unseen };
   },
   validate(input, ctx) { return this.plan(input, ctx).error || null; },
-  // `p` is an already computed plan, so call() does not read the file and redo the edit a second time.
   preview(input, ctx, p = this.plan(input, ctx)) {
-    if (p.error) return null;
-    if (p.created) return { kind: 'create', path: p.file, lines: splitLines(p.after) };
-    const ops = diffLines(splitLines(p.before), splitLines(p.after));
-    return { kind: 'diff', path: p.file, hunks: makeHunks(ops), ...countChanges(ops) };
+    return p.error ? null : buildPreview(p);
   },
   async call(input, ctx) {
     const p = this.plan(input, ctx);
     if (p.error) return { isError: true, content: p.error };
-    const preview = this.preview(input, ctx, p);
     const prior = ctx.fileState.get(p.file);
     const hash = writeText(p.file, p.after, p.meta);
     // An edit does not show the rest of the file, so a partial read stays partial (a created file is all ours), and
     // a file edited unread, or changed since it was read, counts as partly seen: Write wants a whole Read of it.
     ctx.fileState.set(p.file, { mtimeMs: mtime(p.file), partial: !p.created && (!prior || Boolean(prior.partial) || p.unseen === 'modified'), hash });
-    if (p.created) {
-      return { content: `File created successfully at: ${p.file}`, display: { summary: `Created ${displayPath(p.file, ctx.cwd)}`, preview } };
-    }
-    const line = p.before.slice(0, p.index).split('\n').length;
+    const preview = await previewFile(p);
+    if (p.created) return createdResult(p.file, ctx, preview);
     const text = input.replace_all
       ? `The file ${p.file} has been updated successfully. All ${p.count} occurrences were replaced.`
-      : `The file ${p.file} has been updated successfully (${changedLines(line, p.newStr)}).`;
+      : `The file ${p.file} has been updated successfully (${changedLines(p)}).`;
     return { content: p.unseen ? `${text} ${UNSEEN_NOTE[p.unseen]}` : text, display: { summary: changeSummary(preview), preview } };
   },
 };
@@ -736,13 +745,13 @@ Usage:
   async call(input, ctx) {
     const p = this.plan(input, ctx);
     if (p.error) return { isError: true, content: p.error };
-    const ops = p.created ? null : diffLines(splitLines(p.before), splitLines(p.after));
-    const preview = p.created ? { kind: 'create', path: p.file, lines: splitLines(p.after) } : { kind: 'diff', path: p.file, hunks: makeHunks(ops), ...countChanges(ops) };
     const prior = ctx.fileState.get(p.file);
     const hash = writeText(p.file, p.after, p.meta);
     ctx.fileState.set(p.file, { mtimeMs: mtime(p.file), partial: !p.created && (!prior || Boolean(prior.partial) || p.unseen === 'modified'), hash });
-    if (p.created) return { content: `File created successfully at: ${p.file}`, display: { summary: `Created ${displayPath(p.file, ctx.cwd)}`, preview } };
-    const text = `The file ${p.file} has been updated successfully: ${p.count} edit${p.count === 1 ? '' : 's'} (${changedRanges(ops)}).`;
+    const preview = await previewFile(p);
+    if (p.created) return createdResult(p.file, ctx, preview);
+    const ranges = preview ? changedRanges(preview.hunks) : 'diff preview omitted';
+    const text = `The file ${p.file} has been updated successfully: ${p.count} edit${p.count === 1 ? '' : 's'} (${ranges}).`;
     return { content: p.unseen ? `${text} ${UNSEEN_NOTE[p.unseen]}` : text, display: { summary: changeSummary(preview), preview } };
   },
 };

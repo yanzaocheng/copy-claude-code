@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { displayPath, resolvePath } from '../utils/paths.js';
-import { splitLines } from '../utils/diff.js';
-import { EditTool, fileBytes, fileStanding, hashOf, mtime, readText, writeBytes } from './files.js';
+import { previewFile, splitLines } from '../utils/diff.js';
+import { fileBytes, fileStanding, hashOf, mtime, readText, writeBytes } from './files.js';
 
 const win = process.platform === 'win32';
 const key = (file) => win ? file.toLowerCase() : file;
@@ -231,6 +231,7 @@ export const ApplyPatchTool = {
 *** End Patch
 Paths are absolute or relative to cwd; one operation per path. Add never overwrites. Delete requires a full current Read and checkpoint. Update hunks (@@ or @@ exact preceding line) must match unique whole lines in original order without overlap. Prefix every line with space, - or +; include context for insertions. Optional *** End of File anchors the last hunk. No moves, links, fuzzy matches or numbered diffs. Prechecked, not atomic: on error check which files were applied.`,
   input_schema: { type: 'object', properties: { patch: { type: 'string' } }, required: ['patch'] },
+  filePaths(input, ctx) { return parse(input.patch, ctx.cwd).map(({ file }) => file); },
   summarize(input, ctx) {
     const paths = [...String(input.patch || '').matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => displayPath(resolvePath(m[1], ctx.cwd), ctx.cwd));
     return paths.length > 3 ? `${paths.length} files` : paths.join(', ');
@@ -255,13 +256,28 @@ Paths are absolute or relative to cwd; one operation per path. Add never overwri
       if (cached) for (const p of plans) {
         try { recheck(p); } catch (e) { throw new Error(`${p.file}: ${e.message}`); }
       }
-      const previews = plans.map((p) => EditTool.preview(input, ctx, p));
       for (const p of plans) {
         apply(p, ctx);
         done.push(`${p.action} ${displayPath(p.file, ctx.cwd)}`);
       }
+      // No yields between the batch recheck and the last write. Submit one snapshot
+      // at a time so a many-file patch neither floods the queue nor retries forever.
+      const previews = [];
+      const until = performance.now() + 2000;
+      for (const p of plans) {
+        if (performance.now() >= until) break;
+        const preview = await previewFile(p);
+        if (preview) previews.push(preview);
+      }
       const summary = `Applied patch to ${done.length} file${done.length === 1 ? '' : 's'}`;
-      const display = previews.length === 1 ? { summary, preview: previews[0] } : { summary, previews };
+      const display = { summary };
+      const omitted = done.length - previews.length;
+      if (omitted) display.summary += ` (${omitted} preview${omitted === 1 ? '' : 's'} omitted)`;
+      if (previews.length > 1) display.previews = previews;
+      else if (previews.length === 1) {
+        display.preview = previews[0];
+        if (omitted) display.summary += ` — ${displayPath(display.preview.path, ctx.cwd)}`;
+      }
       return { content: `${summary}:\n${done.join('\n')}`, display };
     } catch (e) {
       return { isError: true, content: `Patch failed: ${e.message}\n${done.length ? `Already applied:\n${done.join('\n')}` : 'No file operations completed.'}` };

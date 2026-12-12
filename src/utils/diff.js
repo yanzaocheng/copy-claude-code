@@ -1,35 +1,47 @@
 // Line diff (Myers O(ND)) and hunk construction for displaying edits.
+import { Worker } from 'node:worker_threads';
 
 // The lines both versions start and end with are left out of the Myers run: an edit of a big file differs in a few
 // lines, and the search's memory grows with lines × differences (a one-line edit of a 6,000-line file used to hit
 // the size guard and show as the whole file removed and added again).
 export function diffLines(a, b) {
+  return lineOps(a, b, false).ops;
+}
+
+function lineOps(a, b, preview) {
   let pre = 0;
   while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
   let post = 0;
   while (post < a.length - pre && post < b.length - pre && a[a.length - 1 - post] === b[b.length - 1 - post]) post++;
+  const middle = myers(a.slice(pre, a.length - post), b.slice(pre, b.length - post), preview);
+  if (!middle) return null;
+  // A preview only needs three lines at each edge, even for a single edit in a huge file.
+  const offset = preview ? Math.max(0, pre - 3) : 0;
+  const end = preview ? a.length - post + 3 : a.length;
   const same = (lines) => lines.map((line) => ({ op: ' ', line }));
-  return [...same(a.slice(0, pre)), ...myers(a.slice(pre, a.length - post), b.slice(pre, b.length - post)), ...same(a.slice(a.length - post))];
+  return { offset, ops: [...same(a.slice(offset, pre)), ...middle, ...same(a.slice(a.length - post, end))] };
 }
 
 const MAX_D = 2000; // differences searched for (about 16 MB of trace)
 
-function myers(a, b) {
+function myers(a, b, preview) {
   const n = a.length, m = b.length;
   const max = n + m;
   if (max === 0) return [];
-  // Guard against pathological sizes: fall back to delete-all / insert-all.
-  if (n * m > 25_000_000) {
-    return [...a.map((line) => ({ op: '-', line })), ...b.map((line) => ({ op: '+', line }))];
-  }
+  const replace = () => [...a.map((line) => ({ op: '-', line })), ...b.map((line) => ({ op: '+', line }))];
+  // Keep diffLines' historical fallback, but never present it as measured changes in the UI.
+  // A bounded worker can still find sparse changes far apart, even when n*m is large.
+  if (!n || !m) return preview && max > MAX_PREVIEW_LINES ? null : replace();
+  if (!preview && n * m > 25_000_000) return replace();
+  if (Math.abs(n - m) > MAX_D) return preview ? null : replace();
   const v = new Int32Array(2 * max + 2);
   // For each d only the diagonals the backtrack reads (-d-1 .. d+1), not the whole of v. The trace still grows
-  // with d², so past MAX_D differences (a rewrite rather than an edit) the middle shows as removed and added.
+  // with d², so stop at MAX_D rather than exhaust memory on a rewrite.
   const trace = [];
   const off = max + 1;
   let found = false;
   for (let d = 0; d <= max && !found; d++) {
-    if (d > MAX_D) return [...a.map((line) => ({ op: '-', line })), ...b.map((line) => ({ op: '+', line }))];
+    if (d > MAX_D) return preview ? null : replace();
     trace.push(v.slice(off - d - 1, off + d + 2));
     for (let k = -d; k <= d; k += 2) {
       let x;
@@ -110,4 +122,100 @@ export function splitLines(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
   return lines;
+}
+
+// Bound both directions of the structured clone. A tiny string of mostly newlines can
+// still be an expensive diff; count only up to the threshold, without splitting it.
+const MAX_INPUT_CHARS = 8 * 1024 * 1024;
+const MAX_PREVIEW_CHARS = 256 * 1024;
+const MAX_PREVIEW_LINES = 4096;
+
+function fitsLines(before, after, left) {
+  if (before.length + after.length <= left) return true;
+  for (const text of [before, after]) {
+    if (text && !text.endsWith('\n') && --left < 0) return false;
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+      if (--left < 0) return false;
+    }
+  }
+  return true;
+}
+
+// Synchronous entry point for explicit preview callers and the worker. null means
+// "preview unavailable", not an empty diff. Only the final UI data leaves the worker.
+export function buildPreview({ file, before = '', after, created }) {
+  if (created) {
+    if (after.length > MAX_PREVIEW_CHARS || !fitsLines('', after, MAX_PREVIEW_LINES)) return null;
+    return { kind: 'create', path: file, lines: splitLines(after) };
+  }
+  if (before.length + after.length > MAX_INPUT_CHARS || !fitsLines(before, after, 300_000)) return null;
+  const diff = lineOps(splitLines(before), splitLines(after), true);
+  if (!diff) return null;
+  const { ops, offset } = diff;
+  const hunks = makeHunks(ops, 3, offset, offset);
+  if (hunks.length > 128) return null;
+  let chars = 0, lines = 0;
+  for (const h of hunks) {
+    if ((lines += h.lines.length) > MAX_PREVIEW_LINES) return null;
+    for (const l of h.lines) if ((chars += l.line.length) > MAX_PREVIEW_CHARS) return null;
+  }
+  return { kind: 'diff', path: file, hunks, ...countChanges(ops) };
+}
+
+// One lazy FIFO worker. A timeout, crash or failed send drops its whole bounded
+// queue, so a late response can never be attributed to the next file.
+let worker, idle;
+const pending = [];
+
+function stop(w) {
+  if (w !== worker) return;
+  worker = null;
+  clearTimeout(idle);
+  for (const job of pending.splice(0)) {
+    clearTimeout(job.timer);
+    job.resolve(null);
+  }
+  w.terminate().catch(() => {});
+}
+
+function start() {
+  const w = new Worker(new URL('./diff-worker.js', import.meta.url), {
+    execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 128 },
+  });
+  for (const event of ['error', 'messageerror', 'exit']) w.once(event, () => stop(w));
+  w.on('message', (preview) => {
+    if (w !== worker) return;
+    const job = pending.shift();
+    clearTimeout(job.timer);
+    job.resolve(preview);
+    if (!pending.length) {
+      w.unref();
+      idle = setTimeout(() => stop(w), 15_000).unref();
+    }
+  });
+  return w;
+}
+
+// Call only after writing and updating fileState. Send text snapshots, never the
+// tool context, patch bytes, filesystem metadata or a request to reread the file.
+export async function previewFile({ file, before = '', after, created }) {
+  const size = before.length + after.length;
+  if (size > (created ? MAX_PREVIEW_CHARS : MAX_INPUT_CHARS)) return null;
+  const plan = { file, before, after, created };
+  if (size <= 96 * 1024 && fitsLines(before, after, 1200)) {
+    try { return buildPreview(plan); } catch { return null; } // preview failure cannot undo a successful write
+  }
+  if (pending.length >= 4) return null;
+  return new Promise((resolve) => {
+    try {
+      clearTimeout(idle);
+      const w = worker ??= start();
+      w.ref();
+      pending.push({ resolve, timer: setTimeout(() => stop(w), 2000) });
+      w.postMessage(plan);
+    } catch {
+      if (worker) stop(worker);
+      resolve(null);
+    }
+  });
 }
