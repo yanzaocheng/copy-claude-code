@@ -10,7 +10,7 @@ import { describePause, resumeText, shouldAnnounce } from '../providers/ratelimi
 import { c } from './ansi.js';
 
 // The io of -p (see io.js). `store()`: the session's store of now (a resume replaces it).
-export function printIo({ flags, err, emit, store }) {
+export function printIo({ flags, err, emit, store, promptCodeVersion }) {
   const format = flags.outputFormat || 'text';
   // A pause can last hours: always say so, or the run looks hung. `who` names a sub-agent. A reporter
   // remembers the pause it announced, so the waits that only continue it (polling) are not repeated.
@@ -39,7 +39,7 @@ export function printIo({ flags, err, emit, store }) {
     messageAdded: (msg, agent) => { const write = store().message(msg, !!agent?.task); if (format === 'stream-json' && msg.role === 'user') emit({ type: 'user', message: msg }); return write; },
     messagesReplaced: (msgs) => store().reset(msgs),
     toolStep: (index, id, result) => store().toolStep(index, id, result, true),
-    systemPrompt: (text) => store().setSystemPrompt(text, runtime.promptCodeVersion?.()),
+    systemPrompt: (text) => store().setSystemPrompt(text, promptCodeVersion?.()),
     compactStart: (auto) => { if (flags.verbose) err(c.gray(`✻ ${auto ? 'Auto-compacting' : 'Compacting'} conversation…`)); },
     streamEvent: (ev) => {
       if (ev.type === 'retry' && flags.verbose) err(c.yellow(`API error (${ev.error.message}), retrying in ${Math.round(ev.delayMs / 1000)}s…`));
@@ -69,7 +69,7 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   const format = flags.outputFormat || 'text';
   const err = (s) => stderr.write(s + '\n');
   const emit = (obj) => stdout.write(JSON.stringify(obj) + '\n');
-  const io = printIo({ flags, err, emit, store: () => store });
+  const io = printIo({ flags, err, emit, store: () => store, promptCodeVersion: () => runtime.promptCodeVersion() });
   let store = new SessionStore(cwd);
   const runtime = await createRuntime({ cwd, flags, io, sessionId: store.id });
   // (nobody to ask here: an untrusted project's hooks, MCP servers and env stay off, said once)
@@ -121,6 +121,7 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   } finally {
     process.off('SIGINT', onSigint);
     await Promise.all([runtime.trace?.flush(), store.flush()]);
+    runtime.releaseSession();
   }
   const a = runtime.agent;
   const used = a.totalUsage(); // sub-agents and compactions are billed too
