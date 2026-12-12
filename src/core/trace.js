@@ -1,10 +1,10 @@
 // Low-overhead runtime telemetry. Trace records are deliberately structural: they keep
 // fingerprints, counts and sizes, never prompts, tool arguments or tool output bodies.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectDir } from './session.js';
+import { enqueueTrace, flushTrace } from './trace-writer.js';
 
 const TRACE_VERSION = 1;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
@@ -149,9 +149,8 @@ export class RuntimeTrace {
     if (this.recentEvents.length > MAX_RECENT) this.recentEvents.shift();
     if (!this._file) return record;
     try {
-      fs.mkdirSync(path.dirname(this._file), { recursive: true });
-      this.rotateIfNeeded();
-      fs.appendFileSync(this._file, JSON.stringify(record) + '\n');
+      // Snapshot both the structural record and its destination before /resume or /clear.
+      this._written = enqueueTrace(this._file, this.maxBytes, JSON.stringify(record) + '\n') ?? this._written;
     } catch {
       // A trace is observability, never a dependency of the coding agent.
     }
@@ -159,14 +158,12 @@ export class RuntimeTrace {
   }
 
   rotateIfNeeded() {
-    if (!this._file) return;
-    let size = 0;
-    try { size = fs.statSync(this._file).size; } catch { return; }
-    if (size < this.maxBytes) return;
-    const rotated = `${this._file}.1`;
-    try { fs.rmSync(rotated, { force: true }); } catch { /* best effort */ }
-    try { fs.renameSync(this._file, rotated); } catch { /* the next append may still work */ }
+    // An empty line asks for the same ordered size check, without appending a record.
+    if (this.file) this._written = enqueueTrace(this.file, this.maxBytes, '') ?? this._written;
   }
+
+  // Also covers earlier session ids: the writer completes batches in submission order.
+  flush() { return flushTrace(this._written); }
 
   turnStart({ agent = 'main', depth = 0, content = null } = {}) {
     if (!this.enabled) return null;
