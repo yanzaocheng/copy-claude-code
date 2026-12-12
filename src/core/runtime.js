@@ -17,6 +17,7 @@ import { autoMemoryDir, claimSession, sweepOldData, compactSessions, projectDir 
 import { loadAutoMemoryIndex, takeEnvSnapshot, takeEnvSnapshotAsync, localDate } from './context.js';
 import { canRestart } from '../restart.js';
 import { RuntimeTrace } from './trace.js';
+import { scheduleWorker } from './scheduler.js';
 
 export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   const config = loadConfig({ cwd, flags });
@@ -137,12 +138,16 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
 
   // Every agent uses the model selected for this session, but those of the decision model when the user set one
   // (Config.agentModelSpec); effort may still be specific to the task.
-  runtime.spawnSubagent = async ({ def, prompt, description, ctx, effort }) => {
-    const spec = config.agentModelSpec(def);
+  runtime.spawnSubagent = (request) => {
+    const { ctx } = request;
+    const depth = (ctx.depth ?? ctx.agent?.depth ?? 0) + 1;
+    const spec = config.agentModelSpec(request.def);
+    return scheduleWorker(depth, config.owner, ctx.signal, () => runSubagent(request, depth, spec));
+  };
+  const runSubagent = async ({ def, prompt, description, ctx, effort }, depth, spec) => {
     const model = config.resolveModel(spec);
     const subIo = io.subagentIo ? io.subagentIo({ def, description, parentCtx: ctx }) : {};
     // The main agent is depth 0; an agent below the nesting limit may start sub-agents itself.
-    const depth = (ctx.depth ?? ctx.agent?.depth ?? 0) + 1;
     const subTools = toolsForSubagent(runtime.tools, def, { allowTask: depth < config.maxSubagentDepth });
     // (git is asked without blocking: in the web console's process, the other sessions would wait for it)
     const snapshotKey = path.resolve(ctx.cwd);
@@ -171,7 +176,7 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
     });
     let result;
     try {
-      result = await sub.run(prompt, { signal: ctx.signal });
+      result = await sub.run(prompt, { signal: ctx.signal, task: ctx.task });
     } catch (err) {
       // An API failure (rate limit, outage) must not throw away what the agent already found.
       const partial = isAbort(err) || ctx.signal?.aborted ? '' : sub.assistantText();
@@ -204,7 +209,9 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   // A finished background agent's report is queued for the main agent; the UI decides
   // whether to start a new turn for it (when idle) or let the running turn pick it up.
   tasks.onDone((task) => {
-    runtime.agent.notifications.push({ taskId: task.id, text: taskNotification(task) });
+    // A stopped task cannot restart itself when its last worker exits, nor report into a different session.
+    if (task.owner?.signal.aborted || (task.owner?.sessionId && task.owner.sessionId !== config.sessionId)) return;
+    runtime.agent.notifications.push({ taskId: task.id, owner: task.owner, text: taskNotification(task) });
     io.backgroundTaskDone?.(task);
   });
 

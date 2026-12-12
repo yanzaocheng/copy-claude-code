@@ -5,6 +5,7 @@
 
 import { glyphs } from '../ui/ansi.js';
 import { moveSession } from '../core/session.js';
+import { TaskRun } from '../core/task-run.js';
 import { RESTART_WINDOW_MS, MAX_RESTARTS, restartNote } from '../restart.js';
 import { listBackgroundShells, adoptBackgroundShells } from '../tools/bash.js';
 import { browserSessionFor } from '../browser/session.js';
@@ -131,6 +132,7 @@ export const handoverMethods = {
       at: now,
       reason: request.reason || '',
       continueWith: request.continueTurn ? restartNote(request) : '',
+      task: request.continueTurn ? (this.agent.task || this.agent.lastTask)?.snapshot() : null,
       cwd: request.cwd || this.cwd,
       changedDirectory: Boolean(request.cwd),
       // the browser instance in use (it may be any of several): the next process connects to it again, where the
@@ -204,6 +206,7 @@ export const handoverMethods = {
     const typed = queued.map((q) => q.text).join('\n\n');
     const shown = queued.map((q) => (typeof q.display === 'string' ? q.display : q.text)).join('\n\n');
     this.startTurn([state.continueWith, typed].filter(Boolean).join('\n\n'), {
+      task: state.continueWith && state.task ? new TaskRun(state.task) : undefined,
       echo: queued.length > 0,
       display: shown,
       topic: shown,

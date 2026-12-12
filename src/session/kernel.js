@@ -544,7 +544,7 @@ export class SessionKernel {
 
   // `topic`: what to name the conversation's topic after (default: the message as shown).
   // `peers`: tasks of other sessions that this turn answers.
-  async startTurn(prompt, { echo = true, display, images = [], topic, peers = [] } = {}) {
+  async startTurn(prompt, { echo = true, display, images = [], topic, peers = [], task } = {}) {
     // Claim the turn synchronously. attachments() below awaits filesystem work, and a second
     // submit can otherwise enter here before runAgent() has a chance to start the work.
     if (!this.control.claim()) {
@@ -570,7 +570,7 @@ export class SessionKernel {
       this.control.release();
       return;
     }
-    await this.runAgent(content, { peers, claimed: true });
+    await this.runAgent(content, { peers, claimed: true, task });
   }
 
   // The status line under each answer: "✻ Done at 14:05 · worked 1m 3s · $0.12 (total $3.40) · ctx 45k/1M · opus-5-5 max".
@@ -607,7 +607,7 @@ export class SessionKernel {
   }
 
   // `claimed`: the turn startTurn claimed (see SessionControl.claim).
-  async runAgent(content, { peers = [], claimed = false } = {}) {
+  async runAgent(content, { peers = [], claimed = false, task } = {}) {
     this.used = true; // (see inUse)
     this.turnCostStart = this.cost;
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)];
@@ -617,7 +617,7 @@ export class SessionKernel {
     await this.control.run({ claimed }, async (signal) => {
       this.turnPeers.push(...peers);
       try {
-        result = await this.agent.run(content, { signal });
+        result = await this.agent.run(content, { signal, task });
         if (result.interrupted) {
           this.flushStreaming();
           this.flushActive(true);
@@ -662,10 +662,15 @@ export class SessionKernel {
         peers: next.map((q) => q.peer).filter(Boolean),
       });
     } else if (this.agent.notifications.length) {
-      this.runAgent(this.agent.drainNotifications());
+      this.runReport();
     } else {
       this.holder.idle?.(this); // (a chance to load new code)
     }
+  }
+
+  runReport() {
+    const { content, task } = this.agent.nextReport();
+    this.runAgent(content, { task });
   }
 
   // A background agent ended. If nothing is running, start a turn so the model sees its
@@ -674,7 +679,7 @@ export class SessionKernel {
     const secs = Math.round((task.ended - task.started) / 1000);
     const color = task.status === 'completed' ? c.green : c.red;
     this.print(`${color(DOT)} ${c.bold('Background agent')} ${task.id} ${c.dim(`"${task.description}"`)} ${task.status} ${c.dim(`(${formatDuration(secs * 1000)})`)}`, '');
-    if (!this.isTurnRunning() && !this.exiting && this.agent.notifications.length) this.runAgent(this.agent.drainNotifications());
+    if (!this.isTurnRunning() && !this.exiting && this.agent.notifications.length) this.runReport();
     else this.changed();
   }
 

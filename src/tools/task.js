@@ -92,9 +92,10 @@ Usage notes:
       const choice = { effort };
       if (input.run_in_background) {
         if (!ctx.tasks) return { isError: true, content: 'Background agents are not available here; run the task in the foreground.' };
-        // The task outlives this turn, so it gets its own signal and no live progress display.
-        const base = { cwd: ctx.cwd, projectRoot: ctx.projectRoot, config: ctx.config, checkpoints: ctx.checkpoints, io: ctx.io, depth: ctx.agent?.depth ?? 0 };
+        // Keep the goal but not the parent agent or its live display.
+        const base = { task: ctx.task, cwd: ctx.cwd, projectRoot: ctx.projectRoot, config: ctx.config, checkpoints: ctx.checkpoints, io: ctx.io, depth: ctx.agent?.depth ?? 0 };
         const task = ctx.tasks.start({
+          owner: ctx.task,
           description: input.description || def.name,
           subagentType: def.name,
           run: (signal) => ctx.spawnSubagent({ def, prompt: input.prompt, description: input.description, ctx: { ...base, signal }, ...choice }),

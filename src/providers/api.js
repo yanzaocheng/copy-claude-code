@@ -5,7 +5,9 @@ import { parseRateLimit, parseRetryAfter, planRetry, sleepUntil, timing } from '
 import { gatewayLogin, cachedGatewayModel } from './gateway.js';
 import { GATEWAY_PROVIDER, priceCost } from './providers.js';
 import { APIError } from './api-error.js';
-import { providerOf } from './model-routing.js';
+import { providerOf, outputLimit } from './model-routing.js';
+import { activeRun, TaskLimit } from '../core/task-run.js';
+import { models } from '../core/scheduler.js';
 import { isAbort } from './messages.js';
 import { createTransport } from './transports.js';
 import { costOf, costAt, listedPrice } from './pricing.js';
@@ -35,12 +37,17 @@ function describeError(err, config, ep = null) {
 
 // USD for a request at the list prices (see pricing.js), by the model that answered, else the one asked for;
 // null when neither has a price. A cost goes to config.onCost.
-function charge(config, requested, served, usage, model = null) {
+function estimateCost(config, requested, served, usage, model) {
   // A provider's model at the price models.dev gives it; the gateway's (and a Claude model anywhere) at pricing.js's.
   // The gateway's own models at the price its model list gives them (what it charges), once that list has come.
   const listed = providerOf(model) === GATEWAY_PROVIDER ? listedPrice((cachedGatewayModel(gatewayLogin(config.gatewayUrl), served) || cachedGatewayModel(gatewayLogin(config.gatewayUrl), requested))?.pricing) : null;
-  const cost = (model?.price ? priceCost(model.price, usage) : null) ?? costAt(listed, usage) ?? costOf(served, usage) ?? costOf(requested, usage);
+  return (model?.price ? priceCost(model.price, usage) : null) ?? costAt(listed, usage) ?? costOf(served, usage) ?? costOf(requested, usage);
+}
+
+function charge(config, requested, served, usage, model = null) {
+  const cost = estimateCost(config, requested, served, usage, model);
   if (cost > 0) {
+    activeRun()?.task.charge(cost);
     config.meteredUsd = (config.meteredUsd || 0) + cost;
     config.onCost?.(cost);
   }
@@ -67,27 +74,38 @@ function charge(config, requested, served, usage, model = null) {
 // Returns {message, usage, stopReason, model, cost, cache}.
 // What each request costs (an interrupted one too) goes to config.onCost, the conversation's running total.
 export async function streamMessage(config, request, { signal, onEvent = () => {}, waitForRateLimit = true, afterPause = null, pauseControl = null } = {}) {
+  const context = activeRun();
+  const task = context?.task;
+  task?.check();
+  if (task) signal = signal ? AbortSignal.any([signal, task.signal]) : task.signal;
   let transport = await createTransport(config, request, signal);
   const retryState = { attempt: 0, rateLimitHits: 0, waitedMs: 0, overloaded: 0, overloadedWaitMs: 0 };
   let paused = null; // the plan of the pause in progress (see planRetry)
   let woken = false; // the pause was ended by pauseControl.wake()
   for (;;) {
     let emitted = false;
-    const startedAt = Date.now(); // the cache TTL counts from the start of the request, not from the end of the reply
     const requested = request.model;
     const bill = (served, usage) => charge(config, requested.id, served || requested.id, usage, requested);
+    // Admission is per attempt. Never hold a model slot or a reservation during a retry/limit sleep.
+    const reserve = task?.limit ? estimateCost(config, requested.id, requested.id, {
+      input_tokens: request.estimatedInput || 0, output_tokens: request.maxTokens || outputLimit(config, requested),
+    }, requested) ?? task.limit : 0;
     try {
-      const consume = await transport.open({ signal, onEvent: (ev) => { emitted = true; onEvent(ev); }, onCut: bill });
-      if (paused) {
-        const overloaded = paused.overloaded;
-        paused = null;
-        onEvent({ type: 'rate_limit_resume', waitedMs: overloaded ? retryState.overloadedWaitMs : retryState.waitedMs, ...(overloaded ? { overloaded } : {}), ...(woken ? { woken } : {}) });
-      }
-      const result = await consume();
-      const model = result.model || requested.id;
-      const cost = bill(model, result.usage);
-      return { ...result, model, cost, cache: { ...result.cache, at: startedAt } };
+      return await models.run({ signal, task, reserve, group: transport.ep.provider, priority: !context ? 2 : context.depth ? 1 : 0 }, async () => {
+        const startedAt = Date.now();
+        const consume = await transport.open({ signal, onEvent: (ev) => { emitted = true; onEvent(ev); }, onCut: bill });
+        if (paused) {
+          const overloaded = paused.overloaded;
+          paused = null;
+          onEvent({ type: 'rate_limit_resume', waitedMs: overloaded ? retryState.overloadedWaitMs : retryState.waitedMs, ...(overloaded ? { overloaded } : {}), ...(woken ? { woken } : {}) });
+        }
+        const result = await consume();
+        const model = result.model || requested.id;
+        const cost = bill(model, result.usage);
+        return { ...result, model, cost, cache: { ...result.cache, at: startedAt } };
+      });
     } catch (raw) {
+      if (raw instanceof TaskLimit) throw raw;
       if (signal?.aborted || isAbort(raw)) {
         throw Object.assign(new Error('aborted'), { name: 'AbortError', partial: raw?.partial || [] });
       }

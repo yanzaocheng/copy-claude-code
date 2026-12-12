@@ -203,6 +203,7 @@ export const remoteMethods = {
       cwd: (this.agent.cwd || this.cwd).replace(/\\/g, '/'),
       name: this.peerLabel(),
       tasks: this.runtime.tasks.running().length,
+      taskPhase: (this.agent.task || this.agent.lastTask)?.phase || null,
       background: this.backgroundWork(),
       restarting: Boolean(this.restartRequest || this.holder.restartWaits?.(this)),
       asking: this.dialogs.length > 0, // a question waits for an answer (the page reminds the user of it)

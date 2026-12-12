@@ -1,8 +1,7 @@
-// Background tasks: sub-agents started with `run_in_background`. Each runs with its own
-// abort signal (so finishing or interrupting the current turn does not stop it); when it
-// ends, listeners are told so the main agent can be notified.
+// Background workers can outlive a turn, not their owner task's cancellation or deadline.
 
 const MAX_RESULT_CHARS = 30_000;
+const RETAIN_COMPLETED = 64;
 
 export class BackgroundTasks {
   constructor() {
@@ -14,20 +13,25 @@ export class BackgroundTasks {
   onDone(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
   // run(signal) -> Promise<{text, toolUses, tokens}>
-  start({ description, subagentType, run }) {
+  start({ description, subagentType, run, owner }) {
     const id = `agent_${++this.counter}`;
     const ctrl = new AbortController();
-    const task = { id, description, subagentType, status: 'running', started: Date.now(), ended: null, result: null, error: null, ctrl };
+    const signal = owner ? AbortSignal.any([ctrl.signal, owner.signal]) : ctrl.signal;
+    const task = { id, description, subagentType, owner, status: 'running', started: Date.now(), ended: null, result: null, error: null, ctrl };
     task.promise = Promise.resolve()
-      .then(() => run(ctrl.signal))
+      .then(() => { signal.throwIfAborted(); return run(signal); })
       .then((result) => { task.status = 'completed'; task.result = result; })
       .catch((err) => {
-        task.status = ctrl.signal.aborted ? 'killed' : 'failed';
-        task.error = ctrl.signal.aborted ? 'Stopped' : (err?.message || String(err));
+        task.status = signal.aborted ? 'killed' : 'failed';
+        task.error = signal.aborted ? 'Stopped' : (err?.message || String(err));
       })
       .then(() => {
         task.ended = Date.now();
         for (const fn of this.listeners) { try { fn(task); } catch { /* listener errors must not break others */ } }
+        // Delivery has its own copy. Keep bounded TaskOutput history, not entire model responses.
+        if (task.result) task.result = { ...task.result, text: taskResultText(task) };
+        const done = this.list().filter((t) => t.ended != null).sort((a, b) => a.ended - b.ended);
+        for (const old of done.slice(0, -RETAIN_COMPLETED)) this.tasks.delete(old.id);
         return task;
       });
     this.tasks.set(id, task);

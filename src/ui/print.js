@@ -108,7 +108,8 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
         await Promise.race([runtime.tasks.waitAny(), new Promise((r) => ctrl.signal.addEventListener('abort', r, { once: true }))]);
         continue;
       }
-      result = await runtime.agent.run(runtime.agent.drainNotifications(), { signal: ctrl.signal });
+      const { content, task } = runtime.agent.nextReport();
+      result = await runtime.agent.run(content, { signal: ctrl.signal, task });
     }
   } catch (e) {
     // stream-json ends with a result as well, or its reader waits for one that never comes

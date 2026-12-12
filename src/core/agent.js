@@ -3,9 +3,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { streamMessage, contextTokens, isAbort, modelEffortLevels } from '../providers/api.js';
-import { isAstra63, responsesRoute } from '../providers/openai-responses.js';
+import { streamMessage, contextTokens, isAbort, modelEffortLevels, modelCapabilities } from '../providers/api.js';
 import { loadGatewayModels } from '../providers/gateway.js';
+import { TaskRun, TaskLimit, activeRun, withRun } from './task-run.js';
+import { resources, scheduleTool } from './scheduler.js';
 import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, SUMMARY_SYSTEM } from './compaction.js';
 import { toolResultsDir } from './session.js';
 import { rebuildFileState } from './filestate.js';
@@ -444,17 +445,17 @@ export class Agent {
 
   get model() { return this.modelFn(); }
   get activeTools() {
-    const native = responsesRoute(this.model);
-    return this.tools.filter((tool) => (tool.name !== 'ApplyPatch' || native) &&
-      (tool.name !== 'Effort' || (modelEffortLevels(this.model, this.config).length &&
-        !(native && isAstra63(this.model.id) && ['ultra', 'persistent'].includes(this.config.effort)))));
+    const caps = modelCapabilities(this.model, this.config);
+    const mode = (caps.delegation && this.config.effort === 'ultra') || (caps.persistent && this.config.effort === 'persistent');
+    return this.tools.filter((tool) => (tool.name !== 'ApplyPatch' || caps.nativeResponses) &&
+      (tool.name !== 'Effort' || (!mode && modelEffortLevels(this.model, this.config).length)));
   }
   get toolMap() { return new Map(this.activeTools.map((t) => [t.name, t])); }
 
   toolSchemas() {
     return this.activeTools.map((t) => {
       let schema = t.input_schema;
-      if (t.name === 'Read' && isAstra63(this.model.id) && responsesRoute(this.model)) {
+      if (t.name === 'Read' && modelCapabilities(this.model, this.config).originalImages) {
         schema = { ...schema, properties: { ...schema.properties, original: { type: 'boolean', description: 'For fine detail, read an unscaled image (up to 4096 px and 3.75 MB; uses more tokens).' } } };
       }
       const key = t.name === 'Effort' ? 'level' : t.name === 'Task' ? 'effort' : null;
@@ -542,6 +543,8 @@ export class Agent {
     let handlerError = null;
     const forward = (ev) => {
       try {
+        if (ev.type === 'rate_limit_wait') this.transition('rate_limited');
+        if (ev.type === 'rate_limit_resume') this.transition(kind === 'summary' ? 'compacting' : 'waiting_model');
         this.trace?.requestEvent(handle, ev);
         onEvent(ev);
       } catch (e) {
@@ -637,9 +640,23 @@ export class Agent {
     return text.length > limit ? `…${text.slice(-limit)}` : text;
   }
 
-  // Take pending background-task notifications as content blocks.
-  drainNotifications() {
-    return notificationBlocks(this.notifications.splice(0));
+  // A report resumes its originating goal, not whichever user happens to be typing now.
+  // Ownership comes from the scheduler, never from a tag in user-supplied text.
+  drainNotifications(task = this.task || this.notifications[0]?.owner) {
+    const notes = this.notifications.filter((n) => !n.owner || n.owner === task);
+    this.notifications = this.notifications.filter((n) => n.owner && n.owner !== task);
+    return notificationBlocks(notes);
+  }
+
+  nextReport() {
+    const task = this.notifications[0]?.owner;
+    return { task, content: this.drainNotifications(task) };
+  }
+
+  transition(phase) {
+    if (!this.task || this.isSubagent || this.task.phase === phase) return;
+    this.task.phase = phase;
+    this.trace?.append?.('task_phase', { task_id: this.task.id, turn_id: this.traceTurnId, phase });
   }
 
   // Start over with an empty conversation, to move to another session (/clear, /resume). The
@@ -647,6 +664,8 @@ export class Agent {
   // appended to it would make it load as empty, and it would vanish from the list of conversations
   // that can be resumed.
   resetConversation() {
+    this.notifications.length = 0;
+    this.lastTask = null;
     this.messages = [];
     this.todos = [];
     this.workState = null;
@@ -673,7 +692,7 @@ export class Agent {
   clearAfterIdle(now = Date.now(), { pause = false } = {}) {
     if (this.isSubagent || !this.config.clearAfterIdle || !this.lastActivityAt) return null;
     // A cold cache is not a context limit. A stateless Responses turn needs the original tool history.
-    if (responsesRoute(this.model)) return null;
+    if (modelCapabilities(this.model, this.config).nativeResponses) return null;
     const idle = now - this.lastActivityAt;
     if (idle <= IDLE_CLEARING.idleMs) return null;
     // Still warm after all (a TTL longer than the pause): clearing now would throw that cache away.
@@ -759,7 +778,22 @@ export class Agent {
     return `<system-reminder>Your todo list has not changed in your last ${TODO_RECALL_EVERY} responses. The user sees it as your progress:\n${todoLines(this.todos)}\nIf it is behind, update it together with your next tool calls: mark what is done completed and what you are on in_progress, and remove items that no longer apply. If it is current, carry on and do not mention this note.</system-reminder>`;
   }
 
-  async run(userContent, { signal } = {}) {
+  async run(userContent, { signal, task } = {}) {
+    const owner = task || (this.isSubagent && activeRun()?.task) || TaskRun.start(this.config);
+    const combined = signal ? AbortSignal.any([signal, owner.signal]) : owner.signal;
+    return withRun(owner, this.depth, async () => {
+      this.task = owner;
+      try {
+        owner.check();
+        return await this.runTurn(userContent, combined);
+      } finally {
+        this.lastTask = owner;
+        this.task = null;
+      }
+    });
+  }
+
+  async runTurn(userContent, signal) {
     const previousTraceTurn = this.traceTurnId;
     const traceTurnId = this.trace?.turnStart({ agent: this.name, depth: this.depth, content: userContent });
     this.traceTurnId = traceTurnId;
@@ -767,20 +801,14 @@ export class Agent {
     let traceError = null;
     const tracedReturn = (result) => { traceResult = result; return result; };
     try {
-      if (!this.isSubagent) {
+    this.transition('running');
+    if (!this.isSubagent) {
       await this.beforeTurn?.();
       this.endEffortBoost();
       this.noteUserTurn(userContent);
+      if (this.task.deadline) this.io.notice?.(`Persistent task · deadline ${new Date(this.task.deadline).toISOString()} · ~$${this.task.spent.toFixed(2)} of $${this.task.limit} (estimated, not a billing cap).`);
     }
     this.clearAfterIdle();
-    // Meter estimated spend across the session, including workers. A between-step stop, not a billing cap.
-    const persistent = !this.isSubagent && this.config.effort === 'persistent';
-    this.turnBudget = persistent ? { deadline: Date.now() + 86_400_000, startUsd: this.config.meteredUsd || 0, limit: this.config.persistentBudgetUsd } : null;
-    if (persistent) {
-      const deadline = AbortSignal.timeout(86_400_000);
-      signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-      this.io.notice?.(`Persistent task · deadline ${new Date(this.turnBudget.deadline).toISOString()} · stop before the next step at ~$${this.turnBudget.limit} estimated API spend (not a billing cap).`);
-    }
     let content = toBlocks(userContent);
     if (this.hooks?.has('UserPromptSubmit') && !this.isSubagent) {
       const prompt = content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -810,8 +838,8 @@ export class Agent {
       // The model's window may come from the gateway's model list (see Config.resolveModel): loaded before the check,
       // or a resumed conversation is measured against a guess (deepseek-v4.1-flash was compacted at 160k of its 1M).
       await loadGatewayModels(this.config, signal);
+      this.task.check();
       if (signal?.aborted) return tracedReturn(this.handleInterrupt(null));
-      this.checkTurnBudget();
       if (this.shouldAutoCompact()) {
         const outcome = await this.compactOnTheWay(signal);
         if (outcome?.interrupted) return tracedReturn(outcome);
@@ -820,9 +848,11 @@ export class Agent {
 
       let res;
       try {
+        this.transition('waiting_model');
         res = await this.callModel(signal);
       } catch (err) {
         if (isAbort(err) || signal?.aborted) {
+          if (this.task.signal.aborted) this.task.check();
           // Keep whatever text the user already saw so the model knows what it said.
           if (err.partial?.length) this.pushMessage({ role: 'assistant', content: err.partial });
           return tracedReturn(this.handleInterrupt(null));
@@ -894,7 +924,9 @@ export class Agent {
       }
 
       commentaryEnds = 0;
-      this.checkTurnBudget();
+      this.task.check();
+      this.transition(toolUses.every((t) => t.name === 'Task' || t.name === 'TaskOutput') ? 'waiting_agent'
+        : toolUses.some((t) => t.name === 'AskUserQuestion') ? 'waiting_user' : 'waiting_tools');
       const outcome = await this.runTools(toolUses, signal);
       const resultContent = [...outcome.results];
       // (stopped: what the user queued is not folded into the interrupted step, where no reply would follow; it stays
@@ -917,23 +949,19 @@ export class Agent {
       traceError = err;
       throw err;
     } finally {
+      const waiting = !this.isSubagent && (this.tasks?.running().some((t) => t.owner === this.task) || this.notifications.some((n) => n.owner === this.task));
+      const phase = traceError instanceof TaskLimit ? 'paused' : traceError ? 'failed' : traceResult?.interrupted || traceResult?.rejected ? 'cancelled' : waiting ? 'waiting_agent' : 'completed';
+      this.transition(phase);
+      if (!this.isSubagent && (phase === 'paused' || phase === 'cancelled')) this.task.cancel();
       this.trace?.turnEnd({
         turnId: traceTurnId,
-        finalStatus: traceError ? 'error' : traceResult?.interrupted ? 'interrupted' : traceResult?.rejected ? 'rejected' : 'completed',
+        finalStatus: phase === 'paused' ? 'paused' : traceError ? 'error' : traceResult?.interrupted ? 'interrupted' : traceResult?.rejected ? 'rejected' : phase,
         interrupted: Boolean(traceResult?.interrupted),
         rejected: Boolean(traceResult?.rejected),
         error: traceError,
       });
-      this.turnBudget = null;
       this.traceTurnId = previousTraceTurn;
     }
-  }
-
-  checkTurnBudget() {
-    const b = this.turnBudget;
-    if (!b) return;
-    if (Date.now() >= b.deadline) throw new Error('Persistent task deadline reached. Work is incomplete.');
-    if ((this.config.meteredUsd || 0) - b.startUsd >= b.limit) throw new Error(`Persistent task paused at the estimated $${b.limit} budget. Pending calls were not run.`);
   }
 
   shouldAutoCompact() {
@@ -965,6 +993,7 @@ export class Agent {
   // too long (`overflow`: the error that said so), so there is nothing to go on with, and the error is thrown.
   async compactOnTheWay(signal, { required = false, overflow = null } = {}) {
     try {
+      this.transition('compacting');
       await this.compact({ signal, auto: true, overflow });
       return null;
     } catch (err) {
@@ -990,15 +1019,15 @@ export class Agent {
       return text;
     };
     const runSettings = (model) => {
-      this.checkTurnBudget();
+      this.task?.check();
       let system = noteSystem(this.currentSystem());
       const selected = this.effort || this.config.effort;
-      const mode = isAstra63(model.id) && responsesRoute(model) && !this.isSubagent;
-      const ultra = mode && selected === 'ultra';
+      const caps = modelCapabilities(model, this.config);
+      const ultra = !this.isSubagent && caps.delegation && selected === 'ultra';
       if (ultra) system += '\n\nDelegation mode: for substantial work, identify independent workstreams and launch them concurrently with Task when this improves the result. Give each a specific goal, required context, verification criteria and non-overlapping files. Keep shared decisions and integration here. Verify results before reporting completion. Handle simple or tightly coupled work directly.';
-      if (mode && this.turnBudget) system += `\n\nPersistent mode. Continue through failed checks, try alternate approaches and verify the requested outcome. Finish when verified or genuinely blocked; do not spend time for its own sake. Respect all permission boundaries. Task deadline: ${new Date(this.turnBudget.deadline).toISOString()}.`;
+      if (!this.isSubagent && caps.persistent && this.task?.deadline) system += `\n\nPersistent mode. Continue through failed checks, try alternate approaches and verify the requested outcome. Finish when verified or genuinely blocked; do not spend time for its own sake. Respect all permission boundaries. Task deadline: ${new Date(this.task.deadline).toISOString()}.`;
       return {
-        tools: this.toolSchemas(), system,
+        tools: this.toolSchemas(), system, estimatedInput: this.contextEstimate,
         effort: this.isSubagent && (selected === 'ultra' || selected === 'persistent') ? 'xhigh' : this.effort,
       };
     };
@@ -1061,6 +1090,7 @@ export class Agent {
       fileState: this.fileState,
       checkpoints: this.checkpoints,
       agent: this,
+      task: this.task,
       io: this.io,
       onProgress,
       spawnSubagent: this.spawnSubagent,
@@ -1068,19 +1098,26 @@ export class Agent {
     };
   }
 
-  // Consecutive read-only tools run concurrently; everything else runs in order.
+  // Keep commands and hooks as barriers. Adjacent, declared file operations may overlap:
+  // the scheduler locks the affected paths across this host, including other sessions.
   async runTools(toolUses, signal) {
     const map = this.toolMap;
     const results = new Map();
     let stop = false;
     let interrupted = false;
     const batches = [];
+    const fileBatch = !this.hooks?.has('PreToolUse') && !this.hooks?.has('PostToolUse');
     for (const tu of toolUses) {
       const tool = map.get(tu.name);
-      const safe = !!tool?.readOnly && tool.name !== 'AskUserQuestion';
-      const last = batches[batches.length - 1];
-      if (safe && last?.parallel) last.items.push(tu);
-      else batches.push({ parallel: safe, items: [tu] });
+      const read = !!tool?.readOnly && tool.name !== 'AskUserQuestion';
+      const file = fileBatch && resources(tool, tu.input, this.makeCtx(signal)).length > 0;
+      const last = batches.at(-1);
+      if (last && ((read && last.read) || (file && last.file))) {
+        last.items.push(tu);
+        last.read &&= read;
+        last.file &&= file;
+        last.parallel = true;
+      } else batches.push({ read, file, parallel: read, items: [tu] });
     }
     this.io.toolBatchStart?.(toolUses, this);
     // The model is told that the calls of one response run in the order given, so that an edit and the command that
@@ -1109,7 +1146,7 @@ export class Agent {
             failedEdit ||= tu.name;
             return;
           }
-          const r = await this.runOne(tu, signal, map, { parallel: batch.parallel });
+          const r = await scheduleTool(tool, tu, this.makeCtx(signal), () => this.runOne(tu, signal, map, { parallel: batch.parallel }));
           // Key by the tool-use object, not its provider id. A malformed provider response
           // can repeat an id; one duplicate must not overwrite the other result.
           results.set(tu, r.block);
@@ -1120,6 +1157,7 @@ export class Agent {
             interrupted = true;
             results.set(tu, { type: 'tool_result', tool_use_id: tu.id, is_error: true, content: 'Interrupted by user' });
           } else {
+            if (map.get(tu.name)?.editsFiles) failedEdit ||= tu.name;
             results.set(tu, { type: 'tool_result', tool_use_id: tu.id, is_error: true, content: `Error: ${err.message}` });
           }
         }
@@ -1202,7 +1240,7 @@ export class Agent {
         result = { isError: true, content: `Error: ${err.message}` };
       }
       // Images from any tool (MCP servers, say) fit what the API takes before they join the conversation.
-      if (Array.isArray(result.content)) await fitImagesIn(result.content, { preserveOriginal: !!(isAstra63(this.model.id) && responsesRoute(this.model)) });
+      if (Array.isArray(result.content)) await fitImagesIn(result.content, { preserveOriginal: modelCapabilities(this.model, this.config).originalImages });
       handle.done?.(result);
       let content = typeof result.content === 'string' ? (result.content || '(no output)') : result.content;
       if (content === undefined || content === null || (Array.isArray(content) && !content.length)) content = '(no output)';
@@ -1282,7 +1320,7 @@ export class Agent {
     const cacheMessages = !this.cacheExpired();
     const call = (request, options = {}) => {
       const useMessages = request.cacheMessages === undefined ? cacheMessages : request.cacheMessages;
-      return this.streamAgentRequest({ model: this.model, tools: this.toolSchemas(), messages, cacheBucket: 'other', cacheMessages: useMessages, effort: (this.effort || this.config.effort) === 'persistent' ? 'high' : this.effort, ...request }, {
+      return this.streamAgentRequest({ model: this.model, tools: this.toolSchemas(), messages, estimatedInput: this.contextEstimate, cacheBucket: 'other', cacheMessages: useMessages, effort: (this.effort || this.config.effort) === 'persistent' ? 'high' : this.effort, ...request }, {
         signal,
         kind: 'summary',
         cacheBucket: 'other',
