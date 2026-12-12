@@ -12,6 +12,10 @@ import { promptCodeVersion } from './prompts.js';
 import { processAlive } from '../utils/shell.js';
 import { writeJson } from '../utils/jsonfile.js';
 import { listPeers } from '../remote/peers.js';
+import { firstUserText, parseRecord, readLines, readLinesSync } from './session-reader.js';
+import { listProject, listProjectSync } from './session-index.js';
+
+export { firstUserText };
 
 // The directory of a project's state (conversations, memory, checkpoints, traces): its path with every character
 // but a-z, A-Z and 0-9 made '-', as Claude Code names it. A path with characters beyond ASCII in it also gets a hash
@@ -457,8 +461,9 @@ export class SessionStore {
 
   // The file ends with a line break: what follows is a line of its own, not the end of a torn one (which would make
   // both one line that does not parse, and loading skip the one that came after too).
-  endLine() {
-    const fd = fs.openSync(this.file, 'r+');
+  endLine() { SessionStore.endLine(this.file); }
+  static endLine(file) {
+    const fd = fs.openSync(file, 'r+');
     try {
       const size = fs.fstatSync(fd).size;
       if (!size) return;
@@ -510,36 +515,57 @@ export class SessionStore {
   }
 
   static load(file) {
-    const messages = [];
-    const times = []; // when each message was stored (ms since epoch), parallel to `messages`; 0 = unknown
-    let meta = {};
-    let title = null;
-    let lastAt = 0; // when the conversation last changed: the latest message or reset (0: unknown)
-    let turns = []; // [{after, text}]: see turnEnd
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      let e;
-      try { e = JSON.parse(line); } catch { continue; }
-      if (e.type === 'message' || e.type === 'reset') lastAt = Math.max(lastAt, e.at || 0);
-      if (e.type === 'reset') meta = { ...meta, cacheState: null }; // what was cached is not the new messages' prefix
-      if (e.type === 'meta') meta = { ...meta, ...e };
-      else if (e.type === 'turn') turns.push({ after: e.after, text: e.text });
-      else if (e.type === 'turns') turns = Array.isArray(e.marks) ? e.marks.slice() : [];
-      else if (e.type === 'message') {
+    const t = transcript();
+    const fd = fs.openSync(file, 'r');
+    try { readLinesSync(fd, 0, fs.fstatSync(fd).size, t.visit); } finally { fs.closeSync(fd); }
+    return t.result();
+  }
+
+  // Same result as load, never shared with another caller. The web view can note the byte
+  // ranges of pictures and tool results while reading, without keeping their contents.
+  static async loadAsync(file, onRecord) {
+    const t = transcript(onRecord);
+    const handle = await fs.promises.open(file, 'r');
+    try { await readLines(handle, 0, (await handle.stat()).size, t.visit); } finally { await handle.close(); }
+    return t.result();
+  }
+
+  static list(cwd) { return resumeRows(listProjectSync(projectDir(cwd))); }
+  static async listAsync(cwd) { return resumeRows(await listProject(projectDir(cwd))); }
+}
+
+function resumeRows(rows) {
+  return rows.map(({ id, file, mtime, title, count }) => ({ id, file, mtime, title, count })).sort((a, b) => b.mtime - a.mtime);
+}
+
+function transcript(onRecord) {
+  let messages = [], times = [], turns = [];
+  let meta = {}, title = null, lastAt = 0;
+  function visit(line, offset) {
+    const e = parseRecord(line);
+    if (!e) return;
+    if (e.type === 'meta') meta = { ...meta, ...e };
+    else if (e.type === 'turn') turns.push({ after: e.after, text: e.text });
+    else if (e.type === 'turns') turns = Array.isArray(e.marks) ? e.marks : [];
+    else if (e.type === 'message' || e.type === 'reset') {
+      lastAt = Math.max(lastAt, e.at || 0);
+      if (e.type === 'message') {
         messages.push(e.message);
         times.push(e.at || 0);
         if (!title && e.message.role === 'user') title = firstUserText(e.message);
-      } else if (e.type === 'reset') {
-        // The messages of a reset (after /clear, compaction or a rewind) were not stored one by one,
-        // so their own times are unknown.
-        messages.splice(0, messages.length, ...e.messages);
-        times.splice(0, times.length, ...e.messages.map(() => 0));
+      } else {
+        meta = { ...meta, cacheState: null }; // no longer the cached prefix
+        messages = e.messages;
+        if (!title) for (const m of messages) if (m?.role === 'user' && (title = firstUserText(m))) break;
+        times = new Array(messages.length).fill(0); // individual times unknown
         turns = [];
       }
+      onRecord?.(e, offset, line.length);
     }
+  }
+  function result() {
     turns = turns.filter((t) => Number.isInteger(t?.after) && t.after >= 1 && t.after <= messages.length && typeof t.text === 'string' && t.text)
       .sort((a, b) => a.after - b.after);
-    // (the first prompt of a compacted file is in its meta: the message itself went to the history)
     if (typeof meta.firstPrompt === 'string' && meta.firstPrompt) title = meta.firstPrompt;
     return {
       messages, times, lastAt, meta, title, turns,
@@ -552,53 +578,5 @@ export class SessionStore {
       cacheState: meta.cacheState && typeof meta.cacheState === 'object' ? meta.cacheState : null,
     };
   }
-
-  // The conversations of the project, newest first: {id, file, mtime, title, count}. Each file's title and message
-  // count are kept in sessions-index.json by its size and time, so that only the files that changed since are
-  // parsed (parsing all of them, tens of MB with screenshots, made -c and /resume wait a third of a second and
-  // more as conversations piled up).
-  static list(cwd) {
-    const dir = projectDir(cwd);
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { return []; }
-    const indexFile = path.join(dir, SESSION_INDEX);
-    let index = {};
-    try { index = JSON.parse(fs.readFileSync(indexFile, 'utf8')) || {}; } catch { /* none yet, or damaged: rebuilt */ }
-    const next = {};
-    let changed = false;
-    const sessions = files.map((f) => {
-      const file = path.join(dir, f);
-      let st;
-      try { st = fs.statSync(file); } catch { return null; }
-      let e = index[f];
-      if (!e || e.mtime !== st.mtimeMs || e.size !== st.size) {
-        let title = null, count = 0;
-        try {
-          const loaded = SessionStore.load(file);
-          title = loaded.name || loaded.topic || loaded.title; // its name, else what it was about last, else its first message
-          count = loaded.messages.length;
-        } catch { /* ignore */ }
-        e = { mtime: st.mtimeMs, size: st.size, title, count };
-        changed = true;
-      }
-      next[f] = e;
-      return { id: f.slice(0, -6), file, mtime: st.mtimeMs, title: e.title || '(no prompt)', count: e.count };
-    }).filter((s) => s && s.count > 0).sort((a, b) => b.mtime - a.mtime);
-    if (changed || Object.keys(index).length !== Object.keys(next).length) {
-      // whole or not at all: another window may list at the same time (a lost update is only a re-parse)
-      try { writeJson(indexFile, next); } catch { /* parsed again next time */ }
-    }
-    return sessions;
-  }
-}
-
-const SESSION_INDEX = 'sessions-index.json';
-
-export function firstUserText(message) {
-  const blocks = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content;
-  const t = blocks.find((b) => b.type === 'text' && !b.text.startsWith('<system-reminder>') && !b.text.startsWith('['));
-  if (!t) return null;
-  // a command of bash mode (!cmd): the command, as it was typed
-  const bash = /^<bash-input>([\s\S]*?)<\/bash-input>/.exec(t.text);
-  return (bash ? `! ${bash[1]}` : t.text).replace(/\s+/g, ' ').trim().slice(0, 100);
+  return { visit, result };
 }

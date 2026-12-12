@@ -1185,7 +1185,7 @@ export function buildCommands(app) {
     argHint: '[session id]',
     description: 'Resume a previous conversation',
     async run(args) {
-      const sessions = SessionStore.list(app.cwd).filter((s) => s.id !== app.store.id);
+      const sessions = (await SessionStore.listAsync(app.cwd)).filter((s) => s.id !== app.store.id);
       if (!sessions.length) { out(c.dim('No previous conversations in this directory.')); return; }
       let chosen = args ? sessions.find((s) => s.id.startsWith(args.trim())) : null;
       if (!chosen) {

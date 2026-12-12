@@ -365,17 +365,17 @@ export const sessionRoutes = [
     return { trashed, kept, folder };
   }],
   ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)$/, async (req, [dir, id]) => {
-    const detail = sessionDetail(dir, id);
+    const detail = await sessionDetail(dir, id);
     const live = await running();
     return { ...detail, archived: Boolean(archivedSessions()[id]), running: live.has(id) ? live.get(id).peerId : null };
   }],
-  ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/image\/(\d+)$/, (req, [dir, id, n]) => {
-    const image = sessionImage(dir, id, Number(n));
+  ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/image\/(\d+)$/, async (req, [dir, id, n]) => {
+    const image = await sessionImage(dir, id, Number(n));
     if (!image) throw httpError(404, 'no such image');
     return { raw: { type: /^image\/(?:png|jpeg|gif|webp)$/.test(image.mediaType) ? image.mediaType : 'application/octet-stream', data: image.data } };
   }],
   ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/output\/([\w-]+)$/, (req, [dir, id, tool]) => sessionToolOutput(dir, id, tool)],
-  ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/export$/, (req, [dir, id]) => ({ raw: { type: 'text/markdown; charset=utf-8', data: sessionMarkdown(dir, id), name: `claude-pro-${id.slice(0, 8)}.md` } })],
+  ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/export$/, async (req, [dir, id]) => ({ raw: { type: 'text/markdown; charset=utf-8', data: await sessionMarkdown(dir, id), name: `claude-pro-${id.slice(0, 8)}.md` } })],
   ['POST', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/rename$/, async (req, [dir, id], body) => {
     if ((await running()).has(id) || sessionOpenIn(id)) throw httpError(409, '会话正在运行：请在它的终端里用 /rename，或在「运行中」里给它发 /rename');
     const name = renameSession(dir, id, body?.name);
