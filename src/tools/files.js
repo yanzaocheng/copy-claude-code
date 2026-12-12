@@ -96,6 +96,22 @@ function renderNotebook(json) {
   }).join('\n\n');
 }
 
+// Compare the actual numbered output, not just a path or timestamp. Only refer back to
+// a full Read that is still visible in the recent conversation, never a pre-compaction cache.
+function justRead(messages, file, cwd, content) {
+  if (!messages || content.length < 16_000) return false;
+  for (let i = messages.length - 1; i > 0 && i >= messages.length - 8; i--) {
+    const result = messages[i], calls = messages[i - 1];
+    if (result.role !== 'user' || calls.role !== 'assistant' || !Array.isArray(calls.content) || !Array.isArray(result.content)) continue;
+    for (const call of calls.content) {
+      if (call.type !== 'tool_use' || call.name !== 'Read' || typeof call.input?.file_path !== 'string') continue;
+      if (resolvePath(call.input.file_path, cwd) !== file) continue;
+      if (result.content.some((b) => b.type === 'tool_result' && b.tool_use_id === call.id && !b.is_error && b.content === content)) return true;
+    }
+  }
+  return false;
+}
+
 export const ReadTool = {
   name: 'Read',
   readOnly: true,
@@ -119,6 +135,7 @@ Usage:
       file_path: { type: 'string', description: 'The absolute path to the file to read' },
       offset: { type: 'number', description: 'The line number to start reading from. Only provide if the file is too large to read at once' },
       limit: { type: 'number', description: 'The number of lines to read. Only provide if the file is too large to read at once.' },
+      force: { type: 'boolean', description: 'Return even a large unchanged file shown very recently, instead of an unchanged notice.' },
       allow_large: { type: 'boolean', description: 'Read past the usual size limits in one call (the whole file, or the whole offset/limit range, with long lines kept whole), when you need all of it and the context has room. Refused if it would not fit in the context left.' },
     },
     required: ['file_path'],
@@ -229,6 +246,9 @@ Usage:
     seen(cut || longLines || start > 1 || end < total);
     if (end < total) content += `\n\n(File has ${total} lines total; showing lines ${start}-${end}. Use offset/limit to read more.)`;
     content += note;
+    if (!input.force && !large && !input.offset && !input.limit && !cut && !longLines && end === total && justRead(ctx.agent?.messages, file, ctx.cwd, content)) {
+      return { content: 'Unchanged: the full file is still in the recent Read result. Use force: true to see it again, or offset/limit for a section.', display: { summary: 'Unchanged since recent Read' } };
+    }
     return { content, display: { summary: `Read ${slice.length} line${slice.length === 1 ? '' : 's'}` } };
   },
 };

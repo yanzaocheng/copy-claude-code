@@ -13,12 +13,21 @@ import { startShell, listShells, readShell, killShell, endShells, releaseShells,
 // and stops only its own shells.
 const PROGRESS_CHARS = 8192; // the end of the output the live view gets while a command runs
 
-export function truncateOutput(text, max) {
+export function truncateOutput(text, max, failed = false) {
   if (text.length <= max) return text;
   const head = text.slice(0, Math.floor(max * 0.4));
   const tail = text.slice(-Math.floor(max * 0.6));
-  const dropped = text.slice(head.length, text.length - tail.length).split('\n').length;
-  return `${head}\n\n... [${dropped} lines truncated] ...\n\n${tail}`;
+  const middle = text.slice(head.length, text.length - tail.length);
+  let lines = 1, hints = '';
+  // Look only in the part that would be hidden. Keep this bounded even for a huge single line.
+  for (let from = 0, end; (end = middle.indexOf('\n', from)) >= 0; from = end + 1) {
+    if (failed && from && hints.length < 1800) {
+      const line = middle.slice(from, Math.min(end, from + 300));
+      if (/\b(?:error|fatal|exception|failed|failure|assertionerror|traceback)\b|错误|失败/i.test(line)) hints += `\n${line}`;
+    }
+    lines++;
+  }
+  return `${head}\n\n... [${lines} lines truncated] ...${hints ? `\n[Possible errors in omitted output]${hints}` : ''}\n\n${tail}`;
 }
 
 // Keep the full text of truncated output so the model can still get at it.
@@ -121,7 +130,7 @@ When you commit (the system prompt says when): run git status, git diff and git 
           if (text.length > config.bashMaxOutput) {
             const saved = saveFullOutput(ctx.projectRoot, text);
             const size = text.length;
-            text = truncateOutput(text, config.bashMaxOutput);
+            text = truncateOutput(text, config.bashMaxOutput, timedOut || !!err || !!code);
             const what = droppedHead ? `The last ${size} characters are saved at ${saved} (the start of the output, past 10 MB, was not kept)` : `The full output is saved at ${saved}`;
             if (saved) text += `\n\n(Output was ${droppedHead ? 'over 10,000,000' : size} characters and has been truncated. ${what}; use Read with offset/limit or Grep on that file to see the rest.)`;
           }

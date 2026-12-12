@@ -42,6 +42,31 @@ test('compaction preserves bounded execution facts without copying tool bodies o
   assert.equal(executionNote([], []), '');
 });
 
+test('large repeated reads require a matching visible result; force, changes and compaction still return the file', async () => {
+  const { ReadTool } = await import('../src/tools/files.js');
+  const file = path.join(cwd, 'sample.txt');
+  const input = { file_path: file };
+  const ctx = { cwd, fileState: new Map(), agent: { messages: [] } };
+  fs.writeFileSync(file, 'line of data\n'.repeat(2000));
+  const { content } = await ReadTool.call(input, ctx);
+  ctx.agent.messages.push({ role: 'assistant', content: [{ type: 'tool_use', name: 'Read', id: 'one', input }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'one', content }] });
+  assert.match((await ReadTool.call(input, ctx)).content, /^Unchanged:/);
+  assert.equal((await ReadTool.call({ ...input, force: true }, ctx)).content, content);
+  fs.appendFileSync(file, 'extra');
+  assert.match((await ReadTool.call(input, ctx)).content, /extra/);
+  ctx.agent.messages.length = 0;
+  fs.writeFileSync(file, 'line of data\n'.repeat(2000));
+  assert.equal((await ReadTool.call(input, ctx)).content, content);
+});
+
+test('failed commands surface diagnostics hidden in the middle of long output', async () => {
+  const { truncateOutput } = await import('../src/tools/bash.js');
+  const text = 'a\n'.repeat(1000) + 'demo.ts:42 error TS1001\n' + 'z\n'.repeat(1000);
+  assert.doesNotMatch(truncateOutput(text, 800), /TS1001/);
+  assert.match(truncateOutput(text, 800, true), /demo.ts:42 error TS1001/);
+});
+
 test('a failed async resume keeps the old claim; a later switch supersedes an unfinished load', async () => {
   const runtime = await createRuntime({ cwd, flags: { noMcp: true }, io: {}, sessionId: 'original' });
   try {
