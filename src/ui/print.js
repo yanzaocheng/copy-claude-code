@@ -36,9 +36,9 @@ export function printIo({ flags, err, emit, store }) {
       return {};
     },
     assistantMessage: (msg) => { if (format === 'stream-json') emit({ type: 'assistant', message: msg }); },
-    messageAdded: (msg) => { store().message(msg); if (format === 'stream-json' && msg.role === 'user') emit({ type: 'user', message: msg }); },
+    messageAdded: (msg, agent) => { const write = store().message(msg, !!agent?.task); if (format === 'stream-json' && msg.role === 'user') emit({ type: 'user', message: msg }); return write; },
     messagesReplaced: (msgs) => store().reset(msgs),
-    toolStep: (index, id, result) => store().toolStep(index, id, result),
+    toolStep: (index, id, result) => store().toolStep(index, id, result, true),
     systemPrompt: (text) => store().setSystemPrompt(text, runtime.promptCodeVersion?.()),
     compactStart: (auto) => { if (flags.verbose) err(c.gray(`✻ ${auto ? 'Auto-compacting' : 'Compacting'} conversation…`)); },
     streamEvent: (ev) => {
@@ -120,7 +120,7 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
     return 1;
   } finally {
     process.off('SIGINT', onSigint);
-    await runtime.trace?.flush();
+    await Promise.all([runtime.trace?.flush(), store.flush()]);
   }
   const a = runtime.agent;
   const used = a.totalUsage(); // sub-agents and compactions are billed too

@@ -62,6 +62,34 @@ test('out-of-order receipts, duplicate IDs, a torn tail and a later prompt retai
   assert.deepEqual(SessionStore.load(store.file).messages, [prompt]);
 });
 
+test('concurrent tool receipts and metadata share an ordered write before a new message', async (t) => {
+  const store = new SessionStore(cwd);
+  store.message(prompt);
+  store.message(assistant);
+  const gate = Promise.withResolvers();
+  const append = fs.promises.appendFile;
+  let inFlight = 0, batches = 0;
+  t.mock.method(fs.promises, 'appendFile', async (...args) => {
+    batches++;
+    assert.equal(++inFlight, 1);
+    await gate.promise;
+    await append(...args);
+    inFlight--;
+  });
+  const intents = calls.map((c, i) => store.toolStep(i, c.id, null, true));
+  await new Promise((r) => setImmediate(r));
+  store.setCost(1.4);
+  const receipts = calls.map((c, i) => store.toolStep(i, c.id, { content: c.name }, true));
+  assert.equal(batches, 1);
+  gate.resolve();
+  assert.ok((await Promise.all([...intents, ...receipts])).every(Boolean));
+  await store.flush();
+  assert.equal(batches, 2);
+  const loaded = SessionStore.load(store.file);
+  assert.equal(loaded.cost, 1.4);
+  assert.deepEqual(loaded.messages.at(-1).content.map((r) => r.content), ['First','Next','Last']);
+});
+
 test('receipt failure prevents a mutating command', async () => {
   let started = false;
   const a = new Agent({ config, cwd, io: { toolStep: () => false }, model: () => config.model, tools: [

@@ -226,7 +226,7 @@ export class SessionKernel {
     clearInterval(this.remotePeersTimer);
     clearInterval(this.loginTimer);
     this.pairing?.abort();
-    const settled = Promise.allSettled([this.remote?.close(), this.runtime?.trace?.flush()]);
+    const settled = Promise.allSettled([this.remote?.close(), this.runtime?.trace?.flush(), this.store?.flush()]);
     const farewell = [];
     const agent = this.runtime?.agent;
     const u = agent?.totalUsage();
@@ -637,7 +637,9 @@ export class SessionKernel {
         this.flushActive(true);
         // When the answer came and how long the turn took, under the answer (the user asked for the time, 2026-11-21),
         // with what there is no footer for: the cost, the context in use, the model.
-        if (result && !result.interrupted && !error) {
+        if (result && !result.interrupted && !error && this.agent.lastTask?.phase === 'waiting_agent') {
+          this.notice('Waiting for background work. Results will resume this task automatically.');
+        } else if (result && !result.interrupted && !error && !result.rejected) {
           const text = this.doneText();
           this.print(c.dim(text), '');
           this.markTurn(text);
@@ -1004,17 +1006,18 @@ export class SessionKernel {
     return items.flatMap((q) => [{ type: 'text', text: q.text }, ...q.images.map(imageBlock)]);
   }
 
-  toolStep(index, id, result) { return this.store.toolStep(index, id, result); }
+  toolStep(index, id, result) { return this.store.toolStep(index, id, result, true); }
 
   messageAdded(msg, agent) {
     if (!this.isMain(agent)) return;
-    this.store.message(msg);
-    if (msg.role !== 'user' || !Array.isArray(msg.content)) return;
+    const write = this.store.message(msg, !!agent?.task);
+    if (msg.role !== 'user' || !Array.isArray(msg.content)) return write;
     const count = msg.content.filter((b) => b.type === 'image').length;
-    if (!count) return;
+    if (!count) return write;
     // Told after pushMessage adds the fitted images: the page can fetch them at once (liveImage).
     const end = this.conversationImages().length;
     for (let n = end - count; n < end; n++) this.emit('image', { n });
+    return write;
   }
 
   systemPrompt(text, agent) { if (this.isMain(agent)) this.store.setSystemPrompt(text, this.runtime.promptCodeVersion?.()); }

@@ -407,7 +407,7 @@ export class SessionHost {
     for (const session of closing) {
       try { this.closeSession(session, RESTART_EXIT_CODE, { restart: true }); } catch (e) { this.log(e, 'exit'); }
     }
-    await Promise.allSettled(closing.map((s) => s.runtime?.trace?.flush()));
+    await Promise.allSettled(closing.flatMap((s) => [s.runtime?.trace?.flush(), s.store?.flush()]));
     this.restartProcess();
   }
 

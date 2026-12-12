@@ -353,6 +353,7 @@ function planCompaction(buf) {
 // Compacts one conversation file. `owned`: by the process that writes it (what it appended meanwhile is kept);
 // else only when no process owns it and nothing changed meanwhile. The slow part (reading, gzip) is asynchronous;
 // the rewrite is synchronous, so that this process cannot append in between. Resolves {before, after} or false.
+const writing = new Set();
 export async function compactSession(file, { owned = false, isOwned = () => false } = {}) {
   let st, buf;
   try {
@@ -370,6 +371,8 @@ export async function compactSession(file, { owned = false, isOwned = () => fals
       mark = markSession(id, 'sweep');
       if (hasSessionMark(mark.dir, 'owner') || isOwned(id) || foreignPeerIn(path.dirname(file))) return false;
     }
+    // Never replace a transcript while an async append can still target its old inode.
+    if (writing.has(file)) return false;
     const now = fs.statSync(file);
     let tail = Buffer.alloc(0);
     if (now.size !== buf.length || now.mtimeMs !== st.mtimeMs) {
@@ -440,7 +443,7 @@ export class SessionStore {
     this.started = false;
   }
 
-  append(entry) {
+  append(entry, ordered = false) {
     try {
       if (!this.started) {
         fs.mkdirSync(this.dir, { recursive: true });
@@ -448,17 +451,44 @@ export class SessionStore {
         if (!fs.existsSync(this.file)) fs.appendFileSync(this.file, JSON.stringify({ type: 'meta', cwd: this.cwd, created: new Date().toISOString() }) + '\n');
         else this.torn = true; // (a process that ended in the middle of a write)
       }
+      const line = JSON.stringify(entry) + '\n';
+      if (ordered || this.drain) {
+        (this.lines ??= []).push(line);
+        this.drain ??= this.writeQueued();
+        return this.drain;
+      }
       if (this.torn) { this.endLine(); this.torn = false; }
-      fs.appendFileSync(this.file, JSON.stringify(entry) + '\n');
-    } catch (e) {
-      // Best effort, but a message that did not get in leaves the file without it, and a restart or /resume would go
-      // on from a conversation that lacks it: noted (`lost`, see App.restartNow), and said once (SessionStore.onError).
-      // A write that failed half way (a full disk) leaves part of a line: the next one starts on a line of its own.
-      this.lost = true;
-      this.torn = true;
-      if (!this.warned) { this.warned = true; try { (this.onError || SessionStore.onError)?.(e, this); } catch { /* ignore */ } }
+      fs.appendFileSync(this.file, line);
+    } catch (e) { this.writeError(e); }
+  }
+
+  writeError(e) {
+    this.lost = true;
+    this.torn = true;
+    if (!this.warned) { this.warned = true; try { (this.onError || SessionStore.onError)?.(e, this); } catch { /* ignore */ } }
+  }
+
+  // The caller waits at each tool boundary. Parallel intents arriving together share a write;
+  // incidental metadata must queue behind it, never interleave with a large JSONL record.
+  async writeQueued() {
+    writing.add(this.file);
+    await Promise.resolve();
+    try {
+      while (this.lines.length) {
+        const chunk = this.lines.join('');
+        this.lines = [];
+        try {
+          if (this.torn) { this.endLine(); this.torn = false; }
+          await fs.promises.appendFile(this.file, chunk);
+        } catch (e) { this.writeError(e); }
+      }
+    } finally {
+      writing.delete(this.file);
+      this.drain = null;
     }
   }
+
+  flush() { return this.drain || Promise.resolve(); }
 
   // The file ends with a line break: what follows is a line of its own, not the end of a torn one (which would make
   // both one line that does not parse, and loading skip the one that came after too).
@@ -474,10 +504,10 @@ export class SessionStore {
     } finally { fs.closeSync(fd); }
   }
 
-  message(message) { this.append({ type: 'message', message, at: Date.now() }); }
-  toolStep(index, id, result) {
-    this.append(toolStep(index, id, result));
-    return !this.lost;
+  message(message, ordered = false) { return this.append({ type: 'message', message, at: Date.now() }, ordered); }
+  toolStep(index, id, result, ordered = false) {
+    const write = this.append(toolStep(index, id, result), ordered);
+    return write ? write.then(() => !this.lost) : !this.lost;
   }
   // What the conversation is about now (the tab title); the newest one wins when the session is loaded.
   setTopic(topic) { this.append({ type: 'meta', topic, at: Date.now() }); }

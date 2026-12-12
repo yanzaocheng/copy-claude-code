@@ -479,7 +479,7 @@ export class Agent {
     this.lastActivityAt = Date.now();
     if (msg.role === 'user') this.heldTokens = 0; // the results that held room are counted from here on
     if (msg.role === 'user') this.tokensSinceUsage += estimateTokens(msg.content);
-    this.io.messageAdded?.(msg, this);
+    return this.io.messageAdded?.(msg, this);
   }
 
   replaceMessages(messages) {
@@ -773,9 +773,9 @@ export class Agent {
     return withRun(owner, this.depth, async () => {
       this.task = owner;
       try {
-        owner.check();
         return await this.runTurn(userContent, combined);
       } finally {
+        if (!this.isSubagent && this.io.store?.drain) await this.io.store.flush();
         this.lastTask = owner;
         this.task = null;
       }
@@ -791,6 +791,7 @@ export class Agent {
     const tracedReturn = (result) => { traceResult = result; return result; };
     try {
     this.transition('running');
+    this.task.check();
     if (!this.isSubagent) {
       await this.beforeTurn?.();
       this.endEffortBoost();
@@ -815,7 +816,7 @@ export class Agent {
       const prompt = content.find((b) => b.type === 'text' && !b.text.startsWith('<system-reminder>') && !b.text.startsWith('<task-notification>'))?.text;
       this.checkpoints.beginTurn({ label: prompt || '(background agent report)', messageIndex: this.messages.length, conversation: this.config.sessionId || null });
     }
-    this.pushMessage({ role: 'user', content });
+    await this.pushMessage({ role: 'user', content });
 
     let stopHookRounds = 0;
     let continuations = 0;
@@ -843,7 +844,7 @@ export class Agent {
         if (isAbort(err) || signal?.aborted) {
           if (this.task.signal.aborted) this.task.check();
           // Keep whatever text the user already saw so the model knows what it said.
-          if (err.partial?.length) this.pushMessage({ role: 'assistant', content: err.partial });
+          if (err.partial?.length) await this.pushMessage({ role: 'assistant', content: err.partial });
           return tracedReturn(this.handleInterrupt(null));
         }
         if (err.promptTooLong && !compactedForError && this.messages.length > 2) {
@@ -858,7 +859,7 @@ export class Agent {
       const { message, stopReason } = res;
       const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
       if (!message.content.length) message.content.push({ type: 'text', text: '(no content)' });
-      this.pushMessage(message);
+      await this.pushMessage(message);
       this.io.assistantMessage?.(message, this);
 
       const toolUses = message.content.filter((b) => b.type === 'tool_use');
@@ -866,7 +867,7 @@ export class Agent {
       if (stopReason === 'incomplete') throw new Error(`Response incomplete (${res.incompleteReason || 'unknown reason'}). No pending tool calls were run.`);
       if (stopReason === 'commentary') {
         if (++commentaryEnds > 1) throw new Error('The model returned progress updates without a final answer or a tool call.');
-        this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>That was a progress update. Continue the task or provide the final answer.</system-reminder>' }] });
+        await this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>That was a progress update. Continue the task or provide the final answer.</system-reminder>' }] });
         continue;
       }
       if (!toolUses.length) {
@@ -874,13 +875,13 @@ export class Agent {
         if (stopReason === 'max_tokens' && continuations < 3) {
           continuations++;
           this.io.notice?.('Response hit the output token limit; asking the model to continue…', 'warn');
-          this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>Your previous response was cut off because it reached the maximum output length. Continue exactly where you left off, without repeating what you already wrote.</system-reminder>' }] });
+          await this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>Your previous response was cut off because it reached the maximum output length. Continue exactly where you left off, without repeating what you already wrote.</system-reminder>' }] });
           continue;
         }
         const queued = [...toQueuedBlocks(this.io.takeQueued?.() || []), ...(this.isSubagent ? [] : this.drainNotifications())];
         await fitImagesIn(queued); // a pasted photo at full size: scaled now, not after the API refuses it
         if (queued.length) {
-          this.pushMessage({ role: 'user', content: queued });
+          await this.pushMessage({ role: 'user', content: queued });
           continue;
         }
         // A response with nothing but thinking (or nothing at all) ends the turn with no reply on the screen: the user
@@ -890,7 +891,7 @@ export class Agent {
         if (!text && stopReason !== 'refusal' && silentEnds < 1) {
           silentEnds++;
           this.io.notice?.('The model ended its turn without a reply; asking it to go on…');
-          this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>Your previous response ended your turn without any text or tool call, so the user got no reply and cannot tell whether you are done. If the task is not finished, carry on with it; if it is, give the user your answer now.</system-reminder>' }] });
+          await this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>Your previous response ended your turn without any text or tool call, so the user got no reply and cannot tell whether you are done. If the task is not finished, carry on with it; if it is, give the user your answer now.</system-reminder>' }] });
           continue;
         }
         if (this.hooks?.has('Stop') && !this.isSubagent && stopHookRounds < 3) {
@@ -898,7 +899,7 @@ export class Agent {
           for (const w of h.warnings) this.io.notice?.(w, 'warn');
           if (h.blocked) {
             stopHookRounds++;
-            this.pushMessage({ role: 'user', content: [{ type: 'text', text: `<system-reminder>A Stop hook asked you to keep working:\n${h.message}</system-reminder>` }] });
+            await this.pushMessage({ role: 'user', content: [{ type: 'text', text: `<system-reminder>A Stop hook asked you to keep working:\n${h.message}</system-reminder>` }] });
             continue;
           }
         }
@@ -928,10 +929,11 @@ export class Agent {
       if (todoNote) resultContent.push({ type: 'text', text: todoNote });
       if (outcome.interrupted) {
         resultContent.push({ type: 'text', text: INTERRUPT_TOOL_MESSAGE });
-        this.pushMessage({ role: 'user', content: resultContent });
+        await this.pushMessage({ role: 'user', content: resultContent });
+        if (this.task.signal.aborted) this.task.check();
         return tracedReturn({ text: finalText, interrupted: true });
       }
-      this.pushMessage({ role: 'user', content: resultContent });
+      await this.pushMessage({ role: 'user', content: resultContent });
       if (outcome.stop) return tracedReturn({ text: finalText, interrupted: false, rejected: true });
     }
     } catch (err) {
@@ -1136,11 +1138,13 @@ export class Agent {
             failedEdit ||= tu.name;
             return;
           }
-          const r = await scheduleTool(tool, tu, this.makeCtx(signal), () => {
+          const r = await scheduleTool(tool, tu, this.makeCtx(signal), async () => {
             // A journal write must precede any side effect. Unknown outcomes are never re-executed on load.
-            if (journal && this.io.toolStep(journal.get(tu), tu.id) === false && !tool?.readOnly) {
+            if (journal && await this.io.toolStep(journal.get(tu), tu.id) === false && (!tool?.readOnly || tool.name === 'Task')) {
               throw new Error('Cannot record tool progress. Check session storage before making changes.');
             }
+            if (signal?.aborted) throw abortError();
+            this.task?.check();
             return this.runOne(tu, signal, map, { parallel: batch.parallel });
           });
           // Key by the tool-use object, not its provider id. A malformed provider response
@@ -1158,7 +1162,7 @@ export class Agent {
           }
         } finally {
           const result = results.get(tu);
-          if (journal && result) this.io.toolStep(journal.get(tu), tu.id, result);
+          if (journal && result) await this.io.toolStep(journal.get(tu), tu.id, result);
         }
       };
       if (batch.parallel) await Promise.all(batch.items.map(run));
