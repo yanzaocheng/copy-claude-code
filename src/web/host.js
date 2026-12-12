@@ -403,9 +403,11 @@ export class SessionHost {
       for (const session of this.sessions) session.notice(`Could not restart the web console: ${e.message}`, 'warn');
       return;
     }
-    for (const session of [...this.sessions]) {
+    const closing = [...this.sessions];
+    for (const session of closing) {
       try { this.closeSession(session, RESTART_EXIT_CODE, { restart: true }); } catch (e) { this.log(e, 'exit'); }
     }
+    await Promise.allSettled(closing.map((s) => s.runtime?.trace?.flush()));
     this.restartProcess();
   }
 

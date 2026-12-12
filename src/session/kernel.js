@@ -226,7 +226,7 @@ export class SessionKernel {
     clearInterval(this.remotePeersTimer);
     clearInterval(this.loginTimer);
     this.pairing?.abort();
-    const settled = this.remote?.close() || null;
+    const settled = Promise.allSettled([this.remote?.close(), this.runtime?.trace?.flush()]);
     const farewell = [];
     const agent = this.runtime?.agent;
     const u = agent?.totalUsage();
@@ -996,6 +996,8 @@ export class SessionKernel {
     // Content blocks for the agent: each queued message's text followed by its images.
     return items.flatMap((q) => [{ type: 'text', text: q.text }, ...q.images.map(imageBlock)]);
   }
+
+  toolStep(index, id, result) { return this.store.toolStep(index, id, result); }
 
   messageAdded(msg, agent) {
     if (!this.isMain(agent)) return;

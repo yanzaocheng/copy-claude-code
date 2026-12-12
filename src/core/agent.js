@@ -7,6 +7,7 @@ import { streamMessage, contextTokens, isAbort, modelEffortLevels, modelCapabili
 import { loadGatewayModels } from '../providers/gateway.js';
 import { TaskRun, TaskLimit, activeRun, withRun } from './task-run.js';
 import { resources, scheduleTool } from './scheduler.js';
+import { UNKNOWN_RESULT } from './tool-journal.js';
 import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, SUMMARY_SYSTEM } from './compaction.js';
 import { toolResultsDir } from './session.js';
 import { rebuildFileState } from './filestate.js';
@@ -266,7 +267,7 @@ const recoveredToolResult = (id) => ({
   type: 'tool_result',
   tool_use_id: id,
   is_error: true,
-  content: '[Tool call did not complete before the session was interrupted.]',
+  content: UNKNOWN_RESULT,
 });
 
 // Repair a transcript before it reaches an API adapter. A process can die after the assistant
@@ -1106,6 +1107,7 @@ export class Agent {
     let stop = false;
     let interrupted = false;
     const batches = [];
+    const journal = !this.isSubagent && this.io.toolStep ? new Map(toolUses.map((tu, index) => [tu, index])) : null;
     const fileBatch = !this.hooks?.has('PreToolUse') && !this.hooks?.has('PostToolUse');
     for (const tu of toolUses) {
       const tool = map.get(tu.name);
@@ -1146,7 +1148,13 @@ export class Agent {
             failedEdit ||= tu.name;
             return;
           }
-          const r = await scheduleTool(tool, tu, this.makeCtx(signal), () => this.runOne(tu, signal, map, { parallel: batch.parallel }));
+          const r = await scheduleTool(tool, tu, this.makeCtx(signal), () => {
+            // A journal write must precede any side effect. Unknown outcomes are never re-executed on load.
+            if (journal && this.io.toolStep(journal.get(tu), tu.id) === false && !tool?.readOnly) {
+              throw new Error('Cannot record tool progress. Check session storage before making changes.');
+            }
+            return this.runOne(tu, signal, map, { parallel: batch.parallel });
+          });
           // Key by the tool-use object, not its provider id. A malformed provider response
           // can repeat an id; one duplicate must not overwrite the other result.
           results.set(tu, r.block);
@@ -1160,6 +1168,9 @@ export class Agent {
             if (map.get(tu.name)?.editsFiles) failedEdit ||= tu.name;
             results.set(tu, { type: 'tool_result', tool_use_id: tu.id, is_error: true, content: `Error: ${err.message}` });
           }
+        } finally {
+          const result = results.get(tu);
+          if (journal && result) this.io.toolStep(journal.get(tu), tu.id, result);
         }
       };
       if (batch.parallel) await Promise.all(batch.items.map(run));

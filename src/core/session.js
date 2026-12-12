@@ -14,6 +14,7 @@ import { writeJson } from '../utils/jsonfile.js';
 import { listPeers } from '../remote/peers.js';
 import { firstUserText, parseRecord, readLines, readLinesSync } from './session-reader.js';
 import { listProject, listProjectSync } from './session-index.js';
+import { recoveredBatch, toolStep } from './tool-journal.js';
 
 export { firstUserText };
 
@@ -474,6 +475,10 @@ export class SessionStore {
   }
 
   message(message) { this.append({ type: 'message', message, at: Date.now() }); }
+  toolStep(index, id, result) {
+    this.append(toolStep(index, id, result));
+    return !this.lost;
+  }
   // What the conversation is about now (the tab title); the newest one wins when the session is loaded.
   setTopic(topic) { this.append({ type: 'meta', topic, at: Date.now() }); }
   // The name the user gave the conversation with /rename (null: none again); it wins over the topic.
@@ -541,14 +546,32 @@ function resumeRows(rows) {
 function transcript(onRecord) {
   let messages = [], times = [], turns = [];
   let meta = {}, title = null, lastAt = 0;
+  const steps = new Map();
+  function recover() {
+    if (!steps.size) return;
+    const batch = recoveredBatch(messages.at(-1), steps);
+    if (batch) {
+      messages.push(batch);
+      times.push(0); // don't grant file-write permission from a partial or reconstructed Read
+    }
+    steps.clear();
+  }
   function visit(line, offset) {
     const e = parseRecord(line);
     if (!e) return;
+    if (e.type === 'tool_step' && Number.isSafeInteger(e.index) && e.index >= 0) {
+      steps.set(e.index, e);
+      return;
+    }
     if (e.type === 'meta') meta = { ...meta, ...e };
     else if (e.type === 'turn') turns.push({ after: e.after, text: e.text });
     else if (e.type === 'turns') turns = Array.isArray(e.marks) ? e.marks : [];
     else if (e.type === 'message' || e.type === 'reset') {
       lastAt = Math.max(lastAt, e.at || 0);
+      // A normal batch's final message is authoritative. If we crashed before it arrived,
+      // preserve receipts on subsequent resumes too, even after a new prompt was appended.
+      if (e.type === 'reset' || (e.message.role === 'user' && Array.isArray(e.message.content) && e.message.content.some((b) => b?.type === 'tool_result'))) steps.clear();
+      else recover();
       if (e.type === 'message') {
         messages.push(e.message);
         times.push(e.at || 0);
@@ -564,6 +587,7 @@ function transcript(onRecord) {
     }
   }
   function result() {
+    recover();
     turns = turns.filter((t) => Number.isInteger(t?.after) && t.after >= 1 && t.after <= messages.length && typeof t.text === 'string' && t.text)
       .sort((a, b) => a.after - b.after);
     if (typeof meta.firstPrompt === 'string' && meta.firstPrompt) title = meta.firstPrompt;

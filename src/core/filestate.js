@@ -40,6 +40,7 @@ export function rebuildFileState(messages, times = [], cwd = process.cwd()) {
         const { name, input, file } = calls.get(b.tool_use_id);
         const text = resultText(b.content);
         const prior = seen.get(file);
+        if (!times[i]) { seen.delete(file); continue; } // reset or journal recovery: no trustworthy timestamp
         let partial;
         if (name === 'Read') partial = readWasPartial(input, text);
         else if (name === 'Write' || /File created successfully/.test(text)) partial = false;

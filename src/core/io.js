@@ -19,6 +19,7 @@ export const IO_METHODS = {
   notice: '(text, kind?) something to tell the user; kind "warn" for a warning',
   streamEvent: '(event, agent) an event of a turn\'s request: text, thinking, tool input, retry, rate_limit_wait/_resume',
   toolBatchStart: '(toolUses, agent) the tool calls of a reply are about to run',
+  toolStep: '(index, id, result?) record an intent or an individual outcome before batch completion',
   toolStart: '(toolUse, tool, input, agent) -> {progress?(p, meta), done?(result)} a tool call starts',
   toolRejected: '(toolUse, tool, message, agent) a tool call was refused (bad input, a hook, an interrupt)',
   compactStart: '(auto, agent) a compaction starts',
