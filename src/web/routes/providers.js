@@ -173,7 +173,8 @@ function keptModelLists() {
         const eff = parseEffortInfo(withKnownEffort(m.id, m));
         return {
           ref: `${GATEWAY_PROVIDER}/${m.id}`, id: m.id, name: m.display_name || null, vendor: m.vendor || m.owned_by || null,
-          window: m.max_input_tokens || null, maxOutput: m.max_tokens || null, efforts: modelEffortLevels({ id: m.id, provider: GATEWAY_PROVIDER }, null, m).filter((e) => e !== 'persistent'), effortSupported: eff.supported,
+          contextWindow: m.context_window || null, window: m.max_input_tokens || null, maxOutput: m.max_tokens || null,
+          efforts: modelEffortLevels({ id: m.id, provider: GATEWAY_PROVIDER }, null, m).filter((e) => e !== 'persistent'), effortSupported: eff.supported,
           price: m.pricing && Number.isFinite(m.pricing.input_per_million_usd) ? { input: m.pricing.input_per_million_usd, output: m.pricing.output_per_million_usd } : null,
         };
       }),

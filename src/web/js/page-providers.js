@@ -61,6 +61,14 @@ function drawProviders(el, p) {
   });
 }
 
+// Model limits need finer precision than usage counters (1,050,000 is 1.05M, not 1.1M).
+const compactLimit = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+function limitCell(value) {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n <= 0) return '<td class="num">—</td>';
+  return `<td class="num" title="${n.toLocaleString("en-US")} tokens">${compactLimit.format(n)}</td>`;
+}
+
 // 模型列表: the kept lists, a tab per provider (nothing is asked of the providers here: see 刷新模型列表); each
 // tab says how its provider is connected, with 更换 Key / 模型 and 断开.
 async function loadModelLists(el, p) {
@@ -92,9 +100,13 @@ async function loadModelLists(el, p) {
   };
   box.innerHTML = r.groups.length ? `<div class="mtabs" role="tablist">${r.groups.map((g) => `<button type="button" role="tab" data-tab="${esc(g.id)}" aria-selected="${g.id === modelTab}" class="${g.id === modelTab ? "active" : ""}">${esc(g.name)}<span class="count">${g.models.length}</span></button>`).join("")}</div>` + r.groups.map((g) => `<div class="panel model-group" role="tabpanel" data-group="${esc(g.id)}"${g.id === modelTab ? "" : " hidden"}>
       ${head(g)}<div class="empty no-match" hidden>这个供应商里没有匹配的模型</div>
-      ${g.models.length ? `<table class="list"><thead><tr><th class="pick" title="勾选的模型出现在会话的模型菜单里">菜单</th><th>模型</th><th class="num">上下文</th><th class="num">最大输出</th><th>推理强度</th><th class="num" title="每百万 token 的美元价：输入 / 输出">价格（输入/输出）</th></tr></thead><tbody>
-        ${g.models.map((m) => `<tr class="click" data-model="${esc(m.ref)}" data-text="${esc([m.ref, m.name, m.vendor].filter(Boolean).join(" ").toLowerCase())}"><td class="pick"><input type="checkbox" data-pick="${esc(m.ref)}" aria-label="在会话的模型菜单里显示 ${esc(m.ref)}"${picked.has(m.ref) ? " checked" : ""}></td><td class="title-cell"><strong class="mono">${esc(m.ref)}${m.ref === current ? ' <span class="pill ok def-pill">默认</span>' : ""}</strong>${m.name || m.vendor ? `<div class="path">${esc([m.name, m.vendor].filter(Boolean).join(" · "))}</div>` : ""}</td><td class="num">${m.window ? fmtTokens(m.window) : "—"}</td><td class="num">${m.maxOutput ? fmtTokens(m.maxOutput) : "—"}</td><td>${m.efforts.length ? esc(m.efforts.join(" · ")) : '<span class="faint">—</span>'}</td><td class="num">${price(m)}</td></tr>`).join("")}
-      </tbody></table>` : '<div class="empty">还没有拉取过模型列表：点「刷新模型列表」</div>'}</div>`).join("") : '<div class="panel panel-pad muted">还没有连接供应商：点「添加供应商」</div>';
+      ${g.models.length ? `<div style="overflow-x:auto"><table class="list"><thead><tr><th class="pick" title="勾选的模型出现在会话的模型菜单里">菜单</th><th>模型</th>
+        ${g.id === "7bit" ? '<th class="num" title="输入和输出共用的总窗口，未提供时显示 —">总上下文</th><th class="num">最大输入</th>' : '<th class="num">上下文</th>'}
+        <th class="num">最大输出</th><th>推理强度</th><th class="num" title="每百万 token 的美元价：输入 / 输出">价格（输入/输出）</th></tr></thead><tbody>
+        ${g.models.map((m) => `<tr class="click" data-model="${esc(m.ref)}" data-text="${esc([m.ref, m.name, m.vendor].filter(Boolean).join(" ").toLowerCase())}"><td class="pick"><input type="checkbox" data-pick="${esc(m.ref)}" aria-label="在会话的模型菜单里显示 ${esc(m.ref)}"${picked.has(m.ref) ? " checked" : ""}></td><td class="title-cell"><strong class="mono">${esc(m.ref)}${m.ref === current ? ' <span class="pill ok def-pill">默认</span>' : ""}</strong>${m.name || m.vendor ? `<div class="path">${esc([m.name, m.vendor].filter(Boolean).join(" · "))}</div>` : ""}</td>
+          ${g.id === "7bit" ? limitCell(m.contextWindow) : ""}${limitCell(m.window)}${limitCell(m.maxOutput)}
+          <td>${m.efforts.length ? esc(m.efforts.join(" · ")) : '<span class="faint">—</span>'}</td><td class="num">${price(m)}</td></tr>`).join("")}
+      </tbody></table></div>` : '<div class="empty">还没有拉取过模型列表：点「刷新模型列表」</div>'}</div>`).join("") : '<div class="panel panel-pad muted">还没有连接供应商：点「添加供应商」</div>';
   if (r.groups.length) box.insertAdjacentHTML("afterbegin", `<div class="pick-bar"><span id="pickedNote">${pickedNote()}</span><button type="button" class="button secondary small" id="clearPicked"${picked.size ? "" : " hidden"}>清除勾选</button></div>`);
   // 默认设置: the default model, among the models ticked below (all when none is), and the default effort; each
   // saved when chosen (settings.json), and what a session's /model or /effort remembered of it forgotten
