@@ -95,13 +95,15 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
   const form = $("form", box), input = $("textarea", box), thumbs = $(".thumbs", box), file = $("input[type=file]", box), send = $("[data-send]", box);
   const quoteBox = $(".quotes", box);
   let images = [...(draftImages.get(draftKey) || [])];
+  const pending = []; // Reserve thumbnail slots immediately; only finished images belong in the draft.
   // 引用: passages of the conversation chosen with 引用文本, sent before the message as Markdown quotes; kept
   // with the draft
   let quotes = draftKey ? [...(draftQuotes.get(draftKey) || [])] : [];
   let sending = false, readingDrop = false, disposed = false;
   let urgent = false; // (the submit comes from Ctrl+Enter)
   const keep = () => { saveDraft(draftKey, input.value, images); if (draftKey) { if (quotes.length) draftQuotes.set(draftKey, [...quotes]); else draftQuotes.delete(draftKey); } };
-  const ready = () => { send.disabled = sending || readingDrop || (!input.value.trim() && !images.length && !quotes.length); };
+  const blocked = () => sending || readingDrop || pending.length > 0;
+  const ready = () => { send.disabled = blocked() || (!input.value.trim() && !images.length && !quotes.length); };
   const paintQuotes = () => {
     quoteBox.classList.toggle("hidden", !quotes.length);
     quoteBox.innerHTML = quotes.map((q, i) => `<div class="quote-chip" title="${esc(q)}"><span class="quote-mark" aria-hidden="true">“</span><span class="quote-text">${esc(q.replace(/\s+/g, " "))}</span><button type="button" data-unquote="${i}" title="去掉这条引用" aria-label="去掉这条引用">×</button></div>`).join("");
@@ -116,24 +118,34 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
   });
   const autosize = () => { input.style.height = "auto"; input.style.height = `${Math.min(240, input.scrollHeight)}px`; ready(); };
   const paint = () => {
-    thumbs.classList.toggle("hidden", !images.length);
-    thumbs.innerHTML = images.map((img, i) => `<div class="thumb"><img src="${img.url}" alt="图片 ${i + 1}"><button type="button" data-drop="${i}" title="移除" aria-label="移除">×</button></div>`).join("");
+    thumbs.classList.toggle("hidden", !images.length && !pending.length);
+    thumbs.innerHTML = images.map((img, i) => `<div class="thumb"><img src="${img.url}" alt="图片 ${i + 1}"><button type="button" data-drop="${i}" title="移除" aria-label="移除">×</button></div>`).join("")
+      + `<div class="thumb thumb-loading" role="status" aria-label="正在处理图片">处理中</div>`.repeat(pending.length);
     keep();
     ready();
   };
   async function add(files) {
     if (sending) return;
     const list = [...files].filter((f) => f && f.type.startsWith("image/"));
-    for (const f of list) {
-      if (images.length >= MAX_IMAGES) { toast(`一条消息最多 ${MAX_IMAGES} 张图片`, "error"); break; }
-      try {
-        const image = await prepareImage(f);
-        if (disposed || !box.isConnected) { URL.revokeObjectURL(image.url); return; }
-        images.push(image);
-      } catch (err) { fail(err); }
-    }
+    const room = MAX_IMAGES - images.length - pending.length;
+    if (list.length > room) toast(`一条消息最多 ${MAX_IMAGES} 张图片`, "error");
+    if (!room || !list.length) return;
+    const running = pending.length > 0;
+    pending.push(...list.slice(0, room));
     paint();
     input.focus();
+    if (running) return; // One queue across successive pastes, in clipboard order.
+    // Let the browser paint the placeholders before decoding and resizing a large screenshot.
+    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    while (pending.length && !disposed && box.isConnected) {
+      try {
+        const image = await prepareImage(pending[0]);
+        if (disposed || !box.isConnected) { URL.revokeObjectURL(image.url); return; }
+        images.push(image);
+      } catch (err) { if (!disposed) fail(err); }
+      pending.shift();
+      if (!disposed) paint();
+    }
   }
   thumbs.addEventListener("click", (e) => {
     const b = e.target.closest("[data-drop]");
@@ -283,7 +295,7 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
     const typed = input.value;
     const now = urgent;
     urgent = false;
-    if (sending || readingDrop) return;
+    if (blocked()) return;
     if (!typed.trim() && !images.length && !quotes.length) { if (now) onSendNow?.(); return; }
     // the quotes first, each a Markdown block quote, then what was typed
     const quoted = quotes.map((q) => q.split(/\r?\n/).map((l) => `> ${l}`.trimEnd()).join("\n")).join("\n\n");
@@ -308,8 +320,8 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
   // (after a reload: the images of the draft, from IndexedDB)
   else if (draftKey && !draftImages.has(draftKey)) {
     keptImages(draftKey).then((list) => {
-      if (!list.length || images.length || sending || !box.isConnected) return;
-      images = list.slice(0, MAX_IMAGES);
+      if (!list.length || images.length || sending || disposed || !box.isConnected) return;
+      images = list.slice(0, MAX_IMAGES - pending.length);
       paint();
     });
   }
@@ -350,7 +362,7 @@ export function composer(box, { placeholder, onSend, onSendNow = null, onRecall 
     setBusy(busy) { $("[data-stop]", box).classList.toggle("hidden", !busy); },
     onStop(fn) { $("[data-stop]", box).addEventListener("click", fn); },
     // (images of a draft stay: they come back with it)
-    dispose() { disposed = true; for (const img of images) if (!draftImages.get(draftKey)?.includes(img)) URL.revokeObjectURL(img.url); },
+    dispose() { disposed = true; pending.length = 0; for (const img of images) if (!draftImages.get(draftKey)?.includes(img)) URL.revokeObjectURL(img.url); },
   };
 }
 
