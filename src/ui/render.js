@@ -113,6 +113,16 @@ export function renderToolResult(entry, { verbose = false, width = 100, cwd }) {
     return resultLines([...partial.map((l) => c.dim(truncate(l, w))), c.red('Interrupted by user')]);
   }
   if (d.todos) return renderTodos(d.todos);
+  if (d.previews?.length > 1 && !r.isError) {
+    const lines = [d.summary];
+    const max = verbose ? 400 : 30;
+    for (const preview of d.previews) {
+      if (lines.length >= max) { lines.push(c.dim('… more files in this patch')); break; }
+      lines.push(displayPath(preview.path, cwd));
+      lines.push(...renderDiff(preview, w, Math.max(1, max - lines.length)));
+    }
+    return resultLines(lines);
+  }
   if (d.preview && !r.isError) {
     const lines = [d.summary ? `${d.summary}` : ''];
     if (d.preview.kind === 'create' && !verbose) return resultLines([d.summary || `Created ${displayPath(d.preview.path, cwd)}`]);

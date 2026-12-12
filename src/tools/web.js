@@ -632,13 +632,14 @@ export const WebSearchTool = {
     // API. A Chat Completions provider is not given it (openai-chat.js drops it), and would answer from memory, which
     // must not come back as search results; so must not the answer of a provider that takes the tool and ignores it.
     const route = ctx.config ? modelRoute(ctx.config, ctx.config.model) : null;
-    if (route && route.protocol !== 'anthropic') failures.push(`${ctx.config.model.id}: its provider has no web search tool`);
-    if (route?.protocol === 'anthropic') {
+    const canSearch = route && ['anthropic', 'responses'].includes(route.protocol);
+    if (route && !canSearch) failures.push(`${ctx.config.model.id}: its provider has no web search tool`);
+    if (canSearch) {
       const model = ctx.config.model;
       const timeout = AbortSignal.timeout(searchLimits.timeoutMs);
       try {
         const found = await searchWithModel(ctx.config, model, input, AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), timeout]));
-        if (!route.gateway && !found.searched) {
+        if ((!route.gateway || route.protocol === 'responses') && !found.searched) {
           failures.push(`${model.id}: its provider did not run a web search`);
         } else if (found.results.length || (found.text && !found.errors.length)) {
           return { content: formatSearch(input.query, found, model), display: { summary: `Found ${found.results.length} results` } };

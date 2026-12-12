@@ -193,6 +193,7 @@ export function providerModel(providerId, modelId, connections = readConnections
 // deepseek-models.mjs has them, checked 2026-11-06: 1M in, at most 384K out). What a list gives wins over these.
 const DEEPSEEK_IDS = ['deepseek-v4-pro', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash'];
 const KNOWN_MODELS = new Map(DEEPSEEK_IDS.map((id) => [id, { window: 1_000_000, maxOutput: 393_216 }]));
+KNOWN_MODELS.set('gpt-6.3-astra', { window: 922_000, maxOutput: 128_000 });
 export const knownModel = (modelId) => KNOWN_MODELS.get(String(modelId || '').toLowerCase()) || null;
 
 // The reasoning effort of models whose provider's list does not say (DeepSeek's GET /models does not), by the same

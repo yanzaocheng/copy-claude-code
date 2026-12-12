@@ -1,0 +1,280 @@
+// Native, stateless Responses transport. The transcript still has ordinary blocks for tools, the UI,
+// /rewind and other providers. Only a matching route gets the ordered provider items on the next request.
+import { createHash } from 'node:crypto';
+import { upstreamToolName } from './openai-chat.js';
+import { GATEWAY_PROVIDER, providerInfo } from './providers.js';
+
+const digest = (s) => createHash('sha256').update(s).digest('hex').slice(0, 32);
+const blocks = (v) => typeof v === 'string' ? [{ type: 'text', text: v }] : v || [];
+export const isAstra63 = (id) => /^gpt-6\.3-astra(?:-\d{4}-?\d{2}-?\d{2})?$/i.test(id);
+
+// A compatible third-party Chat Completions provider is not necessarily a Responses provider.
+export function responsesRoute(model) {
+  const id = typeof model === 'string' ? model : model?.id;
+  if (!/^gpt-(?:[5-9]|\d{2,})(?:[.-]|$)/i.test(id) || /[:@]/.test(id)) return null;
+  const provider = model?.provider || GATEWAY_PROVIDER;
+  if (provider === GATEWAY_PROVIDER || provider === 'openai') return provider;
+  const preset = providerInfo(provider)?.preset;
+  return preset === GATEWAY_PROVIDER || preset === 'openai' ? preset : null;
+}
+
+function inputPart(b) {
+  const s = b.source;
+  if (b.type === 'text') return { type: 'input_text', text: b.text };
+  if (b.type === 'image' && s) {
+    const url = s.type === 'base64' ? `data:${s.media_type};base64,${s.data}` : s.url;
+    if (url) return { type: 'input_image', image_url: url, ...(b.original ? { detail: 'original' } : {}) };
+  }
+  if (b.type === 'document' && s?.type === 'base64') {
+    return { type: 'input_file', filename: b.title || 'document.pdf', file_data: `data:${s.media_type};base64,${s.data}` };
+  }
+  if (b.type === 'document') return { type: 'input_text', text: s?.data || blocks(s?.content).map((p) => p.text).join('\n') };
+  return { type: 'input_text', text: `[${b.type} unavailable]` };
+}
+
+const isPatch = (item) => item.type === 'custom_tool_call' && item.name === 'apply_patch';
+const isCall = (item) => item.type === 'function_call' || isPatch(item);
+
+function toolResult(b, custom) {
+  const parts = blocks(b.content).map(inputPart);
+  if (b.is_error) parts.unshift({ type: 'input_text', text: 'ERROR:' });
+  const output = parts.every((p) => p.type === 'input_text') ? parts.map((p) => p.text).join('\n') : parts;
+  return { type: custom ? 'custom_tool_call_output' : 'function_call_output', call_id: b.tool_use_id, output };
+}
+
+function inputItems(messages, scope, persistent, omitReasoning) {
+  const input = [];
+  const customIds = new Set();
+  for (const m of messages) {
+    const content = blocks(m.content);
+    if (m.role === 'user') {
+      const parts = [];
+      for (const b of content) {
+        if (b.type === 'tool_result') input.push(toolResult(b, customIds.has(b.tool_use_id)));
+        else parts.push(inputPart(b));
+      }
+      if (parts.length) input.push({ type: 'message', role: 'user', content: parts });
+      continue;
+    }
+    const saved = m.responses;
+    if (saved?.scope === scope && Array.isArray(saved.output) && !!saved.persistent === persistent) {
+      // A repaired duplicate call ID (or an edited transcript) must take precedence over stale wire data.
+      const ids = content.filter((b) => b.type === 'tool_use').map((b) => b.id);
+      const calls = saved.output.filter(isCall);
+      if (calls.length === ids.length && calls.every((it, i) => it.call_id === ids[i])) {
+        for (const it of saved.output) {
+          if (omitReasoning && it.type === 'reasoning') continue;
+          if (isPatch(it)) customIds.add(it.call_id);
+          input.push(it);
+        }
+        continue;
+      }
+    }
+    for (const b of content) {
+      if (b.type === 'text' && b.text) input.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: b.text }] });
+      else if (b.type === 'tool_use') input.push({ type: 'function_call', call_id: b.id, name: upstreamToolName(b.name), arguments: JSON.stringify(b.input ?? {}) });
+      else if (!omitReasoning && !saved && b.type === 'thinking' && b.signature?.startsWith('cgw1:')) {
+        // Sessions from the old Messages adapter, after api.js has stripped foreign signatures.
+        input.push({ type: 'reasoning', summary: [], encrypted_content: b.signature.slice(5) });
+      }
+    }
+  }
+  return input;
+}
+
+export function buildResponsesRequest(params, { scope, gateway, sessionId, omitReasoning = false, functionPatch = false }) {
+  const effort = params.output_config?.effort;
+  const persistent = effort === 'persistent';
+  const tools = (params.tools || []).map((t) => {
+    if (t.type?.startsWith('web_search')) return { type: 'web_search' };
+    if (!functionPatch && t.name === 'ApplyPatch' && isAstra63(params.model)) {
+      return { type: 'custom', name: 'apply_patch', description: t.description, format: { type: 'text' } };
+    }
+    const { $schema, ...schema } = t.input_schema || {};
+    return { type: 'function', name: upstreamToolName(t.name), description: t.description || '', parameters: { type: 'object', properties: {}, ...schema }, strict: false };
+  });
+  if (persistent && !gateway) tools.push({ type: 'clock' });
+  const instructions = (params.system || []).map((b) => b.text).join('\n\n');
+  const payload = {
+    model: params.model, stream: true, store: false, include: ['reasoning.encrypted_content'],
+    ...(instructions ? { instructions } : {}),
+    input: inputItems(params.messages, scope, persistent, omitReasoning),
+    ...(tools.length ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
+    ...(sessionId ? { prompt_cache_key: digest(`${sessionId}|${scope}`) } : {}),
+  };
+  // Codex's persistent preset resolves to 'disabled' on the wire with a client-managed turn
+  // budget. Public OpenAI instead hosts the deadline and clock, mutually exclusive with effort.
+  if (persistent) payload.reasoning = gateway ? { effort: 'disabled' } : { experimental: { persistent: { deadline: '24h' } } };
+  else if (effort) payload.reasoning = { effort, ...(gateway && effort !== 'none' ? { summary: 'auto' } : {}) };
+  // The gateway uses this as the reservation estimate, not a Codex generation limit.
+  if (params.max_tokens) payload.max_output_tokens = params.max_tokens;
+  return payload;
+}
+
+const failure = (message, status = 502, headers) => Object.assign(new Error(message), { status, headers });
+
+async function* events(response) {
+  if (/application\/json/i.test(response.headers.get('content-type') || '')) {
+    const r = await response.json();
+    yield { type: `response.${r.status}`, response: r };
+    return;
+  }
+  const decoder = new TextDecoder();
+  let buf = '';
+  const parse = (frame) => {
+    const data = frame.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
+    if (!data || data === '[DONE]') return null;
+    try { return JSON.parse(data); } catch { throw failure('Invalid JSON in Responses event stream'); }
+  };
+  for await (const chunk of response.body) {
+    buf += decoder.decode(chunk, { stream: true });
+    let sep;
+    while ((sep = /\r?\n\r?\n/.exec(buf))) {
+      const ev = parse(buf.slice(0, sep.index));
+      buf = buf.slice(sep.index + sep[0].length);
+      if (ev) yield ev;
+    }
+  }
+  const last = parse(buf + decoder.decode());
+  if (last) yield last;
+}
+
+function usageOf(u = {}) {
+  const cached = u.input_tokens_details?.cached_tokens || 0;
+  return { input_tokens: Math.max(0, (u.input_tokens || 0) - cached), cache_read_input_tokens: cached,
+    cache_creation_input_tokens: 0, output_tokens: u.output_tokens || 0, reasoning_tokens: u.output_tokens_details?.reasoning_tokens ?? null };
+}
+
+// Stream UI deltas immediately, but only commit tool calls once the whole response is complete. An
+// output_item.done may be the only copy of an item; some servers send only response.completed.output.
+async function consume(response, { onEvent, names, scope, persistent, signal }) {
+  const done = new Map();
+  const live = new Map();
+  const partial = [];
+  let startResponse;
+  function start(i, block) {
+    if (!live.has(i)) {
+      live.set(i, { block, value: '', closed: false });
+      onEvent({ type: 'block_start', index: i, block });
+    }
+    return live.get(i);
+  }
+  function delta(i, type, text) {
+    if (!text) return;
+    const s = live.get(i);
+    if (!s || s.closed) return;
+    s.value += text;
+    if (type === 'tool_input') onEvent({ type, index: i, partial: s.value, block: s.block });
+    else onEvent({ type, index: i, text });
+  }
+  const toolBlock = (item) => ({ type: 'tool_use', id: item.call_id, name: isPatch(item) ? 'ApplyPatch' : names.get(item.name) || item.name, input: {} });
+  function finishItem(i, item) {
+    if (!item || done.has(i)) return;
+    // Keep encrypted state and the public summary, never a raw reasoning text field.
+    if (item.type === 'reasoning' && item.content) { const { content, ...rest } = item; item = rest; }
+    done.set(i, item);
+    if (item.type === 'message') {
+      const text = (item.content || []).map((p) => p.text ?? p.refusal ?? '').join('');
+      if (text && !start(i, { type: 'text', text: '' }).value) delta(i, 'text', text);
+    } else if (isCall(item)) {
+      if (!start(i, toolBlock(item)).value) delta(i, 'tool_input', isPatch(item) ? item.input : item.arguments);
+    } else if (item.type === 'reasoning') {
+      const summary = item.summary?.map((p) => p.text).join('\n\n');
+      if (summary && !start(i, { type: 'thinking', thinking: '' }).value) delta(i, 'thinking', summary);
+    }
+    const s = live.get(i);
+    if (s && !s.closed) {
+      s.closed = true;
+      onEvent({ type: 'block_stop', index: i, block: s.block });
+    }
+  }
+  try {
+    for await (const ev of events(response)) {
+      const i = ev.output_index ?? 0;
+      if (ev.type === 'response.created') startResponse = ev.response;
+      else if (ev.type === 'response.output_item.added' && ev.item && isCall(ev.item)) start(i, toolBlock(ev.item));
+      else if (ev.type === 'response.function_call_arguments.delta' || ev.type === 'response.custom_tool_call_input.delta') delta(i, 'tool_input', ev.delta);
+      else if (ev.type === 'response.output_text.delta' || ev.type === 'response.refusal.delta') {
+        start(i, { type: 'text', text: '' });
+        delta(i, 'text', ev.delta);
+      } else if (ev.type === 'response.reasoning_summary_text.delta') {
+        start(i, { type: 'thinking', thinking: '' });
+        delta(i, 'thinking', ev.delta);
+      } else if (ev.type === 'response.output_item.done') finishItem(i, ev.item);
+      else if (ev.type === 'response.failed' || ev.type === 'error') {
+        const e = ev.response?.error || ev.error || ev;
+        const code = e.code || e.type || '';
+        throw failure(`${e.message || 'Responses request failed'} (${code})`, /rate_limit/.test(code) ? 429 : /invalid|context_length|unsupported/.test(code) ? 400 : 502);
+      } else if (ev.type === 'response.completed' || ev.type === 'response.incomplete') {
+        const r = ev.response || {};
+        r.output?.forEach((item, j) => finishItem(j, item));
+        const output = [...done].sort(([a], [b]) => a - b).map(([, item]) => item);
+        const incomplete = ev.type === 'response.incomplete' || r.status === 'incomplete';
+        if (!incomplete && output.some((item) => item.status === 'incomplete')) throw failure('Responses completed with incomplete output items', 400);
+        const reason = incomplete ? r.incomplete_details?.reason || 'unknown' : null;
+        if (!incomplete && [...live.values()].some((s) => !s.closed)) throw failure('Responses stream ended with an unfinished item');
+        const content = [];
+        let phase, refusal = false;
+        for (const item of output) {
+          if (item.type === 'message') {
+            phase = item.phase;
+            for (const p of item.content || []) {
+              if (p.type === 'refusal') refusal = true;
+              const text = p.text || p.refusal;
+              const citations = p.annotations?.filter((a) => a.type === 'url_citation');
+              if (text) content.push({ type: 'text', text, ...(citations?.length ? { citations } : {}) });
+            }
+          } else if (item.type === 'reasoning') {
+            // Show summaries, never hidden reasoning. Encrypted state lives only in the private replay envelope.
+            const summary = item.summary?.map((p) => p.text).join('\n\n');
+            if (summary) content.push({ type: 'thinking', thinking: summary, origin: 'responses' });
+          } else if (isCall(item) && !incomplete) {
+            if (!item.call_id || !item.name || (item.status && item.status !== 'completed')) throw failure('Incomplete tool call', 400);
+            const b = toolBlock(item);
+            if (isPatch(item)) b.input = { patch: item.input };
+            else try { b.input = JSON.parse(item.arguments); } catch { b.input = { __invalid_json: item.arguments || '' }; }
+            content.push(b);
+          } else if (item.type === 'custom_tool_call' && !incomplete) {
+            throw failure('Unsupported custom tool in Responses output', 400);
+          } else if (item.type === 'web_search_call') {
+            content.push({ type: 'server_tool_use', name: 'web_search', id: item.id, input: { query: item.action?.query || '' } });
+          }
+        }
+        const hasTools = content.some((b) => b.type === 'tool_use');
+        const stopReason = refusal || reason === 'content_filter' ? 'refusal' : reason === 'max_output_tokens' ? 'max_tokens'
+          : incomplete ? 'incomplete' : hasTools ? 'tool_use' : phase === 'commentary' ? 'commentary' : 'end_turn';
+        const message = { role: 'assistant', content };
+        // Do not replay an unexecuted tool call, or accept one from an incomplete/declined response.
+        if (incomplete || refusal) message.content = content.filter((b) => b.type !== 'tool_use');
+        if (output.length && !(hasTools && refusal) && !incomplete) message.responses = { scope, persistent, output };
+        return { message, stopReason, incompleteReason: reason, usage: usageOf(r.usage || {}), model: r.model || startResponse?.model,
+          effectiveEffort: r.reasoning?.effort ?? startResponse?.reasoning?.effort ?? null };
+      }
+    }
+    throw failure('Responses stream ended without a terminal event');
+  } catch (e) {
+    if (signal?.aborted) {
+      for (const s of live.values()) if (s.block.type === 'text' && s.value) partial.push({ type: 'text', text: s.value });
+      throw Object.assign(new Error('aborted'), { name: 'AbortError', partial });
+    }
+    throw e;
+  }
+}
+
+export async function openResponses(ep, params, { signal, sessionId, timeout, onEvent, gateway, omitReasoning, functionPatch }) {
+  const scope = digest(`${ep.provider}|${ep.baseURL}|${params.model}|${ep.key}`);
+  const payload = buildResponsesRequest(params, { scope, gateway, sessionId, omitReasoning, functionPatch });
+  const url = `${ep.baseURL.replace(/\/+$/, '')}${gateway ? '/v1' : ''}/responses`;
+  const headers = { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${ep.key}` };
+  if (gateway && sessionId) headers['X-Claude-Code-Session-Id'] = sessionId;
+  const timer = AbortSignal.timeout(timeout || 600_000);
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: signal ? AbortSignal.any([timer, signal]) : timer });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let message;
+    try { message = JSON.parse(text).error?.message; } catch { /* plain error */ }
+    throw failure(message || text.slice(0, 500) || `HTTP ${res.status}`, res.status, res.headers);
+  }
+  const names = new Map((params.tools || []).map((t) => [upstreamToolName(t.name), t.name]));
+  return () => consume(res, { names, scope, persistent: params.output_config?.effort === 'persistent', signal, onEvent });
+}

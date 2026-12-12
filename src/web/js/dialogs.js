@@ -3,7 +3,7 @@
 import { esc, api, toast, fail, $ } from "./util.js";
 import { plain } from "./markdown.js";
 
-const EDIT_TOOL = /^(Edit|MultiEdit|Write|NotebookEdit)\b/;
+const EDIT_TOOL = /^(Edit|MultiEdit|ApplyPatch|Write|NotebookEdit)\b/;
 export function truncated(item) {
   if (EDIT_TOOL.test(plain(item.head || ""))) return false;
   return (item.lines || []).some((l) => /… \+\d+ lines/.test(plain(l)));

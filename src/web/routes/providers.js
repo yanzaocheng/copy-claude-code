@@ -13,6 +13,7 @@ import {
 } from '../../providers/providers.js';
 import { gatewayLogin, loginWithKey, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, keptGatewayList } from '../../providers/gateway.js';
 import { refreshModelLists } from '../../providers/choices.js';
+import { modelEffortLevels } from '../../providers/api.js';
 import { httpError } from '../data.js';
 import { home, mask, safe, displayName, rememberedChoice, scopeFile } from './ctx.js';
 
@@ -172,7 +173,7 @@ function keptModelLists() {
         const eff = parseEffortInfo(withKnownEffort(m.id, m));
         return {
           ref: `${GATEWAY_PROVIDER}/${m.id}`, id: m.id, name: m.display_name || null, vendor: m.vendor || m.owned_by || null,
-          window: m.max_input_tokens || null, maxOutput: m.max_tokens || null, efforts: eff.levels, effortSupported: eff.supported,
+          window: m.max_input_tokens || null, maxOutput: m.max_tokens || null, efforts: modelEffortLevels({ id: m.id, provider: GATEWAY_PROVIDER }, null, m).filter((e) => e !== 'persistent'), effortSupported: eff.supported,
           price: m.pricing && Number.isFinite(m.pricing.input_per_million_usd) ? { input: m.pricing.input_per_million_usd, output: m.pricing.output_per_million_usd } : null,
         };
       }),
@@ -208,7 +209,7 @@ async function modelChoices() {
   if (login) {
     try {
       const list = keptGatewayList(login)?.list || await fetchGatewayModels(login, { signal: AbortSignal.timeout(8000) });
-      for (const m of list || []) out.push({ ref: `7bit/${m.id}`, provider: '7bit.fun', window: m.max_input_tokens || null, efforts: m.supported_reasoning_levels || null });
+      for (const m of list || []) out.push({ ref: `7bit/${m.id}`, provider: '7bit.fun', window: m.max_input_tokens || null, efforts: modelEffortLevels({ id: m.id, provider: GATEWAY_PROVIDER }, null, m).filter((e) => e !== 'persistent') });
     } catch { /* the gateway's models are left out */ }
   }
   return { models: out, current: config.setting('model'), remembered: rememberedChoice() };
@@ -227,6 +228,7 @@ export const providerRoutes = [
     return settingsView(body?.project);
   }],
   ['POST', /^\/api\/remembered$/, (req, m, body) => {
+    if (body?.effort === 'persistent') throw httpError(400, '持续推理只能在当前会话中开启，不能设为默认值');
     rememberChoice({ ...(body && 'model' in body ? { model: body.model || null } : {}), ...(body && 'effort' in body ? { effort: body.effort || null } : {}) });
     return { remembered: rememberedChoice() };
   }],

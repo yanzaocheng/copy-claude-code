@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { resolvePath, displayPath } from '../utils/paths.js';
 import { diffLines, makeHunks, countChanges, splitLines } from '../utils/diff.js';
-import { fitImage } from '../utils/images.js';
+import { fitImage, imageSize, MAX_IMAGE_BYTES } from '../utils/images.js';
+import { isAstra63, responsesRoute } from '../providers/openai-responses.js';
 import { decodeText, encodeText, encodingName } from '../utils/encoding.js';
 
 const MAX_LINES = 10_000;
@@ -140,14 +141,18 @@ Usage:
       if (stat.size > 30 * 1024 * 1024) return { isError: true, content: `Image too large (${Math.round(stat.size / 1024)}KB, max 30MB).` };
       // Scaled to what the API takes (see utils/images.js): a full-page screenshot would otherwise make every
       // later request of the session fail once it has many images.
-      const fit = await fitImage({ data: fs.readFileSync(file).toString('base64'), media_type: IMAGE_TYPES[ext] });
+      const bytes = fs.readFileSync(file);
+      const source = { data: bytes.toString('base64'), media_type: IMAGE_TYPES[ext] };
+      const size = input.original && imageSize(bytes);
+      const original = !!(size && isAstra63(ctx.agent?.model?.id) && responsesRoute(ctx.agent.model) && bytes.length <= MAX_IMAGE_BYTES && Math.max(size.width, size.height) <= 4096);
+      const fit = original ? { ...source, ...size } : await fitImage(source);
       if (fit.error) return { isError: true, content: `Cannot show ${file}: ${fit.error}. Crop it or take a smaller screenshot.` };
       ctx.fileState.set(file, { mtimeMs: stat.mtimeMs });
       const dims = fit.width ? `${fit.width}×${fit.height}, ` : '';
       const kb = Math.round((fit.data.length * 3) / 4 / 1024);
       return {
         content: [
-          { type: 'image', source: { type: 'base64', media_type: fit.media_type, data: fit.data } },
+          { type: 'image', ...(original ? { original: true } : {}), source: { type: 'base64', media_type: fit.media_type, data: fit.data } },
           ...(fit.from ? [{ type: 'text', text: `[Scaled from ${fit.from.width}×${fit.from.height} to ${fit.width}×${fit.height} px to fit the API's image size limit. For detail, crop the area or take a smaller screenshot.]` }] : []),
         ],
         display: { summary: fit.from ? `Read image (${fit.from.width}×${fit.from.height}, scaled to ${fit.width}×${fit.height}, ${kb}KB)` : `Read image (${dims}${kb}KB)` },

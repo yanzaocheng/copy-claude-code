@@ -11,6 +11,7 @@ const ZH = {
   decisionModel: "决策模型，写成 供应商/模型（如 7bit/claude-fable-5-2）：会话照常用自己的模型干活，Plan、architect（关键架构决策）、reviewer（完成后审查）这三个子 agent 用它。留空或 off：不启用（没有 architect 和 reviewer，Plan 用会话模型）。改动在新会话或重启后生效",
   promptCacheTtl: "主对话的提示词缓存时长：5m 或 1h",
   subagentPromptCacheTtl: "子 agent、压缩和辅助请求的提示词缓存时长：5m 或 1h",
+  persistentBudgetUsd: "只用于 persistent 模式：单轮估算费用达到多少美元后，在下一步前暂停。已发出的请求仍可超出预算，不是账单硬上限。",
   cleanupPeriodDays: "会话最后一次使用后保留多少天（之后连同运行记录一起删除，和 Claude Code 一样；至少 1 天，想长期保留可以填 3650）",
   CLAUDE_PRO_MACHINE_NAME: "这台电脑在其他电脑的会话里显示的名字（如 公司、家里；默认是主机名）",
   CLAUDE_PRO_PYTHON: "REPL 工具用的 Python（默认：Windows 上 python，其他系统 python3）",

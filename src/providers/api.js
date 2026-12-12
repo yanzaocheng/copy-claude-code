@@ -1,5 +1,5 @@
-// Thin layer over the Anthropic SDK: builds request params from config and turns the
-// raw SSE stream into a fully assembled assistant message while reporting progress.
+// Shared request runner. Native Responses and the Messages SDK (also used for Chat Completions)
+// share retry, cost, cancellation and progress handling.
 
 // The SDK is loaded with the first request: importing it took about 70 ms of every start, restarts included.
 let Anthropic = null;
@@ -8,6 +8,7 @@ import { cacheControl, cachePlanOf, fingerprint } from '../core/cache.js';
 import { gatewayLogin, loadGatewayModels, cachedGatewayModel, nearestEffort } from './gateway.js';
 import { GATEWAY_PROVIDER, providerEndpoint, providerModel, parseEffortInfo, withKnownEffort, priceCost } from './providers.js';
 import { chatFetch } from './openai-chat.js';
+import { isAstra63, openResponses, responsesRoute } from './openai-responses.js';
 import { fitImagesIn } from '../utils/images.js';
 import { wellFormed } from '../utils/text.js';
 import { costOf, costAt, listedPrice } from './pricing.js';
@@ -35,10 +36,12 @@ function endpointFor(config, model) {
   }
 }
 
-// How a model is reached: {gateway, protocol} (null when its provider is not connected). WebSearch asks: the search
-// tool is the gateway's and the Messages API's; a Chat Completions provider is not given it (see openai-chat.js).
+// How a model is reached: Messages and Responses have server-side search; Chat Completions does not.
 export function modelRoute(config, model) {
-  try { return { gateway: providerOf(model) === GATEWAY_PROVIDER, protocol: endpointFor(config, model).protocol }; } catch { return null; }
+  try {
+    const ep = endpointFor(config, model);
+    return { gateway: providerOf(model) === GATEWAY_PROVIDER, protocol: responsesRoute(model) && !legacyOnly.has(`${ep.baseURL}|${keyOf(model)}`) ? 'responses' : ep.protocol };
+  } catch { return null; }
 }
 
 // One client per endpoint and key, kept while they stay the same. A Chat Completions provider gets a fetch that
@@ -141,8 +144,7 @@ const modelMeta = (config, model, meta = null) => {
   return withKnownEffort(id, listed);
 };
 export function effortSupported(model, config = null, meta = null) {
-  const id = modelIdOf(model);
-  if (noEffort.has(id)) return false;
+  if (noEffort.has(keyOf(model))) return false;
   return parseEffortInfo(modelMeta(config, model, meta)).supported;
 }
 // Models that refused thinking "disabled" (MAX_THINKING_TOKENS=0): Opus 5.5, Fable, Sonnet 5.5, and Opus 5 at a
@@ -161,7 +163,15 @@ export function modelEffortLevels(model, config = null, meta = null) {
   const info = modelMeta(config, model, meta);
   if (!effortSupported(model, config, info)) return [];
   const remote = parseEffortInfo(info).levels;
-  if (remote.length) return remote;
+  const route = responsesRoute(model);
+  if (isAstra63(id) && route) {
+    // These UI modes are not values of reasoning.effort. Opt in to the Codex variant only when listed.
+    const fixed = remote.length ? remote.filter((level) => CLAUDE_EFFORTS.includes(level)) : [...CLAUDE_EFFORTS];
+    if (fixed.includes('xhigh')) fixed.push('ultra');
+    if (route === 'openai' || remote.includes('persistent')) fixed.push('persistent');
+    return fixed;
+  }
+  if (remote.length) return remote.filter((v) => v !== 'persistent');
   if (/^claude-/i.test(id)) return CLAUDE_EFFORTS;
   return GENERIC_EFFORTS;
 }
@@ -220,26 +230,34 @@ const isCodexThinking = (b) => b?.type === 'thinking' && typeof b.signature === 
 const isThinking = (b) => b?.type === 'thinking' || b?.type === 'redacted_thinking';
 const isPrompt = (m) => m.role === 'user' && !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result'));
 const withoutOrigin = (b) => { const { origin, ...rest } = b; return rest; };
-function withoutForeignThinking(messages, provider, toCodex) {
+function withoutForeignThinking(messages, provider, toCodex, native) {
   const foreign = (b) => isThinking(b) && ((b.origin || GATEWAY_PROVIDER) !== provider || (!toCodex && isCodexThinking(b)));
   const prompt = messages.findLastIndex(isPrompt);
   let inTurn = false;
   const out = messages.flatMap((m, i) => {
     if (m.role !== 'assistant' || !Array.isArray(m.content)) return [m];
+    // Replay envelopes are local metadata, never fields in a Messages or Chat Completions request.
+    if (m.responses && !native) m = { role: m.role, content: m.content };
     if (!m.content.some((b) => foreign(b) || (b && 'origin' in b))) return [m];
     if (i > prompt && m.content.some(foreign)) inTurn = true;
     const content = m.content.filter((b) => !foreign(b)).map(withoutOrigin);
-    return content.length ? [{ ...m, content }] : [];
+    return content.length || m.responses ? [{ ...m, content }] : [];
   });
   return { messages: out, inTurn };
+}
+
+export function outputLimit(config, model, native = !!responsesRoute(model)) {
+  const wanted = native && responsesRoute(model) === 'openai' && isAstra63(model.id) && !config.env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS
+    ? 128_000 : config.maxOutputTokens;
+  return Math.min(wanted, model.maxOutput || Infinity, outputCaps.get(keyOf(model)) || Infinity);
 }
 
 // `cacheBucket` says which prompt cache TTL applies: "main" for the conversation itself (the default), "other"
 // for sub-agents, compaction and side queries (see Config.cacheTtl). `cacheMessages: false` leaves the messages
 // unmarked: for a request whose messages are never sent twice, writing them to the cache only costs more.
-export function buildParams(config, { model, system, messages, tools, maxTokens, effort, cacheBucket = 'main', cacheMessages = true }) {
+export function buildParams(config, { model, system, messages, tools, maxTokens, effort, cacheBucket = 'main', cacheMessages = true }, native = false) {
   // (a provider model's own limit, from models.dev, when it is lower than the default)
-  const wanted = maxTokens || (model.maxOutput ? Math.min(model.maxOutput, config.maxOutputTokens) : config.maxOutputTokens);
+  const wanted = maxTokens || outputLimit(config, model, native);
   const refused = cacheRefused.get(cacheKey(config, model));
   const caching = !config.promptCachingDisabled();
   const ttl = refused?.has('ttl') ? '5m' : config.cacheTtl(cacheBucket);
@@ -249,7 +267,7 @@ export function buildParams(config, { model, system, messages, tools, maxTokens,
   const provider = providerOf(model);
   const toCodex = provider === GATEWAY_PROVIDER && /^gpt-/i.test(model.id);
   let turnLostThinking = false;
-  ({ messages, inTurn: turnLostThinking } = withoutForeignThinking(messages, provider, toCodex));
+  ({ messages, inTurn: turnLostThinking } = withoutForeignThinking(messages, provider, toCodex, native));
   // (no half of an emoji, which the API's JSON parser refuses for the whole request: see utils/text.js)
   messages = wellFormed(messages);
   system = wellFormed(system);
@@ -268,8 +286,10 @@ export function buildParams(config, { model, system, messages, tools, maxTokens,
     params.tools = tools.map((t, i) => (i === tools.length - 1 && toolMark ? { ...t, cache_control: toolMark } : t));
   }
   // A GPT model with no effort set gets its default from the gateway's model metadata.
-  const eff = effortToSend(config, model, (effort === undefined ? config.effort : effort) || (toCodex ? defaultEffort(model, config) : null));
-  if (eff && effortSupported(model, config)) params.output_config = { effort: eff };
+  const selected = (effort === undefined ? config.effort : effort) || (toCodex ? defaultEffort(model, config) : null);
+  const eff = effortToSend(config, model, selected);
+  if (selected === 'persistent' && (!native || eff !== 'persistent')) throw new APIError('Persistent reasoning requires a supported OpenAI Responses model. Select a fixed /effort for this route.', { status: 400, retryable: false });
+  if (eff && effortSupported(model, config)) params.output_config = { effort: eff === 'ultra' && isAstra63(model.id) && responsesRoute(model) ? 'xhigh' : eff };
   const budget = config.thinkingBudget;
   if (budget === 0 && !thinkingStaysOn.has(model.id)) params.thinking = { type: 'disabled' };
   else if (budget > 0) params.thinking = { type: 'enabled', budget_tokens: Math.min(budget, params.max_tokens - 1) };
@@ -324,7 +344,10 @@ function charge(config, requested, served, usage, model = null) {
   // The gateway's own models at the price its model list gives them (what it charges), once that list has come.
   const listed = providerOf(model) === GATEWAY_PROVIDER ? listedPrice((cachedGatewayModel(gatewayLogin(config.gatewayUrl), served) || cachedGatewayModel(gatewayLogin(config.gatewayUrl), requested))?.pricing) : null;
   const cost = (model?.price ? priceCost(model.price, usage) : null) ?? costAt(listed, usage) ?? costOf(served, usage) ?? costOf(requested, usage);
-  if (cost > 0) config.onCost?.(cost);
+  if (cost > 0) {
+    config.meteredUsd = (config.meteredUsd || 0) + cost;
+    config.onCost?.(cost);
+  }
   return cost;
 }
 
@@ -347,6 +370,8 @@ function charge(config, requested, served, usage, model = null) {
 // once (the user chose another model to go on with), and afterPause is told so.
 // Returns {message, usage, stopReason, model, cost, cache}.
 // What each request costs (an interrupted one too) goes to config.onCost, the conversation's running total.
+const legacyOnly = new Set();
+const functionPatchOnly = new Set();
 export async function streamMessage(config, request, { signal, onEvent = () => {}, waitForRateLimit = true, afterPause = null, pauseControl = null } = {}) {
   if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError', partial: [] });
   // Load gateway model metadata before the synchronous parameter builder; the cache is keyed by gateway and key,
@@ -354,10 +379,14 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
   // does not answer costs at most a few seconds once (see fetchGatewayModels), not the request.
   if (providerOf(request.model) === GATEWAY_PROVIDER) await loadGatewayModels(config, signal);
   if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError', partial: [] });
-  // The provider of the request's model: another one after a pause when the user chose another model (afterPause).
+  // A resume after a long pause may change the model, provider and protocol.
   let ep = endpointFor(config, request.model);
-  let client = await getClient(config, request.model);
-  let params = buildParams(config, request);
+  const routeKey = () => `${ep.baseURL}|${keyOf(request.model)}`;
+  const nativeRoute = () => !legacyOnly.has(routeKey()) && responsesRoute(request.model);
+  let native = nativeRoute();
+  let omitReasoning = false;
+  let fallbackReason = !native && responsesRoute(request.model) ? 'responses_unavailable' : null;
+  let params = buildParams(config, request, !!native);
   // The gateway keeps a conversation on the upstream account that served it, where its prompt cache is; the
   // session id names the conversation, in the header Claude Code sends it in. (The gateway's business alone.)
   const optionsFor = (e) => ({ signal, ...(config.sessionId && e.provider === GATEWAY_PROVIDER ? { headers: { 'X-Claude-Code-Session-Id': config.sessionId } } : {}) });
@@ -375,11 +404,29 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
     let usage = {};
     let model = params.model;
     try {
-      const stream = await client.messages.create(params, options);
+      // A previous turn may have explicitly read an original-resolution image. A provider switch or
+      // legacy fallback must neither forward that local marker nor exceed the other protocol's limits.
+      if (!native || !isAstra63(params.model)) await fitImagesIn(params.messages, { onlyOriginal: true });
+      const stream = native ? await openResponses(ep, params, {
+        signal, timeout: params.output_config?.effort === 'persistent' && !config.env?.API_TIMEOUT_MS ? 86_400_000 : config.apiTimeout,
+        sessionId: config.sessionId, omitReasoning, gateway: native === GATEWAY_PROVIDER, functionPatch: functionPatchOnly.has(routeKey()),
+        onEvent: (ev) => { emitted = true; onEvent(ev); },
+      }) : await (await getClient(config, request.model)).messages.create(params, options);
       if (paused) {
         const overloaded = paused.overloaded;
         paused = null;
         onEvent({ type: 'rate_limit_resume', waitedMs: overloaded ? retryState.overloadedWaitMs : retryState.waitedMs, ...(overloaded ? { overloaded } : {}), ...(woken ? { woken } : {}) });
+      }
+      if (native) {
+        const result = await stream();
+        if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        model = result.model || model;
+        const cost = charge(config, params.model, model, result.usage, request.model);
+        const selected = params.output_config?.effort;
+        const sentEffort = selected === 'persistent' ? (native === GATEWAY_PROVIDER ? 'disabled' : null) : selected || null;
+        if (sentEffort && result.effectiveEffort && sentEffort !== result.effectiveEffort) fallbackReason = 'upstream_effort';
+        return { ...result, model, cost, sentEffort, protocol: 'responses', fallbackReason,
+          cache: { ...cachePlanOf(params), fingerprint: fingerprint(params), at: startedAt } };
       }
       let stopReason = null;
       let stopped = false;
@@ -450,7 +497,7 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
         cacheRefused.set(key, new Set([...(cacheRefused.get(key) || []), ...refused]));
       }
       const cost = charge(config, params.model, model, usage, request.model);
-      return { message: { role: 'assistant', content }, usage, stopReason, model, cost, cache: { ...cachePlanOf(params), fingerprint: fingerprint(params), at: startedAt } };
+      return { message: { role: 'assistant', content }, usage, stopReason, model, cost, protocol: ep.protocol, fallbackReason, sentEffort: ep.protocol === 'anthropic' ? params.output_config?.effort || null : null, cache: { ...cachePlanOf(params), fingerprint: fingerprint(params), at: startedAt } };
     } catch (raw) {
       // A reply cut off (interrupted, or failed on the way: a stream error, a stream that ended early) is billed for
       // what it had read and written once it started: the output so far is estimated. A failure before it started
@@ -466,21 +513,41 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
       }
       chargeCut();
       const err = describeError(raw, config, ep);
+      // Only an explicit missing endpoint, before any output, permits a protocol fallback. Never
+      // downgrade on a refusal, timeout, unsupported effort, or after tools may have been generated.
+      if (native && !emitted && [404, 405, 501].includes(err.status) && !/model.*(?:not found|does not exist)/i.test(err.message) && params.output_config?.effort !== 'persistent') {
+        legacyOnly.add(routeKey());
+        native = null;
+        fallbackReason = 'responses_unavailable';
+        params = buildParams(config, request);
+        continue;
+      }
+      if (native && !emitted && err.status === 400 && !functionPatchOnly.has(routeKey()) && isAstra63(params.model) && params.tools?.some((t) => t.name === 'ApplyPatch') && /custom tool|['"]custom['"]|tools\[\d+\]\.format/i.test(err.message)) {
+        functionPatchOnly.add(routeKey());
+        fallbackReason = 'patch_as_function';
+        continue;
+      }
+      if (native && !emitted && !omitReasoning && err.status === 400 && /invalid_encrypted_content|encrypted.*(?:verified|invalid|decrypt)|reasoning item.*invalid/i.test(err.message) && params.output_config?.effort !== 'persistent') {
+        omitReasoning = true;
+        fallbackReason = 'replay_rejected';
+        continue;
+      }
       // Not every model takes an effort level. Leave it out for this one, and for the rest of the session.
-      if (err.status === 400 && params.output_config && /does not support the effort parameter/i.test(err.message)) {
-        noEffort.add(params.model);
+      if (!native && err.status === 400 && params.output_config && /does not support the effort parameter/i.test(err.message)) {
+        noEffort.add(keyOf(request.model));
+        fallbackReason = 'unsupported_effort';
         delete params.output_config;
         continue;
       }
       // A model whose thinking cannot be turned off: carry on with its adaptive thinking.
-      if (err.status === 400 && params.thinking?.type === 'disabled' && /thinking\.type\.disabled|"disabled"/i.test(err.message) && /not supported/i.test(err.message)) {
+      if (!native && err.status === 400 && params.thinking?.type === 'disabled' && /thinking\.type\.disabled|"disabled"/i.test(err.message) && /not supported/i.test(err.message)) {
         thinkingStaysOn.add(params.model);
         delete params.thinking;
         continue;
       }
       // The endpoint does not take cache_control (or the 1-hour ttl) where it was sent: carry on without it
       // instead of failing the request, and do not send it there again (see refuseCache).
-      if (err.status === 400 && /cache_control|\bttl\b/i.test(err.message)) {
+      if (!native && err.status === 400 && /cache_control|\bttl\b/i.test(err.message)) {
         const taken = refuseCache(params, err.message);
         if (taken.size) {
           for (const item of taken) refused.add(item);
@@ -490,7 +557,7 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
       // An image in the conversation is larger than the API takes (a screenshot read before images were scaled,
       // or a session that only now has enough images for the stricter limit): scale the images in place, which
       // fixes the conversation itself, and try again. Without this every later request of the session fails.
-      if (err.status === 400 && !imagesFitted && /image/i.test(err.message) && /dimension|pixels|exceed|too large|too big/i.test(err.message)) {
+      if (err.status === 400 && !imagesFitted && /image|original/i.test(err.message) && /dimension|pixels|exceed|too large|too big|original/i.test(err.message)) {
         imagesFitted = true;
         if (await fitImagesIn(params.messages)) {
           if (emitted) onEvent({ type: 'reset' });
@@ -531,9 +598,11 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
         if (next) {
           request = next;
           ep = endpointFor(config, request.model);
-          client = await getClient(config, request.model);
+          native = nativeRoute();
+          omitReasoning = false;
+          fallbackReason = null;
           options = optionsFor(ep);
-          params = buildParams(config, next);
+          params = buildParams(config, next, !!native);
         }
       } else {
         onEvent({ type: 'retry', attempt: plan.attempt, error: err, delayMs: plan.delayMs, maxRetries: plan.maxRetries });

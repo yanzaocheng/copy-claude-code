@@ -15,7 +15,7 @@ import { INIT_PROMPT, loadCustomPrompt } from '../core/prompts.js';
 import { renderSkill, syncDecisionAgents } from '../core/agents.js';
 import { listBackgroundShells } from '../tools/bash.js';
 import { estimateTokens } from '../core/agent.js';
-import { quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels } from '../providers/api.js';
+import { quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels, outputLimit } from '../providers/api.js';
 import { hasRipgrep } from '../utils/shell.js';
 import { displayPath, normalizeDir, resolvePath } from '../utils/paths.js';
 import { cleanName, machineName } from '../remote/peers.js';
@@ -288,6 +288,10 @@ export function buildCommands(app) {
       // (Not asked at a pause for a rate limit: the cache runs out while waiting for the limit as well. Another
       // provider's model of the same name has no cache of this one.)
       if (changed && !app.agent.pausedForLimit && !(await confirmCacheLoss('Switching the model', { model: sameProvider ? target.id : target.label }))) { out(c.dim('The model was not changed.')); return; }
+      if (changed && cfg.effort === 'persistent') {
+        cfg.effortOverride = 'auto';
+        out(c.dim('Persistent mode is specific to the selected model. Effort reset to auto.'));
+      }
       cfg.modelOverride = forget ? null : choice;
       if (changed) app.runtime.invalidateSystemPrompt(); // the prompt names the model; the new model starts a cache of its own anyway
       const kept = keep(cfg, { model: cfg.modelOverride }, forget);
@@ -306,7 +310,7 @@ export function buildCommands(app) {
       const levels = modelEffortLevels(cfg.model, cfg);
       return levels.length ? `[${levels.join('|')}|auto|default]` : '';
     },
-    description: 'Set reasoning effort (output_config.effort; kept for later sessions)',
+    description: 'Set reasoning effort (persistent is session-only)',
     async run(args) {
       const cfg = app.runtime.config;
       const model = cfg.model;
@@ -332,9 +336,11 @@ export function buildCommands(app) {
       const wanted = (forget ? cfg.configuredEffort : choice).trim().toLowerCase();
       const next = wanted && wanted !== 'auto' && wanted !== 'default' ? wanted : null;
       if (effortToSend(cfg, model, next) !== effortToSend(cfg, model, cfg.effort) && !(await confirmCacheLoss('Changing the effort'))) { out(c.dim('The effort was not changed.')); return; }
+      // A 24-hour reasoning window is an explicit session choice, never a remembered default.
       cfg.effortOverride = forget ? null : choice;
       cfg.effortBoost = null; // the user's choice replaces what the model set for itself with the Effort tool
-      out(`Effort set to ${c.bold(cfg.effort || 'auto')}${keep(cfg, { effort: cfg.effortOverride }, forget)}`);
+      const note = choice === 'persistent' ? ' (this session only; may use significantly more tokens)' : keep(cfg, { effort: cfg.effortOverride }, forget);
+      out(`Effort set to ${c.bold(cfg.effort || 'auto')}${note}`);
     },
   });
 
@@ -611,6 +617,8 @@ export function buildCommands(app) {
       const cfg = app.runtime.config;
       const mem = memoryFiles(app.cwd);
       const mcp = app.runtime.mcp.status();
+      const last = app.runtime.agent.lastTransport;
+      const same = last && last.provider === cfg.model.provider && last.model === cfg.model.id;
       const customPrompt = loadCustomPrompt(app.cwd, { id: cfg.promptOverride });
       const row = (k, v) => `${c.dim(padEnd(k, 18))} ${v}`;
       log([
@@ -623,10 +631,11 @@ export function buildCommands(app) {
         row('Connected', [...(gatewayLogin(cfg.gatewayUrl) ? [`7bit.fun ${c.dim(`(${gatewayLogin(cfg.gatewayUrl).account?.email || 'key of this machine'}; /cost shows the balance)`)}`] : []), ...connectedProviders().map((p) => p.name)].join(', ') || c.red('no provider (/connect)')),
         row('Model', `${cfg.model.label} ${c.dim(`(sent as "${cfg.model.id}", ${formatTokens(cfg.model.contextWindow)} context)`)}`),
         row('Effort', cfg.effort || 'auto'),
+        ...(same ? [row('Last request', `${last.protocol} · sent ${last.sent || '–'} · reported ${last.effective || 'unknown'}${last.reasoning != null ? ` · ${last.reasoning} reasoning tokens` : ''}${last.fallback ? ` · ${last.fallback}` : ''}`)] : []),
         row('System prompt', app.flags.systemPrompt !== undefined ? 'command line override'
           : customPrompt ? `${customPrompt.name} (${customPrompt.mode === 'append' ? 'append' : 'replace'} · ${customPrompt.file})`
           : 'built-in default'),
-        row('Max output', formatTokens(cfg.maxOutputTokens)),
+        row('Max output', cfg.model.provider === '7bit' && /^gpt-/.test(cfg.model.id) ? `gateway estimate ${formatTokens(cfg.maxOutputTokens)} (not a generation cap)` : formatTokens(outputLimit(cfg, cfg.model))),
         row('Prompt cache', cfg.promptCachingDisabled() ? 'off (DISABLE_PROMPT_CACHING)' : `on · TTL ${cfg.cacheTtl('main')} for the conversation, ${cfg.cacheTtl('other')} for sub-agents and compaction${cacheRefusals(cfg, cfg.model).length ? c.yellow(` · the endpoint refused: ${cacheRefusals(cfg, cfg.model).join(', ')}`) : ''}${app.runtime.systemPromptStale ? c.dim(' · memory/config changes reach the system prompt at /clear or /compact') : ''}`),
         row('Auto-compact', `at ${formatTokens(cfg.compactWindow())} tokens (the window, less room for the summary)`),
         row('Access', 'full (no permission prompts)'),

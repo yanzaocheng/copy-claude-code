@@ -1,7 +1,7 @@
 // Effort: the model changes its own reasoning effort in the middle of a request, typically raising it for a hard
 // problem. The change lasts until the user's next message, which goes back to the effort the user chose.
 
-import { defaultEffort, CLAUDE_EFFORTS } from '../providers/api.js';
+import { defaultEffort, CLAUDE_EFFORTS, modelEffortLevels } from '../providers/api.js';
 
 
 export function makeEffortTool(config) {
@@ -23,7 +23,8 @@ Do not raise it for routine work, and do not switch back and forth: the prompt c
     summarize(input) { return `${input.level}${input.reason ? `: ${input.reason}` : ''}`; },
     async call(input) {
       const level = String(input.level || '').trim().toLowerCase();
-      if (!CLAUDE_EFFORTS.includes(level)) return { isError: true, content: `Unknown effort "${input.level}". Use one of: ${CLAUDE_EFFORTS.join(', ')}.` };
+      const levels = modelEffortLevels(config.model, config).filter((e) => e !== 'ultra' && e !== 'persistent');
+      if (!levels.includes(level)) return { isError: true, content: `Unknown effort "${input.level}". Use one of: ${levels.join(', ')}.` };
       const shown = () => config.effort || defaultEffort(config.model.id, config) || 'the model default';
       const before = shown();
       if (level === before) return { content: `The effort is already ${level}.` };

@@ -194,7 +194,7 @@ export async function fitImage({ data, media_type }) {
 // Every base64 image block in `blocks` (content blocks, tool_result blocks with content inside, or messages)
 // fitted in place, so that the conversation that holds them changes too. Returns how many were changed; an
 // image that cannot be fitted becomes a text block that says so.
-export async function fitImagesIn(blocks) {
+export async function fitImagesIn(blocks, { preserveOriginal = false, onlyOriginal = false } = {}) {
   let changed = 0;
   const visit = async (list) => {
     if (!Array.isArray(list)) return;
@@ -203,6 +203,8 @@ export async function fitImagesIn(blocks) {
       if (b.role && Array.isArray(b.content)) { await visit(b.content); continue; }
       if (b.type === 'tool_result' && Array.isArray(b.content)) { await visit(b.content); continue; }
       if (b.type !== 'image' || b.source?.type !== 'base64' || typeof b.source.data !== 'string') continue;
+      if (b.original ? preserveOriginal : onlyOriginal) continue;
+      if (b.original) { delete b.original; changed++; }
       const fit = await fitImage(b.source);
       if (fit.error) {
         const mark = b.cache_control;
@@ -231,7 +233,7 @@ export async function lightenImagesIn(blocks) {
     for (const b of list) {
       if (!b || typeof b !== 'object') continue;
       if (Array.isArray(b.content)) visit(b.content); // a message, or a tool_result
-      else if (b.type === 'image' && b.source?.type === 'base64' && b.source.media_type === 'image/png' && typeof b.source.data === 'string'
+      else if (b.type === 'image' && !b.original && b.source?.type === 'base64' && b.source.media_type === 'image/png' && typeof b.source.data === 'string'
         && b.source.data.length * 0.75 > PNG_AS_JPEG_BYTES) heavy.push(b);
     }
   };

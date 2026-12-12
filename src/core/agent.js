@@ -3,7 +3,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { streamMessage, contextTokens, isAbort } from '../providers/api.js';
+import { streamMessage, contextTokens, isAbort, modelEffortLevels } from '../providers/api.js';
+import { isAstra63, responsesRoute } from '../providers/openai-responses.js';
 import { loadGatewayModels } from '../providers/gateway.js';
 import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, SUMMARY_SYSTEM } from './compaction.js';
 import { toolResultsDir } from './session.js';
@@ -27,6 +28,7 @@ const IMAGE_TOKENS = 3000; // roughly what a 2000px screenshot costs (utils/imag
 export function estimateTokens(value) {
   let images = 0;
   const s = typeof value === 'string' ? value : JSON.stringify(value, (k, v) => {
+    if (k === 'responses' && v?.scope && Array.isArray(v.output)) return undefined; // not a second copy of the blocks in the prompt
     if (v && typeof v === 'object' && v.type === 'image') { images++; return undefined; }
     return v;
   });
@@ -158,7 +160,7 @@ export function clearOldToolResults(messages, { keep = IDLE_CLEARING.keep, atLea
       if (!m.content.some((b) => isThinking(b) || shorter.has(b))) return m;
       for (const b of m.content) if (isThinking(b)) tokens += estimateTokens(b.thinking ?? b.data ?? '');
       const content = m.content.filter((b) => !isThinking(b)).map((b) => (shorter.has(b) ? { ...b, input: shorter.get(b) } : b));
-      return { ...m, content: content.length ? content : [{ type: 'text', text: '(no content)' }] };
+      return { role: m.role, content: content.length ? content : [{ type: 'text', text: '(no content)' }] };
     }
     for (const b of m.content) {
       if (b.type !== 'tool_result' || uses.get(b.tool_use_id)?.name !== 'Read' || !fileOf(b)) continue;
@@ -244,8 +246,10 @@ export function normalizeMessages(messages) {
     const blocks = toBlocks(m.content).filter((b) => !(b.type === 'text' && !b.text));
     if (!blocks.length) continue;
     const prev = out[out.length - 1];
-    if (prev && prev.role === m.role) prev.content = [...prev.content, ...blocks];
-    else out.push({ role: m.role, content: blocks });
+    if (prev && prev.role === m.role) {
+      prev.content = [...prev.content, ...blocks];
+      delete prev.responses; // two merged messages no longer represent the saved response
+    } else out.push({ role: m.role, content: blocks, ...(m.role === 'assistant' && m.responses ? { responses: m.responses } : {}) });
   }
   // tool_result blocks must come first in a user message.
   for (const m of out) {
@@ -439,10 +443,27 @@ export class Agent {
   }
 
   get model() { return this.modelFn(); }
-  get toolMap() { return new Map(this.tools.map((t) => [t.name, t])); }
+  get activeTools() {
+    const native = responsesRoute(this.model);
+    return this.tools.filter((tool) => (tool.name !== 'ApplyPatch' || native) &&
+      (tool.name !== 'Effort' || (modelEffortLevels(this.model, this.config).length &&
+        !(native && isAstra63(this.model.id) && ['ultra', 'persistent'].includes(this.config.effort)))));
+  }
+  get toolMap() { return new Map(this.activeTools.map((t) => [t.name, t])); }
 
   toolSchemas() {
-    return this.tools.map((t) => ({ name: t.name, description: typeof t.description === 'function' ? t.description() : t.description, input_schema: t.input_schema }));
+    return this.activeTools.map((t) => {
+      let schema = t.input_schema;
+      if (t.name === 'Read' && isAstra63(this.model.id) && responsesRoute(this.model)) {
+        schema = { ...schema, properties: { ...schema.properties, original: { type: 'boolean', description: 'For fine detail, read an unscaled image (up to 4096 px and 3.75 MB; uses more tokens).' } } };
+      }
+      const key = t.name === 'Effort' ? 'level' : t.name === 'Task' ? 'effort' : null;
+      if (key && schema?.properties?.[key]) {
+        const levels = modelEffortLevels(this.model, this.config).filter((e) => e !== 'ultra' && e !== 'persistent');
+        if (levels.length) schema = { ...schema, properties: { ...schema.properties, [key]: { ...schema.properties[key], enum: levels } } };
+      }
+      return { name: t.name, description: typeof t.description === 'function' ? t.description() : t.description, input_schema: schema };
+    });
   }
 
   get contextEstimate() { return this.lastContextTokens + this.tokensSinceUsage; }
@@ -530,13 +551,20 @@ export class Agent {
     try {
       const res = await streamMessage(this.config, request, { signal, onEvent: forward, waitForRateLimit, afterPause, pauseControl });
       if (handlerError) this.io.notice?.(`Showing the reply failed (${handlerError.message}); the reply itself is complete.`, 'warn');
+      if (res.fallbackReason && this.lastFallback !== res.fallbackReason) {
+        const why = { patch_as_function: 'The provider requires ApplyPatch as a JSON function.', responses_unavailable: 'Responses endpoint unavailable; using the compatibility protocol.', replay_rejected: 'The provider rejected encrypted history; retried with visible conversation and tool results only.', upstream_effort: `Requested ${res.sentEffort}; the provider reported ${res.effectiveEffort}.`, unsupported_effort: 'The provider refused the effort setting; using its default.' };
+        this.io.notice?.(why[res.fallbackReason] || res.fallbackReason, 'warn');
+      }
+      this.lastFallback = res.fallbackReason;
+      if (kind === 'turn') this.lastTransport = { model: request.model.id, provider: request.model.provider, protocol: res.protocol, sent: res.sentEffort, effective: res.effectiveEffort, fallback: res.fallbackReason, reasoning: res.usage?.reasoning_tokens };
       const observed = cacheOverride ? { ...res, cache: { ...res.cache, ...cacheOverride } } : res;
       const recorded = this.recordUsage(observed, kind === 'summary' ? kind : 'turn');
       this.trace?.requestEnd(handle, {
         usage: res.usage,
         cache: observed.cache,
         model: res.model || request.model?.id || request.model,
-        stopReason: res.stopReason,
+        stopReason: res.stopReason, protocol: res.protocol, sentEffort: res.sentEffort, effectiveEffort: res.effectiveEffort,
+        fallbackReason: res.fallbackReason, incompleteReason: res.incompleteReason,
         context_tokens: contextTokens(res.usage),
         cacheMiss: recorded?.cacheMiss,
         cost: res.cost,
@@ -644,6 +672,8 @@ export class Agent {
   // Returns what clearOldToolResults did, or null.
   clearAfterIdle(now = Date.now(), { pause = false } = {}) {
     if (this.isSubagent || !this.config.clearAfterIdle || !this.lastActivityAt) return null;
+    // A cold cache is not a context limit. A stateless Responses turn needs the original tool history.
+    if (responsesRoute(this.model)) return null;
     const idle = now - this.lastActivityAt;
     if (idle <= IDLE_CLEARING.idleMs) return null;
     // Still warm after all (a TTL longer than the pause): clearing now would throw that cache away.
@@ -743,6 +773,14 @@ export class Agent {
       this.noteUserTurn(userContent);
     }
     this.clearAfterIdle();
+    // Meter estimated spend across the session, including workers. A between-step stop, not a billing cap.
+    const persistent = !this.isSubagent && this.config.effort === 'persistent';
+    this.turnBudget = persistent ? { deadline: Date.now() + 86_400_000, startUsd: this.config.meteredUsd || 0, limit: this.config.persistentBudgetUsd } : null;
+    if (persistent) {
+      const deadline = AbortSignal.timeout(86_400_000);
+      signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      this.io.notice?.(`Persistent task · deadline ${new Date(this.turnBudget.deadline).toISOString()} · stop before the next step at ~$${this.turnBudget.limit} estimated API spend (not a billing cap).`);
+    }
     let content = toBlocks(userContent);
     if (this.hooks?.has('UserPromptSubmit') && !this.isSubagent) {
       const prompt = content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -765,6 +803,7 @@ export class Agent {
     let stopHookRounds = 0;
     let continuations = 0;
     let silentEnds = 0;
+    let commentaryEnds = 0;
     let compactedForError = false;
     let finalText = '';
     for (;;) {
@@ -772,6 +811,7 @@ export class Agent {
       // or a resumed conversation is measured against a guess (deepseek-v4.1-flash was compacted at 160k of its 1M).
       await loadGatewayModels(this.config, signal);
       if (signal?.aborted) return tracedReturn(this.handleInterrupt(null));
+      this.checkTurnBudget();
       if (this.shouldAutoCompact()) {
         const outcome = await this.compactOnTheWay(signal);
         if (outcome?.interrupted) return tracedReturn(outcome);
@@ -803,9 +843,15 @@ export class Agent {
       this.io.assistantMessage?.(message, this);
 
       const toolUses = message.content.filter((b) => b.type === 'tool_use');
-      if (text) finalText = text;
-
+      if (text && stopReason !== 'commentary') finalText = text;
+      if (stopReason === 'incomplete') throw new Error(`Response incomplete (${res.incompleteReason || 'unknown reason'}). No pending tool calls were run.`);
+      if (stopReason === 'commentary') {
+        if (++commentaryEnds > 1) throw new Error('The model returned progress updates without a final answer or a tool call.');
+        this.pushMessage({ role: 'user', content: [{ type: 'text', text: '<system-reminder>That was a progress update. Continue the task or provide the final answer.</system-reminder>' }] });
+        continue;
+      }
       if (!toolUses.length) {
+        if (stopReason === 'max_tokens' && continuations >= 3) throw new Error('Response still incomplete after three output-limit continuations.');
         if (stopReason === 'max_tokens' && continuations < 3) {
           continuations++;
           this.io.notice?.('Response hit the output token limit; asking the model to continue…', 'warn');
@@ -847,6 +893,8 @@ export class Agent {
         return tracedReturn({ text: finalText, interrupted: false });
       }
 
+      commentaryEnds = 0;
+      this.checkTurnBudget();
       const outcome = await this.runTools(toolUses, signal);
       const resultContent = [...outcome.results];
       // (stopped: what the user queued is not folded into the interrupted step, where no reply would follow; it stays
@@ -876,8 +924,16 @@ export class Agent {
         rejected: Boolean(traceResult?.rejected),
         error: traceError,
       });
+      this.turnBudget = null;
       this.traceTurnId = previousTraceTurn;
     }
+  }
+
+  checkTurnBudget() {
+    const b = this.turnBudget;
+    if (!b) return;
+    if (Date.now() >= b.deadline) throw new Error('Persistent task deadline reached. Work is incomplete.');
+    if ((this.config.meteredUsd || 0) - b.startUsd >= b.limit) throw new Error(`Persistent task paused at the estimated $${b.limit} budget. Pending calls were not run.`);
   }
 
   shouldAutoCompact() {
@@ -933,7 +989,19 @@ export class Agent {
       }
       return text;
     };
-    const system = noteSystem(this.currentSystem());
+    const runSettings = (model) => {
+      this.checkTurnBudget();
+      let system = noteSystem(this.currentSystem());
+      const selected = this.effort || this.config.effort;
+      const mode = isAstra63(model.id) && responsesRoute(model) && !this.isSubagent;
+      const ultra = mode && selected === 'ultra';
+      if (ultra) system += '\n\nDelegation mode: for substantial work, identify independent workstreams and launch them concurrently with Task when this improves the result. Give each a specific goal, required context, verification criteria and non-overlapping files. Keep shared decisions and integration here. Verify results before reporting completion. Handle simple or tightly coupled work directly.';
+      if (mode && this.turnBudget) system += `\n\nPersistent mode. Continue through failed checks, try alternate approaches and verify the requested outcome. Finish when verified or genuinely blocked; do not spend time for its own sake. Respect all permission boundaries. Task deadline: ${new Date(this.turnBudget.deadline).toISOString()}.`;
+      return {
+        tools: this.toolSchemas(), system,
+        effort: this.isSubagent && (selected === 'ultra' || selected === 'persistent') ? 'xhigh' : this.effort,
+      };
+    };
     // The repair goes into the request only, done again (the same way) for every request: storing it in place of
     // the conversation merged and inserted messages, which moved the messages the checkpoints point at, so a
     // /rewind after a restart cut the conversation in the wrong place.
@@ -945,11 +1013,9 @@ export class Agent {
     }
     let request = {
       model: this.model,
-      system,
+      ...runSettings(this.model),
       messages: repaired.messages,
-      tools: this.toolSchemas(),
       cacheBucket: this.isSubagent ? 'other' : 'main',
-      ...(this.effort ? { effort: this.effort } : {}),
     };
     // While the request is paused for a rate limit, the user may choose another model to go on with (/model, see
     // wakePause): the main agent's turns only, which are what the user waits for.
@@ -970,8 +1036,8 @@ export class Agent {
         afterPause: () => {
           const model = this.model;
           const cleared = this.clearAfterIdle(Date.now(), { pause: true });
-          if (!cleared && model.id === request.model.id) return null;
-          request = { ...request, model, system: noteSystem(this.currentSystem()), messages: repairToolResults(normalizeMessages(this.messages)).messages };
+          if (!cleared && model.id === request.model.id && model.provider === request.model.provider) return null;
+          request = { ...request, model, ...runSettings(model), messages: repairToolResults(normalizeMessages(this.messages)).messages };
           return request;
         },
       });
@@ -1136,7 +1202,7 @@ export class Agent {
         result = { isError: true, content: `Error: ${err.message}` };
       }
       // Images from any tool (MCP servers, say) fit what the API takes before they join the conversation.
-      if (Array.isArray(result.content)) await fitImagesIn(result.content);
+      if (Array.isArray(result.content)) await fitImagesIn(result.content, { preserveOriginal: !!(isAstra63(this.model.id) && responsesRoute(this.model)) });
       handle.done?.(result);
       let content = typeof result.content === 'string' ? (result.content || '(no output)') : result.content;
       if (content === undefined || content === null || (Array.isArray(content) && !content.length)) content = '(no output)';
@@ -1171,7 +1237,7 @@ export class Agent {
   // A reply that the output limit cut off before the summary was closed is no summary either: it would end in
   // the middle of a sentence and the rest of the conversation would be gone.
   static summaryOf(res) {
-    if (res.stopReason === 'tool_use' || res.message.content.some((b) => b.type === 'tool_use')) return '';
+    if (['tool_use', 'commentary', 'incomplete', 'refusal'].includes(res.stopReason) || res.message.content.some((b) => b.type === 'tool_use')) return '';
     const text = res.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     if (res.stopReason === 'max_tokens' && !/<\/summary>/.test(text)) return '';
     const summary = /<summary>([\s\S]*?)(<\/summary>|$)/.exec(text)?.[1]?.trim() || text.replace(/<analysis>[\s\S]*?<\/analysis>/, '').trim();
@@ -1216,7 +1282,7 @@ export class Agent {
     const cacheMessages = !this.cacheExpired();
     const call = (request, options = {}) => {
       const useMessages = request.cacheMessages === undefined ? cacheMessages : request.cacheMessages;
-      return this.streamAgentRequest({ model: this.model, tools: this.toolSchemas(), messages, cacheBucket: 'other', cacheMessages: useMessages, ...(this.effort ? { effort: this.effort } : {}), ...request }, {
+      return this.streamAgentRequest({ model: this.model, tools: this.toolSchemas(), messages, cacheBucket: 'other', cacheMessages: useMessages, effort: (this.effort || this.config.effort) === 'persistent' ? 'high' : this.effort, ...request }, {
         signal,
         kind: 'summary',
         cacheBucket: 'other',

@@ -276,7 +276,7 @@ export class RuntimeTrace {
     }
   }
 
-  requestEnd(handle, { usage = {}, cache = null, model = '', stopReason = null, context_tokens = 0, error = null, cacheMiss = null, cost = null } = {}) {
+  requestEnd(handle, { usage = {}, cache = null, model = '', stopReason = null, context_tokens = 0, error = null, cacheMiss = null, cost = null, protocol, sentEffort, effectiveEffort, fallbackReason, incompleteReason } = {}) {
     if (!this.enabled || !handle) return null;
     const u = usage || {};
     const ok = !error;
@@ -295,6 +295,12 @@ export class RuntimeTrace {
       model: short(model, 160),
       ok,
       stop_reason: stopReason == null ? null : short(stopReason, 40),
+      protocol: protocol || null,
+      sent_effort: sentEffort || null,
+      effective_effort: effectiveEffort ? short(effectiveEffort, 32) : null,
+      fallback_reason: fallbackReason || null,
+      incomplete_reason: incompleteReason ? short(incompleteReason, 64) : null,
+      reasoning_tokens: u.reasoning_tokens == null ? null : positive(u.reasoning_tokens),
       error: errorShape(error),
       retry_count: handle.retries,
       rate_limit_waits: handle.rate_limit_waits,

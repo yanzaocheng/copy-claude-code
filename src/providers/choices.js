@@ -1,6 +1,7 @@
 // Model and reasoning-effort choice lists shared by the REPL commands, hosted sessions, and the web console.
 
 import { pickedModels } from '../config.js';
+import { isAstra63, responsesRoute } from './openai-responses.js';
 import { gatewayLogin, fetchGatewayModels, keptGatewayModels } from './gateway.js';
 import {
   GATEWAY_PROVIDER, connectedProviders, readConnections, saveConnection,
@@ -168,7 +169,7 @@ export async function effortChoices(cfg, { cached = false } = {}) {
   return {
     levels,
     options: [
-      ...levels.map((e) => ({ value: e, label: e, description: '' })),
+      ...levels.map((e) => ({ value: e, label: e, description: e === 'persistent' ? `${responsesRoute(model) === 'openai' ? 'OpenAI' : 'Codex (experimental)'} · 24h · ~$${cfg.persistentBudgetUsd} step budget per turn` : e === 'ultra' && isAstra63(id) && responsesRoute(model) ? 'xhigh + automatic delegation' : '' })),
       { value: 'auto', label: 'auto', description: fallback ? `model default: ${fallback}` : 'use API default' },
       { value: 'default', label: 'default', description: `configured: ${configured}` },
     ],

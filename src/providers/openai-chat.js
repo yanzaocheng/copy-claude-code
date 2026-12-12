@@ -92,8 +92,7 @@ function toolChoice(choice) {
   }
 }
 
-// The reasoning_effort for Claude's effort levels: OpenAI's go up to xhigh.
-const EFFORT_FOR_OPENAI = { max: 'xhigh', ultra: 'xhigh' };
+// Respect the fixed effort chosen for this provider/model. Ultra is an orchestration mode, not a Chat effort.
 
 // The Chat Completions request for an Anthropic Messages request. `quirks`: what this provider and model were found to
 // want ({maxCompletionTokens, noEffort, noStreamOptions}, see chatFetch).
@@ -142,7 +141,7 @@ export function buildChatRequest(anth, { quirks = {} } = {}) {
   if (typeof anth.temperature === 'number') payload.temperature = anth.temperature;
   if (Array.isArray(anth.stop_sequences) && anth.stop_sequences.length) payload.stop = anth.stop_sequences.slice(0, 4);
   const effort = anth.output_config?.effort;
-  if (effort && !quirks.noEffort) payload.reasoning_effort = EFFORT_FOR_OPENAI[effort] || effort;
+  if (effort && !quirks.noEffort) payload.reasoning_effort = effort === 'ultra' || (effort === 'max' && !/^gpt-/i.test(anth.model)) ? 'xhigh' : effort;
   const tools = convertTools(anth.tools);
   if (tools.length) {
     payload.tools = tools;
@@ -336,7 +335,7 @@ export function chatFetch({ baseURL, key, provider, quirks: known = {} }, fetchI
       if (res.ok) break;
       const message = await upstreamMessage(res);
       const learned = res.status === 400 && QUIRKS.find((q) => !quirks[q.key] && q.test(message));
-      if (!learned) return errorResponse(res.status, message, res.headers);
+      if (!learned || (learned.key === 'noEffort' && /^gpt-/i.test(anth.model) && anth.output_config?.effort)) return errorResponse(res.status, message, res.headers);
       quirksOf.set(quirkKey, { ...quirks, [learned.key]: true }); // asked again without what it refused
     }
     const conv = new ChatToAnthropic({ model: anth.model, toolNames, onEvent: () => {} });

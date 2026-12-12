@@ -14,6 +14,10 @@ const PRICES = [
     longContext: { threshold: 100_000, input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 },
   },
   {
+    id: 'gpt-6-3-astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite5m: 10, cacheWrite1h: 10,
+    longContext: { threshold: 272_000, input: 16, output: 60, cacheWrite5m: 20, cacheWrite1h: 20, cacheRead: 0.8 },
+  },
+  {
     id: 'gpt-6-astra', input: 10, output: 50, cacheRead: 1, cacheWrite5m: 12.5, cacheWrite1h: 12.5,
     longContext: { threshold: 272_000, input: 20, output: 75, cacheWrite5m: 25, cacheWrite1h: 25, cacheRead: 2 },
   },

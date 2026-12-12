@@ -79,6 +79,7 @@ export const BASIC_SETTINGS = {
   subagentPromptCacheTtl: { default: '5m', legacy: 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL', description: 'Sub-agent, compaction and side-query prompt cache: 5m or 1h' },
   // `userOnly`: read from ~/.claude-pro/settings.json only. It deletes the data of every project, so a project's
   // settings file (it comes with the repository) must not lower it.
+  persistentBudgetUsd: { default: 10, userOnly: true, description: 'Persistent only: pause before the next step at this estimated spend per user turn, in USD. Not a hard billing limit.' },
   cleanupPeriodDays: { default: 30, userOnly: true, description: 'Days a conversation is kept after it was last used (then deleted with its traces, as in Claude Code; at least 1)' },
 };
 
@@ -102,6 +103,11 @@ export const KNOWN_KEYS = {
 const ENV_ONLY_KEYS = ['CLAUDE_PRO_GATEWAY_URL', 'CLAUDE_PRO_ONLINE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'MAX_THINKING_TOKENS', 'API_TIMEOUT_MS', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_PRO_RIPGREP_PATH', 'DISABLE_PROMPT_CACHING', 'CLAUDE_PRO_MAX_RETRIES', 'CLAUDE_PRO_RATE_LIMIT_MAX_WAIT_MS', 'CLAUDE_PRO_DISABLE_TOPIC_TITLE', 'CLAUDE_PRO_DISABLE_AUTO_MEMORY', 'CLAUDE_PRO_TRACE', 'CLAUDE_PRO_BROWSER'];
 
 function basicValue(key, value) {
+  if (key === 'persistentBudgetUsd') {
+    const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+    if (Number.isFinite(n) && n > 0) return n;
+    throw new Error('persistentBudgetUsd must be a positive number in USD.');
+  }
   if (key === 'cleanupPeriodDays') {
     const days = typeof value === 'number' ? value : /^\s*\d+\s*$/.test(String(value)) ? Number(value) : NaN;
     if (Number.isInteger(days) && days >= 1) return days;
@@ -310,7 +316,11 @@ export function loadConfig({ cwd = process.cwd(), flags = {} } = {}) {
   set(fromProcess, 'process environment');
 
   for (const key of ['model', 'effort']) {
-    if (flags[key]) { settings[key] = basicValue(key, flags[key]); sources[key] = `--${key} flag`; }
+    if (flags[key]) {
+      // Long-running mode must be chosen explicitly for a session, not enabled by project settings.
+      settings[key] = key === 'effort' && flags[key] === 'persistent' ? 'persistent' : basicValue(key, flags[key]);
+      sources[key] = `--${key} flag`;
+    }
   }
 
   return new Config(env, sources, settings, cwd);
@@ -502,6 +512,7 @@ export class Config {
   }
   promptCachingDisabled() { return isOn(this.env.DISABLE_PROMPT_CACHING); }
   get apiTimeout() { return int(this.env.API_TIMEOUT_MS, 600_000); }
+  get persistentBudgetUsd() { return this.setting('persistentBudgetUsd'); }
   get maxRetries() { return int(this.env.CLAUDE_PRO_MAX_RETRIES, 6); }
   get rateLimitMaxWait() { return Math.max(0, int(this.env.CLAUDE_PRO_RATE_LIMIT_MAX_WAIT_MS, 6 * 3_600_000)); }
   // A rate limit that does not say when it resets is tried again at most this far apart.
@@ -614,6 +625,6 @@ export function rememberChoice(patch) {
 export function applyRememberedChoices(config, flags = {}) {
   const remembered = rememberedChoices();
   if (!flags.model && typeof remembered.model === 'string' && remembered.model.trim()) config.modelOverride = remembered.model.trim();
-  if (!flags.effort && typeof remembered.effort === 'string' && remembered.effort.trim()) config.effortOverride = remembered.effort.trim().toLowerCase();
+  if (!flags.effort && typeof remembered.effort === 'string' && remembered.effort.trim() && remembered.effort.trim().toLowerCase() !== 'persistent') config.effortOverride = remembered.effort.trim().toLowerCase();
   return remembered;
 }
