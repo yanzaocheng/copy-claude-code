@@ -6,9 +6,11 @@
 // (ensureWebServer). Its address and secret are in CONFIG_DIR/web.json (readable by the user alone); /web opens the
 // page with the secret once, and the page keeps it as a cookie. It answers only on 127.0.0.1, only requests that name
 // it as their host (no DNS rebinding), and changes only from its own page (Origin). It also runs the 后台会话, the
-// sessions started from the page, in its own process (see host.js). It exits 30 minutes after the last page went
-// away when it runs no session, and gives way to a newer one (another version, or its code changed in a source
-// checkout) once its sessions are idle, handing them over.
+// sessions started from the page, in its own process (see host.js). How long it lives depends on how it was started
+// (its mode): `claude-pro web` in a terminal, as long as that terminal holds it (Ctrl+C, closing the window end it);
+// `claude-pro web -d`, until `claude-pro web stop`; started by a session's /web, a shortcut or autostart before -d,
+// until 30 minutes after the last page went away when it runs no session. It gives way to a newer one (another
+// version, or its code changed in a source checkout) once its sessions are idle, handing them over.
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, VERSION } from '../config.js';
 import { writeJson } from '../utils/jsonfile.js';
 import { machineName } from '../remote/peers.js';
-import { autostartStatus, setAutostart } from './autostart.js';
+import { autostartStatus, setAutostart, renewAutostart } from './autostart.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 7878;
@@ -32,6 +34,9 @@ const REPO = (() => {
   } catch { return null; }
 })();
 const IDLE_MS = 30 * 60_000;
+// a console in the foreground ends this long after its terminal let go (a restart on new code reattaches before)
+const DETACH_MS = Number(process.env.CLAUDE_PRO_WEB_DETACH_MS) || 15_000;
+const MODES = ['foreground', 'background', 'auto'];
 const BODY_LIMIT = 48 * 1024 * 1024; // (a message with six pictures of 5 MB, in base64)
 const COOKIE = 'cpweb';
 export const stateFile = () => path.join(CONFIG_DIR, 'web.json');
@@ -142,6 +147,29 @@ async function serve() {
   let port = PORT;
   let lastActivity = Date.now();
   let streams = 0;
+  // How long it lives (see the top of this file). In the environment: the server a restart starts inherits it.
+  let mode = MODES.includes(process.env.CLAUDE_PRO_WEB_MODE) ? process.env.CLAUDE_PRO_WEB_MODE : 'auto';
+  const terminals = new Set(); // the /api/attach streams of the terminal running it in the foreground
+  let detachTimer = null;
+  const armDetach = (ms) => {
+    clearTimeout(detachTimer);
+    detachTimer = setTimeout(() => { if (mode === 'foreground' && !terminals.size) quit(); }, ms);
+  };
+  const setMode = (m) => {
+    mode = m;
+    process.env.CLAUDE_PRO_WEB_MODE = m;
+    if (m !== 'foreground') clearTimeout(detachTimer);
+    for (const res of terminals) res.write(`data: ${JSON.stringify({ mode, pid: process.pid })}\n\n`);
+  };
+  let quitting = false;
+  // what the sessions have not written yet goes first; they come back at the next start (the list stays)
+  const quit = async () => {
+    if (quitting) return;
+    quitting = true;
+    try { tunnel?.close(); } catch { /* gone */ }
+    await Promise.race([host?.flush(), sleep(3000)]).catch(() => {});
+    process.exit(0);
+  };
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const origins = () => new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
 
@@ -317,7 +345,39 @@ async function serve() {
         return send(res, 200, { code: c });
       }
       // (`hosted` counts the sessions being taken up too: a console starting with new code must not take it for idle)
-      if (url.pathname === '/api/ping') return send(res, 200, { ok: true, version: VERSION, code, pid: process.pid, machine: machineName(), repo: REPO, remote, hosted: host ? host.size + host.launching + (host.recovering ? 1 : 0) : 0, pending: host?.pendingUpdate() || null });
+      if (url.pathname === '/api/ping') return send(res, 200, { ok: true, version: VERSION, code, pid: process.pid, machine: machineName(), repo: REPO, remote, mode, attached: terminals.size, hosted: host ? host.size + host.launching + (host.recovering ? 1 : 0) : 0, pending: host?.pendingUpdate() || null });
+      // `claude-pro web` in the foreground holds this open: when its terminal lets go, the console ends with it
+      if (url.pathname === '/api/attach' && req.method === 'GET') {
+        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        terminals.add(res);
+        clearTimeout(detachTimer);
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+        res.write(`data: ${JSON.stringify({ mode, pid: process.pid })}\n\n`);
+        const beat = setInterval(() => res.write(': ping\n\n'), 20_000);
+        res.once('close', () => {
+          clearInterval(beat);
+          terminals.delete(res);
+          lastActivity = Date.now();
+          if (mode === 'foreground' && !terminals.size) armDetach(DETACH_MS);
+        });
+        return;
+      }
+      // `claude-pro web -d` while it runs: it stays in the background from now on
+      if (url.pathname === '/api/mode' && req.method === 'POST') {
+        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        const body = (await readBody(req, { limit: 1024 })) || {};
+        if (body.mode !== 'background') return send(res, 400, { error: 'unknown mode' });
+        setMode('background');
+        return send(res, 200, { mode });
+      }
+      // `claude-pro web stop`, Ctrl+C in its terminal
+      if (url.pathname === '/api/quit' && req.method === 'POST') {
+        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        const busy = host ? [...host.sessions].filter((a) => a.isTurnRunning?.()).length : 0;
+        send(res, 200, { ok: true, busy });
+        setTimeout(quit, 50);
+        return;
+      }
       // a newer console was started (ensureWebServer): this one gives way once its sessions are idle
       if (url.pathname === '/api/handover' && req.method === 'POST') { host?.requestHandover(); return send(res, 200, { ok: true }); }
       // 远程访问's own settings: on or off, the password, the devices logged in, the recent logins
@@ -474,12 +534,16 @@ async function serve() {
   useHost(host);
   host.watch();
   host.recover().catch((e) => host.log(e, 'recover'));
+  // the terminal that started it in the foreground attaches within a moment (after a restart too)
+  if (mode === 'foreground') armDetach(60_000);
+  // an autostart entry of an older version: started in the background (-d) from the next log-in
+  renewAutostart().catch(() => {});
 
   // (web.json stays: the next server takes its secret over, so that the page's cookie still works; the list of
   // sessions stays too: the next server brings them back)
-  const quit = () => process.exit(0);
-  // with 远程访问 on, or a session running, it stays (a phone may come any time)
-  setInterval(() => { if (!streams && !tunnel && !host.size && Date.now() - lastActivity > IDLE_MS) quit(); }, 60_000).unref();
+  // with 远程访问 on, or a session running, it stays (a phone may come any time); in the background or the
+  // foreground, until it is stopped
+  setInterval(() => { if (mode === 'auto' && !streams && !tunnel && !host.size && Date.now() - lastActivity > IDLE_MS) quit(); }, 60_000).unref();
   process.on('SIGTERM', quit);
   process.on('SIGINT', quit);
 }
@@ -517,9 +581,9 @@ async function ping(state) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The running console, started (or restarted, when it is older code) if need be. Resolves with {url, port, started}:
-// `url` opens the page logged in.
-export async function ensureWebServer() {
+// The running console, started (or restarted, when it is older code) if need be, in `mode` when it is started here.
+// Resolves with {url, port, started, mode, state}: `url` opens the page logged in.
+export async function ensureWebServer({ mode = 'auto' } = {}) {
   let state = readState();
   let alive = state ? await ping(state) : null;
   if (alive && alive.code !== codeStamp()) {
@@ -547,7 +611,7 @@ export async function ensureWebServer() {
       if (!alive) { try { fs.rmSync(lock, { force: true }); } catch { /* not there */ } mine = take(); }
     }
     if (!alive) {
-      try { alive = await startConsole(); started = true; } finally { if (mine) try { fs.rmSync(lock, { force: true }); } catch { /* gone */ } }
+      try { alive = await startConsole(mode); started = true; } finally { if (mine) try { fs.rmSync(lock, { force: true }); } catch { /* gone */ } }
       state = readState();
     }
   }
@@ -556,12 +620,12 @@ export async function ensureWebServer() {
     const res = await fetch(`http://127.0.0.1:${state.port}/api/link`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${state.token}` }, signal: AbortSignal.timeout(1500) });
     if (res.ok) code = (await res.json()).code;
   } catch { /* an older console: the secret in the link */ }
-  return { url: `http://127.0.0.1:${state.port}/?${code ? `c=${code}` : `t=${state.token}`}`, port: state.port, started };
+  return { url: `http://127.0.0.1:${state.port}/?${code ? `c=${code}` : `t=${state.token}`}`, port: state.port, started, mode: alive?.mode || null, state };
 }
 
 // A console of this code, started: resolves with its ping once it answers.
-async function startConsole() {
-  const env = { ...process.env, FORCE_COLOR: '1' }; // the tool headers it renders keep their colours for the page
+async function startConsole(mode = 'auto') {
+  const env = { ...process.env, FORCE_COLOR: '1', CLAUDE_PRO_WEB_MODE: mode }; // (FORCE_COLOR: the tool headers it renders keep their colours for the page)
   delete env.NO_COLOR;
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--serve'], { detached: true, stdio: 'ignore', windowsHide: true, env });
   child.on('error', () => {});
@@ -602,13 +666,128 @@ export async function openBrowser(url, { app = false } = {}) {
   } catch { return false; }
 }
 
-// `claude-pro web [--no-open | --app]` (--app: in a window of its own; the desktop shortcut of the install scripts)
-export async function webCommand(argv = []) {
+const bearer = (state) => ({ authorization: `Bearer ${state.token}` });
+
+// The console asked to end (falls back to ending its process: a console of an older version has no /api/quit), then
+// waited for. Returns how many sessions were in the middle of a task.
+async function quitConsole(state, alive) {
+  let busy = 0;
   try {
-    const { url, port, started } = await ensureWebServer();
+    const res = await fetch(`http://127.0.0.1:${state.port}/api/quit`, { method: 'POST', redirect: 'error', headers: bearer(state), signal: AbortSignal.timeout(3000) });
+    if (res.ok) busy = Number((await res.json()).busy) || 0;
+    else try { process.kill(alive.pid); } catch { /* gone */ }
+  } catch { try { process.kill(alive.pid); } catch { /* gone */ } }
+  for (const until = Date.now() + 10_000; Date.now() < until && (await consoleIsOurs(state));) await sleep(200);
+  return busy;
+}
+
+// `claude-pro web stop`
+async function stopConsole(out) {
+  const state = readState();
+  const alive = state ? await ping(state) : null;
+  if (!alive) { out('The web console is not running.'); return 0; }
+  const busy = await quitConsole(state, alive);
+  out(`Stopped the web console.${busy ? ` ${busy} running task${busy > 1 ? 's were' : ' was'} interrupted; the sessions come back when it starts again.` : ''}`);
+  return 0;
+}
+
+// `claude-pro web` in the foreground: this process holds the console (/api/attach) until Ctrl+C, which stops it, or
+// until the console ends or is moved to the background (`claude-pro web -d`). A restart on new code is followed; a
+// terminal that is closed lets go of the console, which then ends by itself (see DETACH_MS).
+async function stayAttached(out) {
+  let stopping = false;
+  let ctrl = null;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    ctrl?.abort();
+    out('Stopping the web console…');
+    const state = readState();
+    const alive = state ? await ping(state) : null;
+    if (alive?.mode === 'foreground') {
+      const busy = await quitConsole(state, alive);
+      out(`Stopped.${busy ? ` ${busy} running task${busy > 1 ? 's were' : ' was'} interrupted; the sessions come back when it starts again.` : ''}`);
+    }
+    process.exit(0);
+  };
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, stop);
+  let pid = null;
+  for (;;) {
+    let mode = 'foreground';
+    const state = readState();
+    if (state && (await ping(state))) {
+      ctrl = new AbortController();
+      try {
+        const res = await fetch(`http://127.0.0.1:${state.port}/api/attach`, { redirect: 'error', headers: bearer(state), signal: ctrl.signal });
+        if (res.ok && res.body) {
+          const decoder = new TextDecoder();
+          let text = '';
+          for await (const chunk of res.body) {
+            text += decoder.decode(chunk, { stream: true });
+            let end;
+            while ((end = text.indexOf('\n\n')) >= 0) {
+              const event = text.slice(0, end);
+              text = text.slice(end + 2);
+              const data = /^data: (.*)$/m.exec(event)?.[1];
+              if (!data) continue;
+              let info = {};
+              try { info = JSON.parse(data); } catch { /* not ours */ }
+              if (pid && info.pid && info.pid !== pid) out('The web console restarted with new code; still running here.');
+              pid = info.pid || pid;
+              mode = info.mode || mode;
+              if (mode !== 'foreground') ctrl.abort();
+            }
+          }
+        }
+      } catch { /* it ended, restarts, or went to the background */ }
+    }
+    if (stopping) return new Promise(() => {}); // stop() ends the process
+    if (mode !== 'foreground') { out('The web console runs in the background now (claude-pro web stop ends it).'); return 0; }
+    // gone: a restart on new code answers again within seconds
+    let back = null;
+    for (const until = Date.now() + 30_000; !back && Date.now() < until && !stopping;) {
+      await sleep(500);
+      const next = readState();
+      back = next ? await ping(next) : null;
+    }
+    if (stopping) return new Promise(() => {});
+    if (!back) { out('The web console has stopped.'); return 0; }
+    if (back.mode !== 'foreground') { out('The web console runs in the background now (claude-pro web stop ends it).'); return 0; }
+  }
+}
+
+// claude-pro web [-d] [--no-open | --app] | claude-pro web stop
+//   (none)  in the foreground: this terminal holds it, Ctrl+C stops it
+//   -d      in the background, until `claude-pro web stop` (autostart uses it)
+//   --app   in a window of its own (the desktop shortcut of the install scripts): started as /web does, not held
+// Without a terminal (a script, a shortcut, an older autostart entry) nothing holds it either: started as /web does.
+export async function webCommand(argv = [], { interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY), out = (s) => process.stdout.write(`${s}\n`) } = {}) {
+  if (argv[0] === 'stop') return stopConsole(out);
+  const detach = argv.includes('-d') || argv.includes('--detach');
+  const app = argv.includes('--app');
+  const foreground = !detach && !app && interactive;
+  try {
+    const { url, port, started, mode, state } = await ensureWebServer({ mode: detach ? 'background' : foreground ? 'foreground' : 'auto' });
+    let now = mode;
+    if (detach && mode !== 'background') {
+      const res = await fetch(`http://127.0.0.1:${port}/api/mode`, { method: 'POST', redirect: 'error', headers: { ...bearer(state), 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'background' }), signal: AbortSignal.timeout(3000) }).catch(() => null);
+      if (res?.ok) now = 'background';
+    }
     const open = !argv.includes('--no-open');
-    if (open) await openBrowser(url, { app: argv.includes('--app') });
-    process.stdout.write(`claude-pro web console ${started ? 'started' : 'is running'} at http://127.0.0.1:${port}\n${open ? 'Opened it in your browser. ' : ''}Log-in link (keep it to yourself): ${url}\n`);
+    if (open) await openBrowser(url, { app });
+    const address = `http://127.0.0.1:${port}`;
+    const link = `${open ? 'Opened it in your browser. ' : ''}Log-in link (keep it to yourself): ${url}`;
+    if (foreground && started) {
+      out(`claude-pro web console started in the foreground at ${address}`);
+      out(link);
+      out('Press Ctrl+C to stop it. To run it in the background instead: claude-pro web -d');
+      return await stayAttached(out);
+    }
+    if (foreground) out(`claude-pro web console is already running${now === 'foreground' ? ' (held by another terminal)' : ' in the background'} at ${address}`);
+    else if (now === 'background') out(`claude-pro web console ${started ? 'started' : 'is running'} in the background at ${address}`);
+    else out(`claude-pro web console ${started ? 'started' : 'is running'} at ${address}`);
+    out(link);
+    if (foreground || now === 'background') out('Stop it with: claude-pro web stop');
     return 0;
   } catch (e) {
     process.stderr.write(`Could not start the web console: ${e.message}\n`);

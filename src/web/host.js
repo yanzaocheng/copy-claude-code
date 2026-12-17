@@ -64,6 +64,8 @@ export class SessionHost {
   }
 
   get size() { return this.sessions.size; }
+  // what the sessions have not written yet (the console is stopping): their conversations and traces
+  flush() { return Promise.allSettled([...this.sessions].flatMap((s) => [s.runtime?.trace?.flush(), s.store?.flush()])); }
 
   // ---------------------------------------------------------------- the holder of its sessions (see session/kernel.js)
 

@@ -1,5 +1,5 @@
-// 开机自动启动: the web console started at log-in (`claude-pro web --no-open`), so that 远程访问 answers from the
-// moment the computer is on. Per system, all of it for this user alone:
+// 开机自动启动: the web console started at log-in, in the background (`claude-pro web -d --no-open`), so that
+// 远程访问 answers from the moment the computer is on. Per system, all of it for this user alone:
 //   Windows  a shortcut in the Startup folder, its window minimized (the command ends at once; the console goes on)
 //   macOS    a LaunchAgent (~/Library/LaunchAgents), run at load
 //   Linux    an XDG autostart entry (~/.config/autostart): a desktop session's log-in; a server has none
@@ -13,7 +13,7 @@ import { INSTALL_DIR } from '../config.js';
 const NAME = 'claude-pro 控制台';
 const LABEL = 'fun.7bit.claude-pro.web';
 const ENTRY = path.join(INSTALL_DIR, 'bin', 'claude-pro.js');
-const ARGS = ['web', '--no-open'];
+const ARGS = ['web', '-d', '--no-open'];
 
 function where() {
   const home = os.homedir();
@@ -63,6 +63,21 @@ function windowsShortcut(file) {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
       { env, windowsHide: true, timeout: 30_000 }, (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().split('\n')[0])) : resolve()));
   });
+}
+
+// An entry written by an older version (`web --no-open`, before -d) for this install: written again, so that the
+// console it starts stays in the background instead of being held by the window it was started in. An entry of
+// another install (another checkout, another Node) is left as it is: that one renews its own.
+export async function renewAutostart() {
+  const st = autostartStatus();
+  if (!st.supported || !st.enabled) return false;
+  const buf = fs.readFileSync(st.file);
+  const has = (s) => buf.includes(Buffer.from(s, st.kind === 'windows' ? 'utf16le' : 'utf8'));
+  // (a .lnk keeps its paths and arguments as UTF-16; the plist and the .desktop entry are text, as setAutostart writes)
+  const args = st.kind === 'windows' ? ARGS.join(' ') : st.kind === 'macos' ? ARGS.map((a) => `<string>${xml(a)}</string>`).join('') : ARGS.map(desktopQuote).join(' ');
+  if (!has(ENTRY) || has(args)) return false;
+  await setAutostart(true);
+  return true;
 }
 
 export async function setAutostart(enabled) {

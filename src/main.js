@@ -34,7 +34,10 @@ are accepted and ignored, and so are --plan (there is no plan mode: ask for a pl
 (the gateway's remote control page is gone: claude-pro web is the console).
 
 Commands:
-  claude-pro web [--no-open]              Open the web console (settings, providers, every conversation, live sessions)
+  claude-pro web [--no-open]              Run the web console in the foreground (settings, providers, every conversation,
+                                          live sessions); Ctrl+C or closing the terminal stops it
+  claude-pro web -d [--no-open]           Run the web console in the background, until claude-pro web stop
+  claude-pro web stop                     Stop the web console
   claude-pro config list [--advanced]     Show ordinary settings (add --advanced for optional controls)
   claude-pro config set <KEY> <VALUE> [--project|--local]   Save a setting (default: ~/.claude-pro/settings.json)
   claude-pro config unset <KEY> [--project|--local]
