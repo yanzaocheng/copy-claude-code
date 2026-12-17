@@ -2,6 +2,7 @@
 // overlapping goals in a session must not be charged by subtraction from a session total.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { Verification } from './verification.js';
 
 const execution = new AsyncLocalStorage();
 const DAY = 86_400_000;
@@ -13,7 +14,7 @@ export class TaskLimit extends Error {
 }
 
 export class TaskRun {
-  constructor({ id = randomUUID(), deadline = 0, limit = 0, spent = 0, sessionId = null } = {}) {
+  constructor({ id = randomUUID(), deadline = 0, limit = 0, spent = 0, sessionId = null, verification } = {}) {
     this.id = id;
     this.sessionId = sessionId;
     this.deadline = deadline;
@@ -21,6 +22,7 @@ export class TaskRun {
     this.spent = spent;
     this.reserved = 0;
     this.phase = 'created';
+    this.verification = new Verification(verification);
     this.controller = new AbortController();
     if (deadline && deadline > Date.now()) {
       this.signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(Math.max(0, Math.min(DAY, deadline - Date.now())))]);
@@ -34,7 +36,8 @@ export class TaskRun {
 
   snapshot() {
     const { id, deadline, limit, spent, sessionId } = this;
-    return { id, deadline, limit, spent, sessionId };
+    const verification = this.verification.snapshot();
+    return { id, deadline, limit, spent, sessionId, ...(verification && { verification }) };
   }
 
   cancel() { this.controller.abort(); }
