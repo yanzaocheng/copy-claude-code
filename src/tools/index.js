@@ -10,6 +10,7 @@ import { TodoWriteTool, AskUserQuestionTool } from './interaction.js';
 import { makeTaskTool, TaskOutputTool, TaskStopTool } from './task.js';
 import { NotebookEditTool } from './notebook.js';
 import { makeSkillTool } from './skill.js';
+import { VerifyTool } from './verify.js';
 import { RestartTool } from './restart.js';
 import { makeEffortTool } from './effort.js';
 import { ListPeersTool, MessagePeerTool } from './peers.js';
@@ -38,6 +39,7 @@ export function buildTools(config, { agents, skills, mcpTools = [], restart = fa
     WebSearchTool,
     ...(browserToolEnabled(config) ? [makeBrowserTool()] : []),
     TodoWriteTool,
+    VerifyTool,
     BashOutputTool,
     KillShellTool,
     AskUserQuestionTool,
@@ -49,7 +51,7 @@ export function buildTools(config, { agents, skills, mcpTools = [], restart = fa
 }
 
 // Effort: a sub-agent shares the main agent's settings, so it must not change them.
-const NEVER_FOR_SUBAGENTS = new Set(['TaskOutput', 'TaskStop', 'TodoWrite', 'AskUserQuestion', 'Restart', 'Effort', 'ListPeers', 'MessagePeer']);
+const NEVER_FOR_SUBAGENTS = new Set(['TaskOutput', 'TaskStop', 'TodoWrite', 'Verify', 'AskUserQuestion', 'Restart', 'Effort', 'ListPeers', 'MessagePeer']);
 
 // Tools for a sub-agent. `allowTask`: it is below the nesting limit, so it may start sub-agents of its own.
 export function toolsForSubagent(allTools, def, { allowTask = false } = {}) {

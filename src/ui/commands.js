@@ -667,6 +667,7 @@ export function buildCommands(app) {
         row('Protocol', modelRoute(cfg, cfg.model)?.protocol || 'not connected'),
         row('Effort', cfg.effort === 'persistent' ? `persistent (${caps.persistentMode || 'unsupported'})` : cfg.effort || 'auto'),
         row('Delegation', cfg.delegation),
+        row('Outcome checks', (app.runtime.agent.task || app.runtime.agent.lastTask)?.verification?.status || 'inactive'),
         row('Tool search', `${cfg.toolSearch} · ${caps.hostedSearch ? 'hosted' : 'local'}`),
         row('Fast', caps.fast ? cfg.effort === 'persistent' ? 'inactive during persistent' : cfg.serviceTier : 'unavailable on this route'),
         ...(same && (last.sentTier || last.effectiveTier) ? [row('Last tier', `sent ${last.sentTier || 'auto'} · reported ${last.effectiveTier || 'unknown'}`)] : []),

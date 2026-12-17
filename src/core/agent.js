@@ -803,6 +803,8 @@ export class Agent {
       await this.beforeTurn?.();
       this.endEffortBoost();
       this.noteUserTurn(userContent);
+      const guidance = this.task.verification?.begin(userContent);
+      if (guidance) this.addReminder(guidance);
       if (this.task.deadline) this.io.notice?.(`Persistent task · deadline ${new Date(this.task.deadline).toISOString()} · ~$${this.task.spent.toFixed(2)} of $${this.task.limit} (estimated, not a billing cap).`);
     }
     this.clearAfterIdle();
@@ -932,6 +934,8 @@ export class Agent {
       await fitImagesIn(queued);
       resultContent.push(...queued);
       if (!this.isSubagent) resultContent.push(...this.drainNotifications());
+      const check = !this.isSubagent && !outcome.interrupted && this.task.verification?.takeReminder();
+      if (check) resultContent.push({ type: 'text', text: `<system-reminder>${check}</system-reminder>` });
       const todoNote = outcome.interrupted ? null : this.todoRecall(toolUses);
       if (todoNote) resultContent.push({ type: 'text', text: todoNote });
       if (outcome.interrupted) {
@@ -950,6 +954,12 @@ export class Agent {
       const waiting = !this.isSubagent && (this.tasks?.running().some((t) => t.owner === this.task) || this.notifications.some((n) => n.owner === this.task));
       const phase = traceError instanceof TaskLimit ? 'paused' : traceError ? 'failed' : traceResult?.interrupted || traceResult?.rejected ? 'cancelled' : waiting ? 'waiting_agent' : 'completed';
       this.transition(phase);
+      if (!this.isSubagent && phase === 'completed') {
+        const v = this.task.verification;
+        const notice = v?.finalNotice();
+        if (notice) this.io.notice?.(notice, ['passed', 'observed'].includes(v.status) ? 'info' : 'warn');
+        if (v && v.status !== 'inactive') this.trace?.append?.('outcome', { task_id: this.task.id, turn_id: traceTurnId, status: v.status, checks: v.checks.length });
+      }
       if (!this.isSubagent && (phase === 'paused' || phase === 'cancelled')) this.task.cancel();
       this.trace?.turnEnd({
         turnId: traceTurnId,
@@ -1250,6 +1260,7 @@ export class Agent {
         }
         result = { isError: true, content: `Error: ${err.message}` };
       }
+      if (!this.isSubagent) this.task?.verification?.observe(tu, result);
       // Images from any tool (MCP servers, say) fit what the API takes before they join the conversation.
       if (Array.isArray(result.content)) await fitImagesIn(result.content, { preserveOriginal: modelCapabilities(this.model, this.config).originalImages });
       handle.done?.(result);

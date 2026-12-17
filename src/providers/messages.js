@@ -1,7 +1,7 @@
-// Messages and the Chat Completions compatibility adapter share the SDK's streaming events.
+// Anthropic Messages only. Other protocols use their own request builders and stream readers.
 import { cacheControl, cachePlanOf, fingerprint } from '../core/cache.js';
-import { GATEWAY_PROVIDER, providerInfo } from './providers.js';
-import { chatFetch, CHAT_SIGNATURE_PREFIX } from './openai-chat.js';
+import { GATEWAY_PROVIDER } from './providers.js';
+import { CHAT_SIGNATURE_PREFIX } from './openai-chat.js';
 import { endpointFor, providerOf, modelKey, requestSettings, refuseEffort } from './model-routing.js';
 import { wellFormed } from '../utils/text.js';
 
@@ -9,14 +9,14 @@ import { wellFormed } from '../utils/text.js';
 let Anthropic = null;
 const SIGNATURE_PREFIX = 'cgw1:';
 
-// One client per endpoint and key, kept while they stay the same. A Chat Completions provider gets a fetch that
-// translates (see openai-chat.js); the SDK above it does not know.
+// One client per Messages endpoint and key, kept while they stay the same.
 const clients = new Map();
 export async function getClient(config, model = config.model) {
   return clientFor(config, endpointFor(config, model));
 }
 
 async function clientFor(config, ep) {
+  if (ep.protocol !== 'anthropic') throw new Error('A Messages client requires an Anthropic Messages endpoint.');
   Anthropic ??= (await import('@anthropic-ai/sdk')).default;
   const key = `${ep.provider}|${ep.protocol}|${ep.baseURL}|${ep.bearer}|${ep.key}|${config.apiTimeout}`;
   const kept = clients.get(ep.provider);
@@ -25,7 +25,6 @@ async function clientFor(config, ep) {
   const client = new Anthropic({
     baseURL: ep.baseURL,
     ...(ep.bearer ? { authToken: ep.key, apiKey: null } : { apiKey: ep.key, authToken: null }),
-    ...(ep.protocol === 'openai' ? { fetch: chatFetch(ep) } : {}),
     timeout: config.apiTimeout,
     maxRetries: 0,
   });
@@ -116,13 +115,12 @@ const isThinking = (b) => b?.type === 'thinking' || b?.type === 'redacted_thinki
 const isPrompt = (m) => m.role === 'user' && !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result'));
 const withoutOrigin = (b) => { const { origin, ...rest } = b; return rest; };
 function withoutForeignThinking(messages, provider, toCodex, native) {
-  const chat = provider !== GATEWAY_PROVIDER && providerInfo(provider)?.protocol === 'openai';
   const foreign = (b) => isThinking(b) && ((b.origin || GATEWAY_PROVIDER) !== provider ||
-    (!toCodex && isCodexThinking(b)) || (!chat && b.signature?.startsWith(CHAT_SIGNATURE_PREFIX)));
+    (!toCodex && isCodexThinking(b)) || b.signature?.startsWith(CHAT_SIGNATURE_PREFIX));
   const prompt = messages.findLastIndex(isPrompt);
   let inTurn = false;
   const out = messages.flatMap((m, i) => {
-    // Replay envelopes are local metadata, never fields in a Messages or Chat Completions request.
+    // Replay envelopes are local metadata, never fields in a Messages request.
     if (m.responses && !native) {
       if (m.role === 'assistant' && !m.content?.length) return [];
       m = { role: m.role, content: m.content };

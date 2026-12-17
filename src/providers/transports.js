@@ -4,6 +4,7 @@ import { GATEWAY_PROVIDER } from './providers.js';
 import { loadGatewayModels } from './gateway.js';
 import { resolveRoute, modelCapabilities, providerOf, parseMaxTokensLimit, learnOutputLimit, refuseResponses } from './model-routing.js';
 import { messagesTransport } from './messages.js';
+import { chatTransport } from './openai-chat.js';
 import { responsesTransport } from './openai-responses.js';
 import { fitImagesIn } from '../utils/images.js';
 import { rejectLegacyMedia } from './media.js';
@@ -43,7 +44,8 @@ export async function createTransport(config, request, signal) {
     const messages = ownImages(request.messages, native && capabilities.originalImages);
     if (native) return responsesTransport(config, { ...request, messages }, route, capabilities);
     rejectLegacyMedia(messages);
-    return messagesTransport(config, { ...request, messages }, route);
+    const create = route.ep.protocol === 'openai' ? chatTransport : messagesTransport;
+    return create(config, { ...request, messages }, route);
   };
   let adapter = prepare(route.native);
   let fitOriginals = !capabilities.originalImages;

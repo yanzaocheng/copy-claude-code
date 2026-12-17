@@ -157,6 +157,9 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
       type: 'result',
       is_error: false,
       result: result.text,
+      ...(a.lastTask?.verification?.status && a.lastTask.verification.status !== 'inactive' ? {
+        verification: { status: a.lastTask.verification.status, checks: a.lastTask.verification.checks.map(({ name, status }) => ({ name, status })) },
+      } : {}),
       session_id: store.id,
       duration_ms: Date.now() - started,
       num_turns: a.usage.requests,
