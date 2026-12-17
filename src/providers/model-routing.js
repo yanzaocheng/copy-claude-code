@@ -63,17 +63,29 @@ export function modelRoute(config, model) {
   } catch { return null; }
 }
 
+const officialBase = (url) => url === 'https://api.openai.com/v1';
+function officialConnection(model) {
+  try { return officialBase(providerEndpoint(providerOf(model)).baseURL); } catch { return false; }
+}
+
 // With a config use the same connected route as streamMessage, not merely the spelling of the model.
 export function modelCapabilities(model, config = null, route = null) {
   if (!route && config) {
     try { route = resolveRoute(config, model); } catch { route = { native: null }; }
   }
   const nativeResponses = !!(route ? route.native : responsesRoute(model));
-  const astra = nativeResponses && isAstra63(modelIdOf(model));
+  const id = modelIdOf(model);
+  const astra = nativeResponses && isAstra63(id);
+  // A model name or OpenAI-compatible preset does not authorize uploading media,
+  // premium inference or hosted tools. Check the actual connected endpoint.
+  const direct = route?.native === 'openai' && officialBase(route.ep?.baseURL);
+  const persistent = astra && modelEffortLevels(model, config).includes('persistent');
   return {
-    nativeResponses, originalImages: astra, delegation: astra,
-    persistent: astra && modelEffortLevels(model, config).includes('persistent'),
-    freeformPatch: astra && !functionPatchOnly.has(route?.key),
+    nativeResponses, originalImages: astra, freeformPatch: astra && !functionPatchOnly.has(route?.key),
+    persistent, persistentMode: !persistent ? null : direct ? 'hosted' : 'client',
+    audioInput: direct && astra, videoInput: direct && astra,
+    fast: direct && (astra || /^gpt-6(?:\.2-astra|\.[12]-sol|-luna|-astra|-sol|\.1-terra)$/.test(id)),
+    hostedSearch: direct && /^gpt-(?:5\.(?:[4-9]|\d{2,})|[6-9]|\d{2,})(?:[.-]|$)/i.test(id),
   };
 }
 
@@ -101,7 +113,8 @@ export function effortSupported(model, config = null, meta = null) {
 
 // The effort levels Claude takes, as Claude Code's /effort offers them, and the generic fallback when an upstream
 // model list gives none.
-export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const FIXED_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const CLAUDE_EFFORTS = FIXED_EFFORTS;
 export const GENERIC_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 // The effort levels this model offers: what the upstream model list advertised when present, [] when the model does
@@ -113,13 +126,12 @@ export function modelEffortLevels(model, config = null, meta = null) {
   const remote = parseEffortInfo(info).levels;
   const route = responsesRoute(model);
   if (isAstra63(id) && route && !(legacyOnly.size && legacyOnly.has(modelKey(config, model)))) {
-    // These UI modes are not values of reasoning.effort. Opt in to the Codex variant only when listed.
-    const fixed = remote.length ? remote.filter((level) => CLAUDE_EFFORTS.includes(level)) : [...CLAUDE_EFFORTS];
-    if (fixed.includes('xhigh')) fixed.push('ultra');
-    if (route === 'openai' || remote.includes('persistent')) fixed.push('persistent');
+    const fixed = remote.length ? FIXED_EFFORTS.filter((level) => remote.includes(level)) : [...FIXED_EFFORTS];
+    if ((route === 'openai' && officialConnection(model)) ||
+        (route === GATEWAY_PROVIDER && remote.includes('persistent') && fixed.length)) fixed.push('persistent');
     return fixed;
   }
-  if (remote.length) return remote.filter((v) => v !== 'persistent');
+  if (remote.length) return remote.filter((v) => v !== 'persistent' && v !== 'ultra');
   if (/^claude-/i.test(id)) return CLAUDE_EFFORTS;
   return GENERIC_EFFORTS;
 }
@@ -145,6 +157,7 @@ export function effortToSend(config, model, effort) {
   const info = modelMeta(config, model);
   const levels = modelEffortLevels(model, config, info);
   if (!levels.length) return null;
+  if (effort === 'ultra' && isAstra63(modelIdOf(model))) effort = 'max';
   const mapped = parseEffortInfo(info).map?.[effort];
   return mapped && levels.includes(mapped) ? mapped : nearestEffort(effort, levels);
 }
@@ -177,7 +190,9 @@ export function requestSettings(config, { model, maxTokens, effort }, native) {
   if (selected === 'persistent' && (!native || level !== 'persistent')) {
     throw new APIError('Persistent reasoning requires a supported OpenAI Responses model. Select a fixed /effort for this route.', { status: 400, retryable: false });
   }
-  if (level === 'ultra' && isAstra63(model.id) && responsesRoute(model)) level = 'xhigh';
+  // A gateway's client-managed deadline isn't OpenAI hosted persistent reasoning.
+  // Keep fixed reasoning enabled there; never send a fictional 'disabled' effort.
+  if (level === 'persistent' && responsesRoute(model) === GATEWAY_PROVIDER) level = effortToSend(config, model, 'max');
   const limit = maxTokens ? Math.min(maxTokens, outputCaps.get(modelKey(config, model)) || Infinity) : outputLimit(config, model, native);
   return { maxTokens: limit, effort: level, toCodex };
 }

@@ -47,16 +47,19 @@ const { streamMessage, modelRoute, modelCapabilities, cacheRefusals, buildParams
 saveGatewayLogin({ url: gatewayUrl, apiKey: 'test' });
 await loadGatewayModels(cfg);
 const connect = (id, options = {}) => saveConnection(id, { baseUrl: 'https://provider.invalid/v1', apiKey: 'test', ...options });
-connect('openai');
+connect('openai', { baseUrl: 'https://api.openai.com/v1' }); // fetch is mocked above
 connect('compat', { custom: true, protocol: 'openai' });
 connect('other', { preset: 'openai' });
-const none = { nativeResponses: false, originalImages: false, delegation: false, persistent: false, freeformPatch: false };
+const none = { nativeResponses: false, originalImages: false, freeformPatch: false, persistent: false, persistentMode: null,
+  audioInput: false, videoInput: false, fast: false, hostedSearch: false };
 
 test('capabilities follow the actual provider, preset, model and advertised modes', () => {
-  const all = Object.fromEntries(Object.keys(none).map((k) => [k, true]));
-  for (const model of [astra, openai, { ...astra, provider: 'other' }]) assert.deepEqual(modelCapabilities(model, cfg), all);
+  const compatible = { ...none, nativeResponses: true, originalImages: true, freeformPatch: true };
+  assert.deepEqual(modelCapabilities(openai, cfg), { ...compatible, persistent: true, persistentMode: 'hosted', audioInput: true, videoInput: true, fast: true, hostedSearch: true });
+  assert.deepEqual(modelCapabilities(astra, cfg), { ...compatible, persistent: true, persistentMode: 'client' });
+  assert.deepEqual(modelCapabilities({ ...astra, provider: 'other' }, cfg), compatible);
   assert.deepEqual(modelCapabilities({ id: 'gpt-5' }, cfg), { ...none, nativeResponses: true });
-  assert.deepEqual(modelCapabilities({ id: 'gpt-6.3-astra-20261201' }, cfg), { ...all, persistent: false });
+  assert.deepEqual(modelCapabilities({ id: 'gpt-6.3-astra-20261201' }, cfg), compatible);
   for (const model of [{ ...astra, provider: 'compat' }, { id: 'claude-opus-5' }, { id: 'gpt-5:alias' }, { ...astra, provider: 'unknown' }]) {
     assert.deepEqual(modelCapabilities(model, cfg), none);
   }
@@ -136,8 +139,9 @@ test('Responses SSE respects terminal items, refuses late replay downgrade and l
 test('persistent uses the right wire format and cannot fall back to legacy', async () => {
   mock(completed(), error(404, 'missing endpoint'));
   const result = await streamMessage(cfg, request(astra, { effort: 'persistent' }));
-  assert.equal(result.sentEffort, 'disabled');
-  assert.equal(calls[0].body.reasoning.effort, 'disabled');
+  assert.equal(result.sentEffort, 'xhigh'); // highest advertised fixed level on this gateway
+  assert.deepEqual(calls[0].body.reasoning, { effort: 'xhigh', summary: 'auto' });
+  assert.equal(calls[0].body.tools, undefined);
   await assert.rejects(streamMessage(cfg, request(openai, { effort: 'persistent' })), { status: 404 });
   assert.equal(calls[1].body.reasoning.experimental.persistent.deadline, '24h');
   assert.equal(calls[1].body.tools.at(-1).type, 'clock');

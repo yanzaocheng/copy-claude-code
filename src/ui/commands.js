@@ -16,7 +16,7 @@ import { renderSkill, syncDecisionAgents } from '../core/agents.js';
 import { listBackgroundShells } from '../tools/bash.js';
 import { estimateTokens } from '../core/agent.js';
 import { messageTokens } from '../core/context-meter.js';
-import { quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels, outputLimit } from '../providers/api.js';
+import { modelCapabilities, modelRoute, quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels, outputLimit } from '../providers/api.js';
 import { hasRipgrep } from '../utils/shell.js';
 import { displayPath, normalizeDir, resolvePath } from '../utils/paths.js';
 import { cleanName, machineName } from '../remote/peers.js';
@@ -306,6 +306,33 @@ export function buildCommands(app) {
   });
 
   add({
+    name: 'fast', argHint: '[on|off]',
+    description: 'Opt into premium Fast processing on supported OpenAI main requests (this run only)',
+    run(args) {
+      const cfg = app.runtime.config;
+      const value = args.trim().toLowerCase();
+      if (value && !['on', 'off'].includes(value)) return out(c.red('Usage: /fast on|off'));
+      if (value === 'off') cfg.tierOverride = 'auto';
+      if (!modelCapabilities(cfg.model, cfg).fast) return out(c.dim('Fast unavailable on this route. Requires a supported direct OpenAI connection.'));
+      if (cfg.effort === 'persistent') return out(c.dim('Fast is inactive during persistent reasoning.'));
+      if (value === 'on') cfg.tierOverride = 'fast';
+      out(`Processing: ${cfg.serviceTier}${cfg.serviceTier === 'fast' ? ' (premium pricing; see /status for the reported tier)' : ''}`);
+    },
+  });
+
+  add({
+    name: 'delegate', argHint: '[auto|parallel|off|default]',
+    description: 'Set delegation independently of reasoning effort (this session)',
+    run(args) {
+      const cfg = app.runtime.config;
+      const value = args.trim().toLowerCase();
+      if (value && !['auto', 'parallel', 'off', 'default'].includes(value)) return out(c.red('Usage: /delegate auto|parallel|off|default'));
+      if (value) cfg.delegationOverride = value === 'default' ? null : value;
+      out(`Delegation: ${cfg.delegation} · effort: ${cfg.effort || 'auto'}${cfg.delegation === 'off' ? ' (no new workers)' : ' (each worker uses its own tokens)'}`);
+    },
+  });
+
+  add({
     name: 'effort',
     get argHint() {
       const cfg = app.runtime.config;
@@ -332,6 +359,10 @@ export function buildCommands(app) {
           options: options.map((o) => ({ label: `${o.label}${o.description ? ` ${c.dim(`(${o.description})`)}` : ''}`, value: o.value })),
         }));
         if (!choice) return;
+      }
+      if (choice === 'ultra') {
+        choice = effortToSend(cfg, model, 'max');
+        out(c.dim('Ultra is retired. Use /delegate parallel separately for automatic work splitting.'));
       }
       if (choice !== 'auto' && choice !== 'default' && !levels.includes(choice)) { out(c.red(`${id} does not take effort "${choice}". Use one of: ${levels.join(', ')}, auto, default`)); return; }
       const forget = choice === 'default';
@@ -620,6 +651,7 @@ export function buildCommands(app) {
       const mem = memoryFiles(app.cwd);
       const mcp = app.runtime.mcp.status();
       const last = app.runtime.agent.lastTransport;
+      const caps = modelCapabilities(cfg.model, cfg);
       const same = last && last.provider === cfg.model.provider && last.model === cfg.model.id;
       const customPrompt = loadCustomPrompt(app.cwd, { id: cfg.promptOverride });
       const row = (k, v) => `${c.dim(padEnd(k, 18))} ${v}`;
@@ -632,7 +664,13 @@ export function buildCommands(app) {
         row('Endpoint', cfg.endpointLabel),
         row('Connected', [...(gatewayLogin(cfg.gatewayUrl) ? [`7bit.fun ${c.dim(`(${gatewayLogin(cfg.gatewayUrl).account?.email || 'key of this machine'}; /cost shows the balance)`)}`] : []), ...connectedProviders().map((p) => p.name)].join(', ') || c.red('no provider (/connect)')),
         row('Model', `${cfg.model.label} ${c.dim(`(sent as "${cfg.model.id}", ${formatTokens(cfg.model.contextWindow)} context)`)}`),
-        row('Effort', cfg.effort || 'auto'),
+        row('Protocol', modelRoute(cfg, cfg.model)?.protocol || 'not connected'),
+        row('Effort', cfg.effort === 'persistent' ? `persistent (${caps.persistentMode || 'unsupported'})` : cfg.effort || 'auto'),
+        row('Delegation', cfg.delegation),
+        row('Tool search', `${cfg.toolSearch} · ${caps.hostedSearch ? 'hosted' : 'local'}`),
+        row('Fast', caps.fast ? cfg.effort === 'persistent' ? 'inactive during persistent' : cfg.serviceTier : 'unavailable on this route'),
+        ...(same && (last.sentTier || last.effectiveTier) ? [row('Last tier', `sent ${last.sentTier || 'auto'} · reported ${last.effectiveTier || 'unknown'}`)] : []),
+        row('Audio / video', caps.audioInput ? 'direct · sev -p --audio / --video' : 'not available on this route'),
         ...(same ? [row('Last request', `${last.protocol} · sent ${last.sent || '–'} · reported ${last.effective || 'unknown'}${last.reasoning != null ? ` · ${last.reasoning} reasoning tokens` : ''}${last.fallback ? ` · ${last.fallback}` : ''}`)] : []),
         row('System prompt', app.flags.systemPrompt !== undefined ? 'command line override'
           : customPrompt ? `${customPrompt.name} (${customPrompt.mode === 'append' ? 'append' : 'replace'} · ${customPrompt.file})`

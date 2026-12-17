@@ -86,6 +86,9 @@ export const BASIC_SETTINGS = {
   // (unset: see Config.defaultModelSpec, which follows the providers connected)
   model: { default: 'opus', legacy: 'CLAUDE_PRO_GATEWAY_MODEL', description: 'Default model, provider/model (unset: opus where Claude is connected, else a model of the first connected provider); /model and --model override it' },
   effort: { default: 'auto', legacy: 'CLAUDE_CODE_EFFORT_LEVEL', description: 'Reasoning effort; /effort and --effort override it' },
+  delegation: { default: 'auto', userOnly: true, description: 'Sub-agents: off, auto (judge each task), parallel (prefer concurrent independent work). Independent of reasoning effort.' },
+  toolSearch: { default: 'auto', userOnly: true, description: 'Tool discovery: auto (large MCP catalogs), on (also defer specialist tools), or off (list everything).' },
+  serviceTier: { default: 'auto', userOnly: true, description: 'Main requests to supported OpenAI models only: auto or fast (premium pricing). Other providers stay on auto.' },
   decisionModel: { default: '', description: 'Model for decisions and reviews, provider/model (e.g. 7bit/claude-fable-5-2): the Plan, architect and reviewer sub-agents run on it while the session works on its own model; empty or off: none (no architect and reviewer agents, Plan on the session model)' },
   promptCacheTtl: { default: '1h', legacy: 'CLAUDE_CODE_PROMPT_CACHE_TTL', description: 'Conversation prompt cache: 5m or 1h' },
   subagentPromptCacheTtl: { default: '5m', legacy: 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL', description: 'Sub-agent, compaction and side-query prompt cache: 5m or 1h' },
@@ -133,6 +136,9 @@ function basicValue(key, value) {
   }
   if (key === 'decisionModel') return /^(off|none)$/i.test(text) ? '' : text;
   const normalized = text.toLowerCase();
+  if (key === 'delegation' && ['auto', 'off', 'parallel'].includes(normalized)) return normalized;
+  if (key === 'toolSearch' && ['auto', 'off', 'on'].includes(normalized)) return normalized;
+  if (key === 'serviceTier' && ['auto', 'fast'].includes(normalized)) return normalized;
   if (key === 'effort' && ['auto', 'default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(normalized)) return normalized;
   if ((key === 'promptCacheTtl' || key === 'subagentPromptCacheTtl') && normalizeTtl(normalized)) return normalized;
   throw new Error(`Invalid ${key}: ${text}. ${BASIC_SETTINGS[key].description}.`);
@@ -493,7 +499,7 @@ export class Config {
     const label = `${GATEWAY_PROVIDER}/${name}${oneM ? '[1m]' : ''}`;
     // GPT models are served by the gateway's Codex backend, whose standard window is 272k. A request above 272k costs
     // twice as much (see pricing.js), but the user wants the gateway's window here too (2026-10-27).
-    if (/^gpt-/i.test(name)) return { id: name, provider: GATEWAY_PROVIDER, contextWindow: served || 272_000, label };
+    if (/^gpt-/i.test(name)) return { id: name, provider: GATEWAY_PROVIDER, contextWindow: served || knownModel(name)?.window || 272_000, label };
     const nativeOneM = /^claude-(?:(?:sonnet|haiku)-5(?:-|$)|opus-(?:5(?:-|$)|4-[78](?:-|$)))/i.test(name);
     return { id: name, provider: GATEWAY_PROVIDER, contextWindow: oneM ? 1_000_000 : served || (nativeOneM ? 1_000_000 : 200_000), label };
   }
@@ -501,6 +507,13 @@ export class Config {
   // The selected model: the configured default unless /model has overridden it for this session.
   get configuredModelSpec() { return this.setting('model'); }
   get configuredEffort() { return this.setting('effort'); }
+  get delegation() {
+    if (this.delegationOverride) return this.delegationOverride;
+    // Existing Ultra sessions opted into automatic delegation. An explicit policy wins.
+    return this.settings.delegation ?? (this.effort === 'ultra' ? 'parallel' : 'auto');
+  }
+  get toolSearch() { return this.setting('toolSearch'); }
+  get serviceTier() { return this.tierOverride ?? this.setting('serviceTier'); }
 
   setting(key) {
     const spec = BASIC_SETTINGS[key];

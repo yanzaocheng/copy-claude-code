@@ -8,6 +8,8 @@ import { loadGatewayModels } from '../providers/gateway.js';
 import { TaskRun, TaskLimit, activeRun, withRun } from './task-run.js';
 import { resources, scheduleTool } from './scheduler.js';
 import { UNKNOWN_RESULT } from './tool-journal.js';
+import { deferredNames, localTools } from './tool-search.js';
+import { resultForContext } from './result-context.js';
 import { estimateTokens, messageTokens } from './context-meter.js';
 export { estimateTokens } from './context-meter.js';
 import { compactPrompt, partialCompactPrompt, partialSummaryMessage, continuationMessage, keptUserMessagesIn, executionNote, SUMMARY_SYSTEM } from './compaction.js';
@@ -155,7 +157,7 @@ export function clearOldToolResults(messages, { keep = IDLE_CLEARING.keep, atLea
     for (const b of m.content) {
       if (b.type !== 'tool_result' || uses.get(b.tool_use_id)?.name !== 'Read' || !fileOf(b)) continue;
       if (clear.has(b)) gone.add(fileOf(b));
-      else if (!b.is_error && !resultText(b.content).startsWith(CLEARED)) shown.add(fileOf(b));
+      else if (!b.is_error && !resultText(b.content).startsWith(CLEARED) && !resultText(b.content).startsWith('Unchanged:')) shown.add(fileOf(b));
     }
     if (!m.content.some((b) => clear.has(b))) return m;
     return { ...m, content: m.content.map((b) => (clear.has(b) ? { ...b, content: placeholder(b) } : b)) };
@@ -392,6 +394,7 @@ export class Agent {
     this.notifications = []; // {taskId, text} waiting to be shown to the model
     this.checkpoints = checkpoints; // snapshots of files before they are edited, per user prompt
     this.tools = tools;
+    this.discovered = new Set();
     this.systemPrompt = systemPrompt; // string or () => string
     this.io = io;
     this.modelFn = typeof model === 'function' ? model : () => model;
@@ -435,9 +438,12 @@ export class Agent {
   get model() { return this.modelFn(); }
   get activeTools() {
     const caps = modelCapabilities(this.model, this.config);
-    const mode = (caps.delegation && this.config.effort === 'ultra') || (caps.persistent && this.config.effort === 'persistent');
-    return this.tools.filter((tool) => (tool.name !== 'ApplyPatch' || caps.nativeResponses) &&
+    const mode = this.config.effort === 'persistent';
+    const allowed = this.tools.filter((tool) => (tool.name !== 'Task' || this.config.delegation !== 'off') &&
+      (tool.name !== 'ApplyPatch' || caps.nativeResponses) &&
       (tool.name !== 'Effort' || (!mode && modelEffortLevels(this.model, this.config).length)));
+    if (caps.hostedSearch) return allowed;
+    return localTools(allowed, deferredNames(allowed, this.config.toolSearch), this.discovered);
   }
   get toolMap() { return new Map(this.activeTools.map((t) => [t.name, t])); }
 
@@ -544,18 +550,18 @@ export class Agent {
       const res = await streamMessage(this.config, request, { signal, onEvent: forward, waitForRateLimit, afterPause, pauseControl });
       if (handlerError) this.io.notice?.(`Showing the reply failed (${handlerError.message}); the reply itself is complete.`, 'warn');
       if (res.fallbackReason && this.lastFallback !== res.fallbackReason) {
-        const why = { patch_as_function: 'The provider requires ApplyPatch as a JSON function.', responses_unavailable: 'Responses endpoint unavailable; using the compatibility protocol.', replay_rejected: 'The provider rejected encrypted history; retried with visible conversation and tool results only.', upstream_effort: `Requested ${res.sentEffort}; the provider reported ${res.effectiveEffort}.`, unsupported_effort: 'The provider refused the effort setting; using its default.' };
+        const why = { tier_downgrade: 'Fast was requested; the provider returned a different service tier.', search_unavailable: 'Hosted tool search was rejected. Sending the full tool list.', patch_as_function: 'The provider requires ApplyPatch as a JSON function.', responses_unavailable: 'Responses endpoint unavailable; using the compatibility protocol.', replay_rejected: 'The provider rejected encrypted history; retried with visible conversation and tool results only.', upstream_effort: `Requested ${res.sentEffort}; the provider reported ${res.effectiveEffort}.`, unsupported_effort: 'The provider refused the effort setting; using its default.' };
         this.io.notice?.(why[res.fallbackReason] || res.fallbackReason, 'warn');
       }
       this.lastFallback = res.fallbackReason;
-      if (kind === 'turn') this.lastTransport = { model: request.model.id, provider: request.model.provider, protocol: res.protocol, sent: res.sentEffort, effective: res.effectiveEffort, fallback: res.fallbackReason, reasoning: res.usage?.reasoning_tokens };
+      if (kind === 'turn') this.lastTransport = { model: request.model.id, provider: request.model.provider, protocol: res.protocol, sent: res.sentEffort, effective: res.effectiveEffort, sentTier: res.sentTier, effectiveTier: res.effectiveTier, fallback: res.fallbackReason, reasoning: res.usage?.reasoning_tokens };
       const observed = cacheOverride ? { ...res, cache: { ...res.cache, ...cacheOverride } } : res;
       const recorded = this.recordUsage(observed, kind === 'summary' ? kind : 'turn');
       this.trace?.requestEnd(handle, {
         usage: res.usage,
         cache: observed.cache,
         model: res.model || request.model?.id || request.model,
-        stopReason: res.stopReason, protocol: res.protocol, sentEffort: res.sentEffort, effectiveEffort: res.effectiveEffort,
+        stopReason: res.stopReason, protocol: res.protocol, sentEffort: res.sentEffort, effectiveEffort: res.effectiveEffort, sentTier: res.sentTier, effectiveTier: res.effectiveTier,
         fallbackReason: res.fallbackReason, incompleteReason: res.incompleteReason,
         context_tokens: contextTokens(res.usage),
         cacheMiss: recorded?.cacheMiss,
@@ -654,6 +660,7 @@ export class Agent {
   // that can be resumed.
   resetConversation() {
     this.notifications.length = 0;
+    this.discovered.clear();
     this.lastTask = null;
     this.messages = [];
     this.todos = [];
@@ -1014,12 +1021,13 @@ export class Agent {
       let system = noteSystem(this.currentSystem());
       const selected = this.effort || this.config.effort;
       const caps = modelCapabilities(model, this.config);
-      const ultra = !this.isSubagent && caps.delegation && selected === 'ultra';
-      if (ultra) system += '\n\nDelegation mode: for substantial work, identify independent workstreams and launch them concurrently with Task when this improves the result. Give each a specific goal, required context, verification criteria and non-overlapping files. Keep shared decisions and integration here. Verify results before reporting completion. Handle simple or tightly coupled work directly.';
+      if (!this.isSubagent && this.config.delegation === 'parallel' && this.tools.some((t) => t.name === 'Task')) {
+        system += '\n\nParallel work: split substantial tasks by independent deliverables. Start disjoint workers in one batch with clear file ownership, constraints and acceptance checks. Keep coordination, dependent steps and integration here. Verify their results together. Never delegate just to fill slots or duplicate an action.';
+      }
       if (!this.isSubagent && caps.persistent && this.task?.deadline) system += `\n\nPersistent mode. Continue through failed checks, try alternate approaches and verify the requested outcome. Finish when verified or genuinely blocked; do not spend time for its own sake. Respect all permission boundaries. Task deadline: ${new Date(this.task.deadline).toISOString()}.`;
       return {
         tools: this.toolSchemas(), system, estimatedInput: this.contextEstimate,
-        effort: this.isSubagent && (selected === 'ultra' || selected === 'persistent') ? 'xhigh' : this.effort,
+        effort: this.isSubagent && (selected === 'ultra' || selected === 'persistent') ? 'max' : this.effort,
       };
     };
     // The repair goes into the request only, done again (the same way) for every request: storing it in place of
@@ -1247,17 +1255,29 @@ export class Agent {
       handle.done?.(result);
       let content = typeof result.content === 'string' ? (result.content || '(no output)') : result.content;
       if (content === undefined || content === null || (Array.isArray(content) && !content.length)) content = '(no output)';
+      let hookNote = '';
       if (this.hooks?.has('PostToolUse')) {
         const h = await this.hooks.run('PostToolUse', { tool_name: tool.name, tool_input: input, tool_response: typeof content === 'string' ? content.slice(0, 20_000) : '[non-text result]' }, { cwd: this.cwd, signal });
         for (const w of h.warnings) this.io.notice?.(w, 'warn');
         const extra = [...(h.blocked ? [h.message] : []), ...h.context].join('\n');
-        if (extra && typeof content === 'string') content += `\n\n<system-reminder>PostToolUse hook:\n${extra}</system-reminder>`;
+        if (extra && typeof content === 'string') hookNote = `\n\n<system-reminder>PostToolUse hook:\n${extra}</system-reminder>`;
       }
       let largeOutputPersisted = false;
-      if (typeof content === 'string' && tool.name !== 'Read' && content.length > this.config.maxToolResultChars) {
-        content = persistLargeOutput(this.projectRoot, tu.id, content);
-        largeOutputPersisted = true;
+      if (typeof content === 'string' && tool.name !== 'Read') {
+        const persist = (text) => {
+          largeOutputPersisted = true;
+          return persistLargeOutput(this.projectRoot, tu.id, text);
+        };
+        const room = typeof this.config.compactWindow === 'function' ? this.contextRoom() : Infinity;
+        const replacement = resultForContext(this.messages, tool.name, input, content, {
+          cwd: this.cwd, room, maxChars: this.config.maxToolResultChars, isError: result.isError, stopTurn: result.stopTurn, persist,
+        });
+        content = replacement ?? (content.length > this.config.maxToolResultChars ? persist(content) : content);
+        // Read reserves before granting edit access. Other tools reserve here,
+        // synchronously, so siblings in the same batch see the remaining room.
+        this.heldTokens += estimateTokens(content);
       }
+      if (hookNote) { content += hookNote; this.heldTokens += estimateTokens(hookNote); }
       return finish({
         block: { type: 'tool_result', tool_use_id: tu.id, content, ...(result.isError ? { is_error: true } : {}) },
         stop: !!result.stopTurn,

@@ -1,5 +1,5 @@
-// Shared request runner. Native Responses and the Messages SDK (also used for Chat Completions)
-// share retry, cost, cancellation and progress handling.
+// Shared runner: protocol adapters own the wire format and stream parser;
+// Sev owns retry, cost, cancellation and progress handling.
 
 import { parseRateLimit, parseRetryAfter, planRetry, sleepUntil, timing } from './ratelimit.js';
 import { gatewayLogin, cachedGatewayModel } from './gateway.js';
@@ -44,8 +44,11 @@ function estimateCost(config, requested, served, usage, model) {
   return (model?.price ? priceCost(model.price, usage) : null) ?? costAt(listed, usage) ?? costOf(served, usage) ?? costOf(requested, usage);
 }
 
-function charge(config, requested, served, usage, model = null) {
-  const cost = estimateCost(config, requested, served, usage, model);
+function charge(config, requested, served, usage, model = null, tier = null) {
+  const base = estimateCost(config, requested, served, usage, model);
+  // The supported OpenAI Fast tiers are twice standard. Trust the returned
+  // tier on a downgrade; never multiply an unrelated route's listed price.
+  const cost = base != null && (tier === 'fast' || tier === 'priority') ? 2 * base : base;
   if (cost > 0) {
     activeRun()?.task.charge(cost);
     config.meteredUsd = (config.meteredUsd || 0) + cost;
@@ -85,7 +88,7 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
   for (;;) {
     let emitted = false;
     const requested = request.model;
-    const bill = (served, usage) => charge(config, requested.id, served || requested.id, usage, requested);
+    const bill = (served, usage, tier) => charge(config, requested.id, served || requested.id, usage, requested, tier);
     // Admission is per attempt. Never hold a model slot or a reservation during a retry/limit sleep.
     const reserve = task?.limit ? estimateCost(config, requested.id, requested.id, {
       input_tokens: request.estimatedInput || 0, output_tokens: request.maxTokens || outputLimit(config, requested),
@@ -101,7 +104,7 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
         }
         const result = await consume();
         const model = result.model || requested.id;
-        const cost = bill(model, result.usage);
+        const cost = bill(model, result.usage, result.sentTier ? result.effectiveTier || result.sentTier : null);
         return { ...result, model, cost, cache: { ...result.cache, at: startedAt } };
       });
     } catch (raw) {

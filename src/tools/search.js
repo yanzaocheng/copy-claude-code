@@ -44,6 +44,7 @@ export const GlobTool = {
     type: 'object',
     properties: {
       pattern: { type: 'string', description: 'The glob pattern to match files against' },
+      force: { type: 'boolean', description: 'Include the full text even if identical to a large earlier result.' },
       path: { type: 'string', description: 'The directory to search in. If not specified, the current working directory will be used. Omit this field to use the default directory; do not pass "undefined" or "null".' },
     },
     required: ['pattern'],
@@ -466,6 +467,7 @@ Usage:
     type: 'object',
     properties: {
       pattern: { type: 'string', description: 'The regular expression pattern to search for in file contents' },
+      force: { type: 'boolean', description: 'Include the full text even if identical to a large earlier result.' },
       path: { type: 'string', description: 'File or directory to search in. Defaults to current working directory.' },
       glob: { type: 'string', description: 'Glob pattern to filter files (e.g. "*.js", "*.{ts,tsx}")' },
       output_mode: { type: 'string', enum: ['content', 'files_with_matches', 'count'], description: 'Output mode. Defaults to "files_with_matches".' },

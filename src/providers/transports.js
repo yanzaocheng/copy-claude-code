@@ -6,6 +6,7 @@ import { resolveRoute, modelCapabilities, providerOf, parseMaxTokensLimit, learn
 import { messagesTransport } from './messages.js';
 import { responsesTransport } from './openai-responses.js';
 import { fitImagesIn } from '../utils/images.js';
+import { rejectLegacyMedia } from './media.js';
 
 // fitImagesIn edits blocks in place. Keep those edits local to the request, including images
 // nested in tool results. A parallel call (or a later switch back) may still need the original.
@@ -35,8 +36,9 @@ export async function createTransport(config, request, signal) {
   const capabilities = modelCapabilities(request.model, config, route);
   const prepare = (native) => {
     const messages = ownImages(request.messages, native && capabilities.originalImages);
-    return native ? responsesTransport(config, { ...request, messages }, route, capabilities)
-      : messagesTransport(config, { ...request, messages }, route);
+    if (native) return responsesTransport(config, { ...request, messages }, route, capabilities);
+    rejectLegacyMedia(messages);
+    return messagesTransport(config, { ...request, messages }, route);
   };
   let adapter = prepare(route.native);
   let fitOriginals = !capabilities.originalImages;

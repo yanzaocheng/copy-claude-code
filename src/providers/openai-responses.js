@@ -6,6 +6,8 @@ import { GATEWAY_PROVIDER } from './providers.js';
 import { isAstra63, refuseFreeform, requestSettings } from './model-routing.js';
 import { wellFormed } from '../utils/text.js';
 import { fingerprint } from '../core/cache.js';
+import { deferredNames } from '../core/tool-search.js';
+import { applyResponseMedia } from './media.js';
 export { isAstra63, responsesRoute } from './model-routing.js';
 
 const digest = (s) => createHash('sha256').update(s).digest('hex').slice(0, 32);
@@ -46,7 +48,7 @@ function toolResult(b, custom) {
   return { type: custom ? 'custom_tool_call_output' : 'function_call_output', call_id: b.tool_use_id, output };
 }
 
-function inputItems(messages, scope, persistent, omitReasoning, provider) {
+function inputItems(messages, scope, persistent, omitReasoning, provider, hostedSearch) {
   const input = [];
   const customIds = new Set();
   for (const m of messages) {
@@ -68,6 +70,7 @@ function inputItems(messages, scope, persistent, omitReasoning, provider) {
       if (calls.length === ids.length && calls.every((it, i) => it.call_id === ids[i])) {
         for (const it of saved.output) {
           if (omitReasoning && it.type === 'reasoning') continue;
+          if (!hostedSearch && (it.type === 'tool_search_call' || it.type === 'tool_search_output')) continue;
           if (isPatch(it)) customIds.add(it.call_id);
           input.push(it);
         }
@@ -100,25 +103,30 @@ export function buildResponsesRequest(params, options) {
 function payloadFor(request, { scope, gateway, sessionId, omitReasoning = false, functionPatch = false, provider = gateway ? GATEWAY_PROVIDER : 'openai' }) {
   const { model, instructions, effort, maxTokens, messages } = request;
   const persistent = effort === 'persistent';
+  const deferred = request.deferred || new Set();
   const tools = (request.tools || []).map((t) => {
     if (t.type?.startsWith('web_search')) return { type: 'web_search' };
     if (!functionPatch && t.name === 'ApplyPatch' && isAstra63(model)) {
       return { type: 'custom', name: 'apply_patch', description: t.description, format: { type: 'text' } };
     }
     const { $schema, ...schema } = t.input_schema || {};
-    return { type: 'function', name: upstreamToolName(t.name), description: t.description || '', parameters: { type: 'object', properties: {}, ...schema }, strict: false };
+    return { type: 'function', name: upstreamToolName(t.name), description: t.description || '', parameters: { type: 'object', properties: {}, ...schema }, strict: false,
+      ...(deferred.has(t.name) ? { defer_loading: true } : {}) };
   });
+  if (deferred.size) tools.push({ type: 'tool_search' });
   if (persistent && !gateway) tools.push({ type: 'clock' });
   const payload = {
     model, stream: true, store: false, include: ['reasoning.encrypted_content'],
     ...(instructions ? { instructions } : {}),
-    input: inputItems(messages, scope, persistent, omitReasoning, provider),
+    input: inputItems(messages, scope, persistent, omitReasoning, provider, deferred.size > 0),
+    ...(request.fast ? { service_tier: 'fast' } : {}),
     ...(tools.length ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(sessionId ? { prompt_cache_key: digest(`${sessionId}|${scope}`) } : {}),
   };
-  // Codex's persistent preset resolves to 'disabled' on the wire with a client-managed turn
-  // budget. Public OpenAI instead hosts the deadline and clock, mutually exclusive with effort.
-  if (persistent) payload.reasoning = gateway ? { effort: 'disabled' } : { experimental: { persistent: { deadline: '24h' } } };
+  // Only OpenAI hosts a clock. The gateway gets an ordinary fixed effort; Sev
+  // owns the deadline across calls. Never turn off reasoning to simulate it.
+  if (persistent && gateway) throw failure('Client-managed persistent mode requires a fixed gateway effort.', 400);
+  if (persistent) payload.reasoning = { experimental: { persistent: { deadline: '24h' } } };
   else if (effort) payload.reasoning = { effort, ...(gateway && effort !== 'none' ? { summary: 'auto' } : {}) };
   // The gateway uses this as the reservation estimate, not a Codex generation limit.
   if (maxTokens) payload.max_output_tokens = maxTokens;
@@ -262,6 +270,7 @@ async function consume(response, { onEvent, names, scope, persistent, signal }) 
         if (incomplete || refusal) message.content = content.filter((b) => b.type !== 'tool_use');
         if (output.length && !(hasTools && refusal) && !incomplete) message.responses = { scope, persistent, output };
         return { message, stopReason, incompleteReason: reason, usage: usageOf(r.usage || {}), model: r.model || startResponse?.model,
+          effectiveTier: r.service_tier ?? startResponse?.service_tier ?? null,
           effectiveEffort: r.reasoning?.effort ?? startResponse?.reasoning?.effort ?? null };
       }
     }
@@ -282,11 +291,12 @@ export async function openResponses(ep, params, options) {
 async function openNative(ep, request, { signal, sessionId, timeout, onEvent, gateway, omitReasoning, functionPatch }) {
   const scope = digest(`${ep.provider}|${ep.baseURL}|${request.model}|${ep.key}`);
   const payload = payloadFor(request, { scope, gateway, sessionId, omitReasoning, functionPatch, provider: ep.provider });
+  const media = applyResponseMedia(payload, request.messages, ep);
   const url = `${ep.baseURL.replace(/\/+$/, '')}${gateway ? '/v1' : ''}/responses`;
   const headers = { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${ep.key}` };
   if (gateway && sessionId) headers['X-Claude-Code-Session-Id'] = sessionId;
   const timer = AbortSignal.timeout(timeout || 600_000);
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: signal ? AbortSignal.any([timer, signal]) : timer });
+  const res = await fetch(url, { method: 'POST', headers, ...(media ? { redirect: 'error' } : {}), body: JSON.stringify(payload), signal: signal ? AbortSignal.any([timer, signal]) : timer });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let message;
@@ -312,7 +322,9 @@ export function responsesTransport(config, request, { ep, key, native }, capabil
     instructions: typeof request.system === 'string' && request.system.trim() ? wellFormed(request.system) : '',
     messages: wellFormed(request.messages), tools: wellFormed(request.tools) };
   const gateway = native === GATEWAY_PROVIDER;
-  const persistent = effort === 'persistent';
+  const persistent = (request.effort === undefined ? config.effort : request.effort) === 'persistent';
+  input.fast = capabilities.fast && config.serviceTier === 'fast' && !persistent && request.cacheBucket !== 'other';
+  if (capabilities.hostedSearch) input.deferred = deferredNames(input.tools || [], config.toolSearch);
   let functionPatch = !capabilities.freeformPatch;
   let omitReasoning = false;
   let fallbackReason = null;
@@ -326,9 +338,10 @@ export function responsesTransport(config, request, { ep, key, native }, capabil
       return async () => {
         const result = await read();
         if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-        const sentEffort = persistent ? (gateway ? 'disabled' : null) : effort || null;
+        const sentEffort = effort === 'persistent' ? null : effort || null;
         if (sentEffort && result.effectiveEffort && sentEffort !== result.effectiveEffort) fallbackReason = 'upstream_effort';
-        return { ...result, sentEffort, protocol: 'responses', fallbackReason, cache: cacheInfo(config, request, input) };
+        if (input.fast && result.effectiveTier && !['fast', 'priority'].includes(result.effectiveTier)) fallbackReason ||= 'tier_downgrade';
+        return { ...result, sentEffort, sentTier: input.fast ? 'fast' : null, protocol: 'responses', fallbackReason, cache: cacheInfo(config, request, input) };
       };
     },
     recover({ status, message }, emitted) {
@@ -336,6 +349,11 @@ export function responsesTransport(config, request, { ep, key, native }, capabil
       // Only a missing endpoint permits switching protocols. Never downgrade persistent reasoning.
       if (!persistent && [404, 405, 501].includes(status) && !/model.*(?:not found|does not exist)/i.test(message)) return 'legacy';
       if (status !== 400) return false;
+      if (input.deferred?.size && /tool_search|defer_loading/i.test(message)) {
+        input.deferred = null;
+        fallbackReason = 'search_unavailable';
+        return true;
+      }
       if (!functionPatch && input.tools?.some((t) => t.name === 'ApplyPatch') && /custom tool|['"]custom['"]|tools\[\d+\]\.format/i.test(message)) {
         refuseFreeform(key);
         functionPatch = true;

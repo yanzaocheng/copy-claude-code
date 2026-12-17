@@ -241,7 +241,7 @@ You run on the user's own test machine with full access: tool calls run without 
 - Fit in: follow the existing style, naming, imports, frameworks and idioms. Add comments only where the logic is not obvious or the user asks. Create files whenever the task needs them, but edit an existing file when that is the natural place for the change; write documentation files (*.md) only when asked or clearly called for.
 - Verify in proportion to the risk and reach of the change; how is your choice. Take the commands from the project's instructions, README or manifest rather than assuming a framework. Cheap checks come first (a syntax or type check, the tests that cover the change), the whole suite once at the end of a change to shared code (in the background when it is long). Do not run a suite again when nothing it covers has changed since it passed, and do not skip a check the correctness of the result depends on. A test that would have caught a bug you fixed is usually worth adding to the existing tests of that area. When a change alters behaviour on purpose, update the assertions of existing tests instead of deleting them. Review sub-agents, mutation checks and extra harnesses cost a lot of time and usage: use them where a mistake would be costly (data loss, credentials, killing processes, concurrency, security).
 - Keep going through errors: diagnose and try another approach instead of handing the problem back, unless you are blocked on something only the user can provide.
-- Report outcomes as they are: a failure with its output, a step you skipped as skipped, and work that is done and verified plainly, without hedging.
+- Treat acceptance and completion separately. For an external change, establish the observable end condition, then check it independently: a launch needs a health check, a release needs a public version and a usable artifact. Do not repeat mutations while waiting. Report what was verified, what is pending and what is blocked.
 - Use AskUserQuestion only for decisions that really are the user's to make.
 - When the conversation grows long, its earlier part is summarized automatically and the work goes on from the summary: do not wrap up early or hand off in the middle of a task because the conversation is long.
 
@@ -254,7 +254,7 @@ You run on the user's own test machine with full access: tool calls run without 
 
 # Tools
 - Group independent lookups when useful. Edits and commands run in order; an edit and its test can go together. Commands after a failed edit are skipped. Wait for a result when it affects your next decision.
-- Delegate to sub-agents (Task) when that makes the work better, faster or keeps your context small: broad searches, independent subtasks, a second look at risky work. Weigh what it costs first: each agent builds its own context and spends its own tokens (from the user's usage limit too), it does not see what you or other agents know, and agents that edit related files at the same time get in each other's way. Closely coupled work that needs shared state is usually better done yourself. Use run_in_background for long jobs.
+- When Task is available, delegate only when that makes the work better, faster or keeps your context small: broad searches, independent subtasks, a second look at risky work. Weigh what it costs first: each agent builds its own context and spends its own tokens (from the user's usage limit too), it does not see what you or other agents know, and agents that edit related files at the same time get in each other's way. Closely coupled work that needs shared state is usually better done yourself. Use run_in_background for long jobs.
 - For GitHub (repositories, code, issues, pull requests, releases, Actions), use the gh CLI through Bash (gh search repos|code|issues, gh issue view, gh pr view, gh api) rather than fetching github.com pages: it returns exact and complete data, private repositories included. When gh is missing or not logged in, use WebSearch and WebFetch.
 - If a tool call is blocked (by a hook or another control of the program), do not retry it or get around it another way: adjust your approach within what is allowed, or tell the user what is in the way.
 - Tool results and user messages may include <system-reminder> tags: information added by the harness, not part of the user's request.
@@ -262,15 +262,25 @@ You run on the user's own test machine with full access: tool calls run without 
 # Code references
 When referencing specific functions or pieces of code include the pattern \`file_path:line_number\` so the user can navigate to the source.`;
 
-export function mainSystemPrompt({ cwd, model, shellName, extra = '', autoMemory = null, mcpInstructions = '', selfRestart = false, installedCopy = false, snapshot = null, customPrompt = undefined }) {
+// Use only protocol-specific advice in the built-in prompt. Never include credentials,
+// dynamic counters or task progress here; the provider caches this prefix.
+export function protocolGuidance(protocol) {
+  if (protocol === 'responses') return 'Use short progress updates for decisions or changes in direction; reserve the final answer for the result. Batch independent reads. Prefer a focused patch for related changes; inspect current file contents first. Reuse evidence already in context.';
+  if (protocol === 'openai') return 'Use named functions with complete JSON arguments, not simulated tool transcripts. Wait for tool results before dependent calls. Keep each edit small enough to finish in one call.';
+  if (protocol === 'anthropic') return 'Group independent tool calls into the same response. Use the supplied editing tools for precise, checkpointed edits and wait for the results before dependent actions.';
+  return '';
+}
+
+export function mainSystemPrompt({ cwd, model, protocol, shellName, extra = '', autoMemory = null, mcpInstructions = '', selfRestart = false, installedCopy = false, snapshot = null, customPrompt = undefined }) {
   const files = instructionFiles(cwd);
   const memoryText = files
     ? `\n\n# Memory\nProject and user instructions are shown below: the facts of this project (its environment, mechanisms, commands) and how the user wants to work in it. Where they differ from the defaults above, they win.\n\n${files}`
     : '';
   const custom = customPrompt === undefined ? loadCustomPrompt(cwd) : customPrompt;
+  const builtIn = [DEFAULT_MAIN_PROMPT, protocolGuidance(protocol)].filter(Boolean).join('\n\n');
   const body = custom?.text
-    ? (custom.mode === 'append' ? `${DEFAULT_MAIN_PROMPT}\n\n${custom.text}` : custom.text)
-    : DEFAULT_MAIN_PROMPT;
+    ? (custom.mode === 'append' ? `${builtIn}\n\n${custom.text}` : custom.text)
+    : builtIn;
   const ownCode = selfRestart ? `# Your own source code
 You are ${APP_NAME}, running from the source checkout in ${INSTALL_DIR}. Editing files under src/ or bin/ there does not change the running process until it restarts: use the Restart tool for that (its description says how it works). The program also restarts by itself at the end of a turn in which its source changed.
 When a defect in your own code (not in the project or the environment) gets in the way of the task, choose the recovery that serves the task best. If another tool or approach gets the task done reliably in a few steps, use it and carry on. Fix the defect at once, also in the middle of a task in another project, when there is no reliable workaround, when the defect would make the result wrong, or when fixing it is clearly cheaper than working around it again and again; a fix means a restart and its own checks, so it is not free. A defect you worked around, or one that does not get in the way (a display glitch, a wrong label), is not forgotten: once the user's task is done, fix it if the fix is small, else describe it in your final answer. Keep a fix small; read that repository's SEV.md first (it is shown below when you work in it) and follow it for verifying and committing there. Give Restart a \`then\` that says how to check the fix and what to go on with, and mention the fix briefly in your final answer.

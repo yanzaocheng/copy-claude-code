@@ -9,7 +9,7 @@ import { buildTools, toolsForSubagent } from '../tools/index.js';
 import { findShell, pruneStaleShellFiles } from '../utils/shell.js';
 import { mainSystemPrompt, subagentSystemPrompt, loadCustomPrompt, activePromptSummary, promptCodeVersion } from './prompts.js';
 import { Agent } from './agent.js';
-import { isAbort } from '../providers/api.js';
+import { isAbort, modelRoute } from '../providers/api.js';
 import { McpManager } from './mcp.js';
 import { HookRunner } from './hooks.js';
 import { BackgroundTasks, taskNotification } from './tasks.js';
@@ -86,7 +86,7 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
       const autoMemory = config.autoMemoryEnabled ? { dir: memoryDir, index: loadAutoMemoryIndex(memoryDir) } : null;
       promptCache = flags.systemPrompt !== undefined
         ? flags.systemPrompt
-        : mainSystemPrompt({ cwd, model: config.model, shellName: shell.name, extra: flags.appendSystemPrompt || '', autoMemory, mcpInstructions: mcp.promptInstructions(), selfRestart: selfEdit, installedCopy: !SOURCE_CHECKOUT, snapshot: snapshotFor(cwd), customPrompt: loadCustomPrompt(cwd, { id: config.promptOverride }) });
+        : mainSystemPrompt({ cwd, model: config.model, protocol: modelRoute(config, config.model)?.protocol, shellName: shell.name, extra: flags.appendSystemPrompt || '', autoMemory, mcpInstructions: mcp.promptInstructions(), selfRestart: selfEdit, installedCopy: !SOURCE_CHECKOUT, snapshot: snapshotFor(cwd), customPrompt: loadCustomPrompt(cwd, { id: config.promptOverride }) });
       promptStale = false;
     }
     return promptCache;
@@ -139,6 +139,7 @@ export async function createRuntime({ cwd, flags = {}, io, sessionId = '' }) {
   // Every agent uses the model selected for this session, but those of the decision model when the user set one
   // (Config.agentModelSpec); effort may still be specific to the task.
   runtime.spawnSubagent = (request) => {
+    if (config.delegation === 'off') throw new Error('Sub-agent delegation is off for this session.');
     const { ctx } = request;
     const depth = (ctx.depth ?? ctx.agent?.depth ?? 0) + 1;
     const spec = config.agentModelSpec(request.def);
