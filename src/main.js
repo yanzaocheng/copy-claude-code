@@ -18,6 +18,10 @@ Options:
   --model <model>                  Model for this session: provider/model (deepseek/deepseek-v4-pro), or opus, sonnet, haiku
   --effort <level>                 Reasoning effort: none|minimal|low|medium|high|xhigh|max|ultra|persistent
   --output-format <format>         text | json | stream-json (with --print)
+  --audio <file>                   Attach local WAV, MP3, M4A, WebM or Ogg audio
+  --video <file>                   Sample local MP4, MOV or WebM (up to 12 frames + first audio track)
+                                   Media: one file, <=20 min, fresh -p with a prompt, FFmpeg + ffprobe on PATH.
+                                   Direct openai/gpt-6.3-astra only. One request, no tools or media in history.
   --append-system-prompt <text>    Append text to the system prompt
   --system-prompt <text>           Replace the system prompt
   --system-prompt-file <file>      Replace the system prompt with the contents of a file
@@ -71,6 +75,13 @@ function parseArgs(argv) {
       case '--dangerously-skip-permissions': break; // nothing to skip: there are no prompts
       case '--allowedTools': case '--allowed-tools': case '--disallowedTools': case '--disallowed-tools': skipRules(); break;
       case '--output-format': flags.outputFormat = next(); break;
+      case '--audio': case '--video': {
+        if (flags.media) return { error: 'Only one --audio or --video attachment is allowed per request.' };
+        const file = next();
+        if (!file?.trim() || file.startsWith('-')) return { error: `${a} requires a local file path.` };
+        flags.media = { kind: a.slice(2), file };
+        break;
+      }
       case '--append-system-prompt': flags.appendSystemPrompt = next(); break;
       case '--system-prompt': flags.systemPrompt = next(); break;
       case '--system-prompt-file': flags.systemPromptFile = next(); break;
@@ -173,9 +184,14 @@ export async function main(argv) {
     return 2;
   }
   if (argv[0] === '--self-check') return (await import('./selfcheck.js')).selfCheck(); // see restart.js
-  const { flags, positional } = parseArgs(argv);
+  const { flags, positional, error } = parseArgs(argv);
+  if (error) { process.stderr.write(`${error}\n`); return 2; }
   if (flags.version) { console.log(`${VERSION} (${APP_NAME})`); return 0; }
   if (flags.help) { process.stdout.write(HELP); return 0; }
+  if (flags.media && (!flags.print || flags.resume || flags.continue)) {
+    process.stderr.write('Media needs a fresh --print request. Example: sev -p --model openai/gpt-6.3-astra --audio clip.mp3 "Describe the sound"\n');
+    return 2;
+  }
 
   if (flags.systemPromptFile !== undefined) {
     if (!flags.systemPromptFile || flags.systemPromptFile.startsWith('-')) {

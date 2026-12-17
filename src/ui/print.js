@@ -7,6 +7,8 @@ import { shutdownInterpreters } from '../tools/code.js';
 import { shutdownBackgroundShells } from '../tools/bash.js';
 import { SessionStore, sessionChoices } from '../core/session.js';
 import { describePause, resumeText, shouldAnnounce } from '../providers/ratelimit.js';
+import { modelCapabilities } from '../providers/model-routing.js';
+import { readMedia } from '../providers/media.js';
 import { c } from './ansi.js';
 
 // The io of -p (see io.js). `store()`: the session's store of now (a resume replaces it).
@@ -71,6 +73,7 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   const emit = (obj) => stdout.write(JSON.stringify(obj) + '\n');
   const io = printIo({ flags, err, emit, store: () => store, promptCodeVersion: () => runtime.promptCodeVersion() });
   let store = new SessionStore(cwd);
+  if (flags.media) flags = { ...flags, noMcp: true };
   const runtime = await createRuntime({ cwd, flags, io, sessionId: store.id });
   store.choicesOf = () => sessionChoices(runtime.config);
   // (nobody to ask here: an untrusted project's hooks, MCP servers and env stay off, said once)
@@ -111,6 +114,16 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   const started = Date.now();
   let result;
   try {
+    if (flags.media) {
+      if (flags.resumeFile || !prompt?.trim()) throw new Error('Local media needs a fresh prompt.');
+      const model = runtime.agent.model;
+      const capabilities = modelCapabilities(model, runtime.config);
+      const attachment = await readMedia(flags.media, cwd, model, capabilities, ctrl.signal);
+      runtime.agent.tools = [];
+      runtime.config.env.SEV_MAX_RETRIES = '0';
+      if (flags.media.kind === 'video') err(c.yellow('Video is sampled locally, not sent as continuous video. Events between frames may be missed.'));
+      prompt = [{ type: 'text', text: prompt }, attachment];
+    }
     result = await runtime.agent.run(prompt, { signal: ctrl.signal });
     // Background agents report back before we exit, so their work is part of the answer.
     while (!result.interrupted && !ctrl.signal.aborted && (runtime.tasks.running().length || runtime.agent.notifications.length)) {
@@ -123,9 +136,12 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
       result = await runtime.agent.run(content, { signal: ctrl.signal, task });
     }
   } catch (e) {
+    // An API validation error can quote the rejected data URL. Do not copy it to a log.
+    const message = flags.media && /data:(?:audio|image)\/|;base64,|[A-Za-z0-9+/]{128}/i.test(e.message)
+      ? 'Local media request failed. The error contained attachment data and was withheld.' : e.message;
     // stream-json ends with a result as well, or its reader waits for one that never comes
-    if (format === 'json' || format === 'stream-json') emit({ type: 'result', subtype: 'error', is_error: true, error: e.message });
-    else err(c.red(`Error: ${e.message}`));
+    if (format === 'json' || format === 'stream-json') emit({ type: 'result', subtype: 'error', is_error: true, error: message });
+    else err(c.red(`Error: ${message}`));
     runtime.tasks.killAll(); runtime.mcp.close(); closeBrowser(); shutdownInterpreters(); shutdownBackgroundShells();
     return 1;
   } finally {
