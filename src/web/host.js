@@ -154,7 +154,15 @@ export class SessionHost {
   async launch({ cwd, restart = null, resumeFile = null, resumeId = null, initialChoices = null }) {
     this.launching++;
     try {
-      return await this.startSession({ cwd: checkoutCwd(cwd), restart, resumeFile, resumeId, initialChoices });
+      const actual = checkoutCwd(cwd);
+      if (restart && actual !== cwd) {
+        // Discard the old folder's generated peer name (possibly suffixed -2 etc.).
+        // An explicit /rename is restored from the transcript by loadSession.
+        const base = path.basename(cwd);
+        const generated = restart.peerName === base || (restart.peerName?.startsWith(base) && /^-\d+$/.test(restart.peerName.slice(base.length)));
+        restart = { ...restart, cwd: actual, peerName: generated ? null : restart.peerName };
+      }
+      return await this.startSession({ cwd: actual, restart, resumeFile, resumeId, initialChoices });
     } finally {
       this.launching--;
       this.check();
