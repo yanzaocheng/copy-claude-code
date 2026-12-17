@@ -129,6 +129,8 @@ export async function sessionView(dir, id) {
     const r = await api(`${base}/open`, { method: "POST", body: { terminal: !inConsole } });
     if (r.peerId) return r.peerId;
     if (!r.opened) { await navigator.clipboard.writeText(r.command).catch(() => {}); toast(`请在终端运行（已复制）：${r.command}`); return null; }
+    // An in-process session may have no peer (e.g. SEV_PEERS=0). It did not open a terminal.
+    if (inConsole && !r.how) throw new Error("会话未连接到本机控制台，请检查是否禁用了会话通信（SEV_PEERS=0）。");
     toast(`已在 ${r.how} 新标签中继续，等它上线…`);
     for (let k = 0; k < 30; k++) {
       await new Promise((res) => setTimeout(res, 1000));
