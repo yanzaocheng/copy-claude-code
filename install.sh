@@ -197,7 +197,7 @@ Type=Application
 Name=Sev 控制台
 Comment=Sev 的网页控制台
 Exec="$CMD" web --app
-Icon=$PKG_DIR/src/web/icon-512.png
+Icon=$PKG_DIR/src/web/sev-512.png
 Terminal=false
 Categories=Development;
 EOF

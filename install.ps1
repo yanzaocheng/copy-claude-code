@@ -183,7 +183,7 @@
     $shortcut = (Option 'NO_SHORTCUT') -ne '1'
     if ($shortcut) {
       $pkgDir = Join-Path $(if ($useSystem) { $prefix } else { $nodeDir }) "node_modules\$($Pkg.Replace('/', '\'))"
-      $icon = Join-Path $pkgDir 'src\web\icon.ico'
+      $icon = Join-Path $pkgDir 'src\web\sev.ico'
       $wsh = New-Object -ComObject WScript.Shell
       foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')) | Where-Object { $_ }) {
         $lnk = $wsh.CreateShortcut((Join-Path $dir 'Sev 控制台.lnk'))

@@ -70,8 +70,18 @@ test('sev web runs in the foreground, -d in the background, stop ends it', { tim
   assert.equal(r.code, 0, r.out);
   assert.equal((await ping())?.mode, 'auto');
   assert.match(r.out, /Sev web console/);
-  const manifest = await (await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`)).json();
+  const asset = (url, headers) => fetch(`http://127.0.0.1:${port}${url}`, { headers });
+  const manifest = await (await asset('/sev.webmanifest')).json();
   assert.equal(manifest.short_name, 'Sev');
+  assert.deepEqual(await (await asset('/manifest.webmanifest')).json(), manifest);
+  for (const icon of manifest.icons) {
+    const res = await asset(icon.src);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), icon.type);
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
+    assert.equal((await asset(icon.src, { 'if-none-match': res.headers.get('etag') })).status, 304);
+  }
+  assert.equal(await (await asset('/favicon.svg')).text(), await (await asset('/sev.svg')).text());
   // -d: the running console stays in the background from now on
   r = await run(['web', '-d', '--no-open']);
   assert.equal(r.code, 0, r.out);

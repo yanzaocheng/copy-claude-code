@@ -49,7 +49,7 @@ const desktopQuote = (s) => `"${String(s).replace(/(["`$\\])/g, '\\$1')}"`;
 // A shortcut written by PowerShell (WScript.Shell): the paths through the environment, the script as UTF-16
 // (-EncodedCommand), so that a user folder in Chinese survives.
 function windowsShortcut(file) {
-  const icon = path.join(INSTALL_DIR, 'src', 'web', 'icon.ico');
+  const icon = path.join(INSTALL_DIR, 'src', 'web', 'sev.ico');
   const script = [
     '$ErrorActionPreference = "Stop"',
     '$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CP_LNK)',
@@ -110,7 +110,7 @@ export async function setAutostart(enabled) {
 Type=Application
 Name=${NAME}（开机自动启动）
 Exec=${[process.execPath, ENTRY, ...ARGS].map(desktopQuote).join(' ')}
-Icon=${path.join(INSTALL_DIR, 'src', 'web', 'icon-512.png')}
+Icon=${path.join(INSTALL_DIR, 'src', 'web', 'sev-512.png')}
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true

@@ -95,7 +95,7 @@ try {
   step('检查打包内容');
   const packed = JSON.parse(run('npm', ['pack', '--dry-run', '--json', '--silent'], { capture: true }).out)[0];
   const secret = packed.files.filter((f) => /(^|\/)(\.env(\..*)?|credentials\.json|\.npmrc|jar\.txt|[^/]*\.bundle|gateway\.json|providers\.json)$/i.test(f.path));
-  const need = ['bin/sev.js', 'bin/sev-remote.js', 'bin/claude-pro.js', 'bin/claude-pro-remote.js', 'src/main.js', 'src/web/page.html', 'src/web/js/main.js', 'src/web/logo.svg', 'src/web/icon.ico', 'README.md', 'LICENSE'];
+  const need = ['bin/sev.js', 'bin/sev-remote.js', 'bin/claude-pro.js', 'bin/claude-pro-remote.js', 'src/main.js', 'src/web/page.html', 'src/web/js/main.js', 'src/web/sev.svg', 'src/web/sev.ico', 'src/web/sev.webmanifest', 'src/web/sev-192.png', 'src/web/sev-512.png', 'src/web/sev-maskable.png', 'README.md', 'LICENSE'];
   const missing = need.filter((n) => !packed.files.some((f) => f.path === n));
   if (packed.version !== version) throw new Error(`打包的版本是 ${packed.version}`);
   if (secret.length) throw new Error(`包里有不该发布的文件：${secret.map((f) => f.path).join(', ')}`);

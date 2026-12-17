@@ -48,26 +48,30 @@ const remoteCookieName = (origin) => (String(origin).startsWith('https:') ? `__H
 const SCRIPTS = fs.readdirSync(path.join(HERE, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`);
 // what the page loads when it opens a file or a terminal: CodeMirror and xterm.js, built by scripts/build-vendor.mjs
 const VENDOR = (() => { try { return fs.readdirSync(path.join(HERE, 'vendor')).filter((f) => /\.(js|css)$/.test(f)).map((f) => `vendor/${f}`); } catch { return []; } })();
+// Old URLs are still requested by previously installed PWAs. New resource names
+// also bypass the old one-day cache on the first load after upgrading.
+const PUBLIC_ASSETS = new Map([
+  ['/sev.svg', ['sev.svg', 'image/svg+xml']],
+  ['/sev.webmanifest', ['sev.webmanifest', 'application/manifest+json; charset=utf-8']],
+  ...['192', '512', 'maskable'].map((size) => [`/sev-${size}.png`, [`sev-${size}.png`, 'image/png']]),
+]);
 const STATIC = {
   '/': ['page.html', 'text/html; charset=utf-8'],
   ...Object.fromEntries(SCRIPTS.map((f) => [`/${f}`, [f, 'text/javascript; charset=utf-8']])),
   ...Object.fromEntries(VENDOR.map((f) => [`/${f}`, [f, f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8']])),
   '/app.css': ['app.css', 'text/css; charset=utf-8'],
-  '/favicon.svg': ['logo.svg', 'image/svg+xml'], // (also before 远程访问's login: its page shows it too)
-  // installing the console as an app (the browser's 「安装」): fetched without the cookie, so before any log-in
-  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
-  '/icon-192.png': ['icon-192.png', 'image/png'],
-  '/icon-512.png': ['icon-512.png', 'image/png'],
-  '/icon-maskable.png': ['icon-maskable.png', 'image/png'],
+  ...Object.fromEntries(PUBLIC_ASSETS),
 };
-// what is served before the log-in of 远程访问 too
-const PUBLIC_ASSETS = new Set(['/favicon.svg', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable.png']);
+for (const [old, current] of [['/favicon.svg', '/sev.svg'], ['/manifest.webmanifest', '/sev.webmanifest'],
+  ...['192', '512', 'maskable'].map((size) => [`/icon-${size}.png`, `/sev-${size}.png`])]) {
+  PUBLIC_ASSETS.set(old, PUBLIC_ASSETS.get(current));
+}
 
 // What the code of the console is: the version, and in a source checkout the times of its files, so that a server
 // started by older code gives way to the new one.
 export function codeStamp() {
   const routeFiles = fs.readdirSync(path.join(HERE, 'routes')).filter((f) => f.endsWith('.js')).map((f) => path.join('routes', f));
-  const files = ['server.js', 'api.js', ...routeFiles, 'data.js', 'files.js', 'git.js', 'pty.js', 'remote-access.js', 'desktop-drop.js', 'desktop-drop.ps1', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'logo.svg', 'manifest.webmanifest'].map((f) => path.join(HERE, f));
+  const files = ['server.js', 'api.js', ...routeFiles, 'data.js', 'files.js', 'git.js', 'pty.js', 'remote-access.js', 'desktop-drop.js', 'desktop-drop.ps1', 'autostart.js', 'page.html', 'login.html', ...SCRIPTS, 'app.css', 'sev.svg', 'sev.webmanifest'].map((f) => path.join(HERE, f));
   files.push(path.join(HERE, '..', 'remote', 'live.js'), path.join(HERE, '..', 'remote', 'remote.js'), path.join(HERE, '..', 'core', 'session.js'), path.join(HERE, '..', 'providers', 'choices.js'), path.join(HERE, '..', 'config.js'), path.join(HERE, '..', 'updater.js'));
   const times = files.map((f) => { try { return Math.round(fs.statSync(f).mtimeMs); } catch { return 0; } });
   return `${VERSION}:${crypto.createHash('sha1').update(times.join(',')).digest('hex').slice(0, 10)}`;
@@ -130,7 +134,7 @@ async function serve() {
   const pages = Object.fromEntries(Object.values(STATIC).map(([file]) => [file, fs.readFileSync(path.join(HERE, file))]));
   // (the vendor files are large and change only with a version of them: the browser keeps them, asking whether they
   // changed)
-  const etags = Object.fromEntries(VENDOR.map((f) => [f, `"${crypto.createHash('sha1').update(pages[f]).digest('base64url').slice(0, 16)}"`]));
+  const etags = Object.fromEntries([...VENDOR, ...new Set([...PUBLIC_ASSETS.values()].map(([file]) => file))].map((f) => [f, `"${crypto.createHash('sha1').update(pages[f]).digest('base64url').slice(0, 16)}"`]));
   const pty = await import('./pty.js');
   const { routes, useHost, subscribeWorkspace } = await import('./api.js');
   const data = await import('./data.js');
@@ -266,8 +270,10 @@ async function serve() {
         if (!d.enabled || !ra.hasPassword(d) || !ra.sameRelay(tunnelRelay, ra.readRelay()) || !tunnel?.state.host || req.headers['x-cpweb-host'] !== tunnel.state.host) return send(res, 403, { error: '远程访问未连接' });
       }
       if (req.method === 'GET' && PUBLIC_ASSETS.has(url.pathname)) {
-        const [file, type] = STATIC[url.pathname];
-        res.writeHead(200, { 'content-type': type, 'cache-control': 'max-age=86400' });
+        const [file, type] = PUBLIC_ASSETS.get(url.pathname);
+        const headers = { 'cache-control': 'no-cache', etag: etags[file] };
+        if (req.headers['if-none-match'] === etags[file]) { res.writeHead(304, headers); return res.end(); }
+        res.writeHead(200, { 'content-type': type, ...headers });
         return res.end(pages[file]);
       }
       if (remote) {
@@ -796,6 +802,6 @@ export async function webCommand(argv = [], { interactive = Boolean(process.stdi
   }
 }
 
-if (process.argv.includes('--serve') && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv.includes('--serve') && process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   serve().catch((e) => { process.stderr.write(`${e.stack || e}\n`); process.exit(1); });
 }

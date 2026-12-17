@@ -92,7 +92,7 @@ export function browseProjectDirectories(initial, onSelect, { title = "选择项
 }
 
 export async function newView() {
-  const el = page(`<div class="chat-page"><div class="chat-tools">${dockButton()}</div><div class="welcome"><img class="welcome-logo" src="/favicon.svg" alt="" width="56" height="56"><h1>你好，今天要做什么？</h1><p class="muted">选一个项目目录，告诉它要做什么：你在这里看着它工作、随时给它发消息。</p></div><div class="chat-composer" id="ncomp"></div></div>`, "chat");
+  const el = page(`<div class="chat-page"><div class="chat-tools">${dockButton()}</div><div class="welcome"><img class="welcome-logo" src="/sev.svg" alt="" width="56" height="56"><h1>你好，今天要做什么？</h1><p class="muted">选一个项目目录，告诉它要做什么：你在这里看着它工作、随时给它发消息。</p></div><div class="chat-composer" id="ncomp"></div></div>`, "chat");
   let projects = [];
   try { projects = (await api("/api/projects")).projects; } catch { /* the folder chooser still works */ }
   if (!el.isConnected) return;

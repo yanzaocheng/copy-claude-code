@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sev">
+  <defs>
+    <linearGradient id="night" x2="68%" y2="100%">
+      <stop stop-color="#26395a"/><stop offset="1" stop-color="#091126"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="24" y1="14" x2="47" y2="49" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#96ffdb"/><stop offset="1" stop-color="#16c9db"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="37" y1="29" x2="44" y2="34" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#01566f" stop-opacity=".42"/><stop offset="1" stop-color="#01566f" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#night)"/>
+  <g>
+    <path fill="#f7fcff" d="M33 12H24C7 12 7 37 24 37H34L41 27H25C21 27 21 21 25 21H27Z"/>
+    <path fill="url(#mint)" d="M11 52H40C57 52 57 27 40 27H35L28 37H39C43 37 43 43 39 43H17Z"/>
+    <path fill="url(#fold)" d="M40 27C48 27 52 33 52.6 38L42 42C43 39 42 37 39 37H33Z"/>
+    <path fill="url(#mint)" d="M32 12H53L36 37H24L34.9 21H25.9Z"/>
+  </g>
+</svg>
