@@ -44,6 +44,15 @@
 
   function Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
   function Note($m) { Write-Host "    $m" }
+  # npm may serve an empty placeholder while reviewing the first scoped release.
+  function InstallSource($npmCmd) {
+    $version = & $npmCmd view $Pkg version --registry $Registry --prefer-online --fetch-retries=0 --fetch-timeout=8000 2>$null
+    if ($version -eq '0.0.0-stage') {
+      Note 'npm 尚未提供正式版，改用 GitHub 上的 Sev 0.34.1'
+      return 'https://codeload.github.com/yanzaocheng/copy-claude-code/tar.gz/3b9439568e4ddd80019583badb5c39a73a956172'
+    }
+    return $Pkg
+  }
   function Fetch($url, $out) { Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing -TimeoutSec 900 }
   function Probe($url) { try { $null = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 4; $true } catch { $false } }
   function MajorOf($exe) { try { [int](& $exe -p "process.versions.node.split('.')[0]" 2>$null) } catch { 0 } }
@@ -77,7 +86,8 @@
 
     if ($useSystem) {
       Step "用已安装的 Node.js $(& node.exe -v) 安装 Sev"
-      & npm.cmd install -g $Pkg --registry $Registry --no-fund --no-audit --loglevel=error
+      $source = InstallSource 'npm.cmd'
+      & npm.cmd install -g $source --registry $Registry --no-fund --no-audit --loglevel=error
       if ($LASTEXITCODE -ne 0) { throw "npm install 失败（退出码 $LASTEXITCODE）" }
       # a portable install from before would come first on PATH: this one replaces it
       foreach ($f in 'sev.cmd', 'sev') {
@@ -130,7 +140,8 @@
       $savedPath = $env:Path
       $env:Path = "$nodeDir;$env:Path" # (npm's own scripts look for node on PATH)
       try {
-        & $npm install -g $Pkg --prefix $nodeDir --loglevel=error
+        $source = InstallSource $npm
+        & $npm install -g $source --prefix $nodeDir --loglevel=error
         if ($LASTEXITCODE -ne 0) { throw "npm install 失败（退出码 $LASTEXITCODE）" }
       } finally { $env:Path = $savedPath }
       # (where the prefix puts it; not `npm root -g`, whose output npm masks where a path looks like a token)

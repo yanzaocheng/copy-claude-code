@@ -82,6 +82,17 @@ writable_dir() {
   [ -d "$p" ] && [ -w "$p" ]
 }
 
+# npm may serve an empty placeholder while reviewing the first scoped release.
+# Only for that version, use the same release from its immutable GitHub commit.
+install_source() {
+  version=$("$1" view "$PKG" version --registry "$REGISTRY" --prefer-online --fetch-retries=0 --fetch-timeout=8000 2>/dev/null || true)
+  SOURCE="$PKG"
+  if [ "$version" = 0.0.0-stage ]; then
+    note "npm 尚未提供正式版，改用 GitHub 上的 Sev 0.34.1"
+    SOURCE=https://codeload.github.com/yanzaocheng/copy-claude-code/tar.gz/3b9439568e4ddd80019583badb5c39a73a956172
+  fi
+}
+
 # ---------------------------------------------------------------- with the Node.js already installed
 USE_SYSTEM=0
 if [ "${SEV_USE_RUNTIME:-${CLAUDE_PRO_USE_RUNTIME:-0}}" != 1 ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
@@ -93,7 +104,8 @@ fi
 
 if [ "$USE_SYSTEM" = 1 ]; then
   step "用已安装的 Node.js $(node -v) 安装 Sev"
-  npm install -g "$PKG" --registry "$REGISTRY" --no-fund --no-audit --loglevel=error
+  install_source npm
+  npm install -g "$SOURCE" --registry "$REGISTRY" --no-fund --no-audit --loglevel=error
   # a portable install from before would come first on PATH: this one replaces it
   if [ -f "$BIN_DIR/sev" ] && grep -q "$MARK" "$BIN_DIR/sev" 2>/dev/null; then rm -f "$BIN_DIR/sev"; fi
   CMD="$PREFIX/bin/sev"
@@ -132,7 +144,8 @@ else
   # /update uses them too. Nothing of the user's npm configuration is touched.
   printf 'prefix=%s\nregistry=%s/\nupdate-notifier=false\nfund=false\naudit=false\n' "$NODE_DIR" "$REGISTRY" > "$NODE_DIR/lib/node_modules/npm/npmrc"
   step "安装 Sev"
-  PATH="$NODE_DIR/bin:$PATH" "$NODE_DIR/bin/npm" install -g "$PKG" --prefix "$NODE_DIR" --loglevel=error
+  PATH="$NODE_DIR/bin:$PATH" install_source "$NODE_DIR/bin/npm"
+  PATH="$NODE_DIR/bin:$PATH" "$NODE_DIR/bin/npm" install -g "$SOURCE" --prefix "$NODE_DIR" --loglevel=error
   # (where the prefix puts it; not `npm root -g`, whose output npm masks where a path looks like a token)
   ENTRY="$NODE_DIR/lib/node_modules/$PKG/bin/sev.js"
   [ -f "$ENTRY" ] || die "安装后没有找到 $ENTRY"
