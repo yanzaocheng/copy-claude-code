@@ -1,17 +1,11 @@
-// Providers that speak OpenAI's Chat Completions (OpenAI, OpenRouter, SiliconFlow, Volcengine Ark, Gemini, xAI, Ollama,
-// the user's own): the Anthropic SDK is given a fetch (chatFetch) that turns its POST /v1/messages into a POST
-// /chat/completions and the streamed reply back into Anthropic's events, so that everything above api.js speaks one
-// protocol. Ported from codex-gateway's translate-chat.mjs (buildChatRequest, ChatToAnthropic), which does the same
-// on the gateway for its Chat Completions upstreams.
-//
-// Lost in translation: prompt caching markers (these providers cache by themselves or not at all), Anthropic's server
-// tools (web search: WebSearch falls back to scraping a search page), documents other than text, and the thinking of
-// earlier turns (only the turn in progress sends its reasoning back, as these models' own APIs want).
-
+// Native Chat Completions. Build the wire request from Sev's transcript and report Sev events
+// directly. The runner owns retries and billing; no SDK or intermediate event stream.
 import crypto from 'node:crypto';
+import { fingerprint } from '../core/cache.js';
+import { wellFormed } from '../utils/text.js';
+import { requestSettings } from './model-routing.js';
 
-// Thinking made from a reply's reasoning_content carries this signature, so that it can go back with the turn it
-// belongs to, and so that an Anthropic endpoint (which cannot verify it) never gets it.
+// A local tag, also used by older sessions. Neither it nor any other signature goes on this wire.
 export const CHAT_SIGNATURE_PREFIX = 'cgwcb:';
 
 const asBlocks = (content) => (typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []);
@@ -22,12 +16,6 @@ export function upstreamToolName(name) {
   let n = String(name).replace(/[^a-zA-Z0-9_-]/g, '_');
   if (n.length > 64) n = `${n.slice(0, 55)}_${hash(name)}`;
   return n || 'tool';
-}
-
-function systemText(system) {
-  if (!system) return '';
-  if (typeof system === 'string') return system;
-  return system.filter((b) => b?.type === 'text' && b.text).map((b) => b.text).join('\n\n');
 }
 
 function sanitizeSchema(schema) {
@@ -74,41 +62,29 @@ function toolResultText(block, images) {
 // A prompt, not tool results: the current turn (whose reasoning is sent back) starts after the last one.
 const isPrompt = (message) => message?.role === 'user' && !asBlocks(message.content).some((block) => block?.type === 'tool_result');
 
-function convertTools(tools) {
+function convertTools(tools, names) {
   const out = [];
   for (const t of tools || []) {
-    if (!t || (t.type && t.type !== 'custom' && !t.input_schema)) continue; // Anthropic server tools (web search, ...)
-    out.push({ type: 'function', function: { name: upstreamToolName(t.name), description: t.description || '', parameters: sanitizeSchema(t.input_schema) } });
+    if (!t?.name || (t.type && t.type !== 'custom' && !t.input_schema)) continue; // server tools (web search, ...)
+    const name = upstreamToolName(t.name);
+    names.set(name, t.name);
+    out.push({ type: 'function', function: { name, description: t.description || '', parameters: sanitizeSchema(t.input_schema) } });
   }
   return out;
 }
 
-function toolChoice(choice) {
-  switch (choice?.type) {
-    case 'any': return 'required';
-    case 'none': return 'none';
-    case 'tool': return { type: 'function', function: { name: upstreamToolName(choice.name) } };
-    default: return null; // auto, the default
-  }
-}
-
-// Respect the fixed effort chosen for this provider/model. Ultra is an orchestration mode, not a Chat effort.
-
-// The Chat Completions request for an Anthropic Messages request. `quirks`: what this provider and model were found to
-// want ({maxCompletionTokens, noEffort, noStreamOptions}, see chatFetch).
-export function buildChatRequest(anth, { quirks = {} } = {}) {
+function chatMessages(source, system, provider) {
   const messages = [];
-  const system = systemText(anth.system);
   if (system) messages.push({ role: 'system', content: system });
-  const source = Array.isArray(anth.messages) ? anth.messages : [];
   const turnStart = source.findLastIndex(isPrompt);
   source.forEach((message, index) => {
     if (!message || typeof message !== 'object') return;
     const blocks = asBlocks(message.content);
     if (message.role === 'assistant') {
+      // Whitelist visible blocks; never spread transcript metadata or Responses replay envelopes.
       const text = blocks.filter((b) => b?.type === 'text' && b.text).map((b) => b.text).join('');
-      const reasoning = index > turnStart
-        ? blocks.filter((b) => b?.type === 'thinking' && String(b.signature || '').startsWith(CHAT_SIGNATURE_PREFIX) && b.thinking).map((b) => b.thinking).join('')
+      const reasoning = index > turnStart && !message.responses
+        ? blocks.filter((b) => b?.type === 'thinking' && b.origin === provider && typeof b.signature === 'string' && b.signature.startsWith(CHAT_SIGNATURE_PREFIX)).map((b) => b.thinking).join('')
         : '';
       const calls = blocks.filter((b) => b?.type === 'tool_use').map((b) => ({ id: b.id, type: 'function', function: { name: upstreamToolName(b.name), arguments: JSON.stringify(b.input ?? {}) } }));
       if (!text && !calls.length) return;
@@ -133,165 +109,18 @@ export function buildChatRequest(anth, { quirks = {} } = {}) {
     if (!all.length) return;
     messages.push({ role: 'user', content: all.every((p) => p.type === 'text') ? all.map((p) => p.text).join('\n\n') : all });
   });
-
-  const payload = { model: anth.model, messages, stream: true };
-  if (!quirks.noStreamOptions) payload.stream_options = { include_usage: true };
-  const max = Number(anth.max_tokens);
-  if (max > 0) payload[quirks.maxCompletionTokens ? 'max_completion_tokens' : 'max_tokens'] = max;
-  if (typeof anth.temperature === 'number') payload.temperature = anth.temperature;
-  if (Array.isArray(anth.stop_sequences) && anth.stop_sequences.length) payload.stop = anth.stop_sequences.slice(0, 4);
-  const effort = anth.output_config?.effort;
-  if (effort && !quirks.noEffort) payload.reasoning_effort = effort === 'ultra' || (effort === 'max' && !/^gpt-/i.test(anth.model)) ? 'xhigh' : effort;
-  const tools = convertTools(anth.tools);
-  if (tools.length) {
-    payload.tools = tools;
-    const choice = toolChoice(anth.tool_choice);
-    if (choice) payload.tool_choice = choice;
-  }
-  return payload;
+  return messages;
 }
 
-// Chat Completions usage as Anthropic's: prompt_tokens includes the cached ones, which are cache reads.
-export function chatUsage(u) {
-  if (!u) return { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  const prompt = Number(u.prompt_tokens) || 0;
-  const cached = Math.min(prompt, Number(u.prompt_tokens_details?.cached_tokens || u.prompt_cache_hit_tokens || u.cache_read_input_tokens || u.cached_tokens) || 0);
-  return { input_tokens: Math.max(0, prompt - cached), output_tokens: Number(u.completion_tokens) || 0, cache_read_input_tokens: cached, cache_creation_input_tokens: 0 };
+// prompt_tokens includes cache reads; completion_tokens already includes reasoning tokens.
+export function chatUsage(u = {}) {
+  const prompt = Number(u?.prompt_tokens) || 0;
+  const cached = Math.min(prompt, Number(u?.prompt_tokens_details?.cached_tokens || u?.prompt_cache_hit_tokens || u?.cache_read_input_tokens || u?.cached_tokens) || 0);
+  return { input_tokens: Math.max(0, prompt - cached), output_tokens: Number(u?.completion_tokens) || 0,
+    cache_read_input_tokens: cached, cache_creation_input_tokens: 0, reasoning_tokens: u?.completion_tokens_details?.reasoning_tokens ?? null };
 }
 
-const STOP_REASONS = { stop: 'end_turn', tool_calls: 'tool_use', function_call: 'tool_use', length: 'max_tokens', content_filter: 'refusal' };
-
-// Chat Completions chunks in (handle), Anthropic events out (onEvent), one content block after another: thinking from
-// reasoning_content (or OpenRouter's reasoning), text from content, a tool_use per tool call (its arguments streamed
-// as they come).
-export class ChatToAnthropic {
-  constructor({ model, toolNames, onEvent }) {
-    this.model = model;
-    this.toolNames = toolNames || new Map();
-    this.onEvent = onEvent;
-    this.messageId = 'msg_' + crypto.randomBytes(12).toString('hex');
-    this.index = -1;
-    this.open = null; // {key, type}
-    this.calls = new Map(); // tool call index -> {id, name, args, key, opened}
-    this.sawToolUse = false;
-    this.started = false;
-    this.done = false;
-    this.finishReason = null;
-    this.rawUsage = null;
-  }
-
-  emit(name, data) { this.onEvent(name, { type: name, ...data }); }
-
-  start() {
-    if (this.started) return;
-    this.started = true;
-    this.emit('message_start', {
-      message: { id: this.messageId, type: 'message', role: 'assistant', model: this.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
-    });
-  }
-
-  openBlock(key, contentBlock) {
-    if (this.open?.key === key) return;
-    this.closeBlock();
-    this.index += 1;
-    this.open = { key, type: contentBlock.type };
-    this.emit('content_block_start', { index: this.index, content_block: contentBlock });
-  }
-
-  closeBlock() {
-    if (!this.open) return;
-    if (this.open.type === 'thinking') this.delta({ type: 'signature_delta', signature: CHAT_SIGNATURE_PREFIX + crypto.randomBytes(8).toString('hex') });
-    this.emit('content_block_stop', { index: this.index });
-    this.open = null;
-  }
-
-  delta(delta) { this.emit('content_block_delta', { index: this.index, delta }); }
-
-  openCall(call) {
-    this.sawToolUse = true;
-    call.opened = true;
-    this.openBlock(call.key, { type: 'tool_use', id: call.id, name: this.toolNames.get(call.name) || call.name, input: {} });
-    if (call.args) this.delta({ type: 'input_json_delta', partial_json: call.args });
-  }
-
-  handle(chunk) {
-    if (this.done || !chunk || typeof chunk !== 'object') return;
-    this.start();
-    if (chunk.error) {
-      const e = chunk.error;
-      return this.fail(typeof e === 'string' ? e : e.message || e.msg || JSON.stringify(e).slice(0, 300), typeof e === 'object' ? e.code || e.type : null);
-    }
-    const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
-    const delta = choice?.delta || choice?.message || {};
-    const reasoning = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : typeof delta.reasoning === 'string' ? delta.reasoning : '';
-    if (reasoning) {
-      if (this.open?.type !== 'thinking') this.openBlock(`think:${this.index + 1}`, { type: 'thinking', thinking: '', signature: '' });
-      this.delta({ type: 'thinking_delta', thinking: reasoning });
-    }
-    if (typeof delta.content === 'string' && delta.content) {
-      if (this.open?.type !== 'text') this.openBlock(`text:${this.index + 1}`, { type: 'text', text: '' });
-      this.delta({ type: 'text_delta', text: delta.content });
-    }
-    for (const tc of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) {
-      const at = Number.isInteger(tc?.index) ? tc.index : this.calls.size;
-      let call = this.calls.get(at);
-      if (!call) {
-        call = { id: tc.id || `call_${crypto.randomBytes(12).toString('hex')}`, name: '', args: '', key: `tool:${at}`, opened: false };
-        this.calls.set(at, call);
-      }
-      if (!call.opened) {
-        if (tc.id) call.id = tc.id;
-        if (tc.function?.name) call.name = tc.function.name;
-      }
-      const args = typeof tc.function?.arguments === 'string' ? tc.function.arguments : tc.function?.arguments && typeof tc.function.arguments === 'object' ? JSON.stringify(tc.function.arguments) : '';
-      if (!call.opened) {
-        call.args += args;
-        if (call.name) this.openCall(call);
-      } else if (args && this.open?.key === call.key) this.delta({ type: 'input_json_delta', partial_json: args });
-    }
-    if (choice?.finish_reason) this.finishReason = choice.finish_reason;
-    if (chunk.usage) this.rawUsage = chunk.usage;
-  }
-
-  finish() {
-    if (this.done) return;
-    for (const call of this.calls.values()) if (!call.opened) { if (!call.name) call.name = 'unknown_tool'; this.openCall(call); }
-    this.closeBlock();
-    this.done = true;
-    const stopReason = this.sawToolUse && this.finishReason !== 'length' ? 'tool_use' : STOP_REASONS[this.finishReason] || 'end_turn';
-    this.emit('message_delta', { delta: { stop_reason: stopReason, stop_sequence: null }, usage: chatUsage(this.rawUsage) });
-    this.emit('message_stop', {});
-  }
-
-  fail(message, code) {
-    if (this.done) return;
-    this.closeBlock();
-    this.done = true;
-    const type = /rate|limit|quota/i.test(`${code} ${message}`) ? 'rate_limit_error' : /overload|capacity/i.test(message) ? 'overloaded_error' : 'api_error';
-    this.emit('error', { error: { type, message: code ? `${message} (${code})` : message } });
-  }
-
-  // The upstream stream ended: a reply without its finish is an error. (Some providers end with usage and no
-  // finish_reason after the content: taken as finished when anything came.)
-  end() {
-    if (this.done) return;
-    this.start();
-    if (this.finishReason || this.index >= 0) this.finish();
-    else this.fail('The provider\'s stream ended before the response completed');
-  }
-}
-
-// ---------------------------------------------------------------- the SDK's fetch
-
-// What each provider and model was found to want, learned from its 400s: {maxCompletionTokens, noEffort, noStreamOptions}.
-const quirksOf = new Map();
-const QUIRKS = [
-  { key: 'maxCompletionTokens', test: (text) => /max_completion_tokens/i.test(text) },
-  { key: 'noEffort', test: (text) => /reasoning[_ ]effort|reasoning_effort|unrecognized.*reasoning|reasoning.*not supported/i.test(text) },
-  { key: 'noStreamOptions', test: (text) => /stream_options/i.test(text) },
-];
-
-const errorType = (status) => (status === 401 ? 'authentication_error' : status === 403 ? 'permission_error' : status === 404 ? 'not_found_error' : status === 429 ? 'rate_limit_error' : status === 529 || status === 503 ? 'overloaded_error' : status >= 500 ? 'api_error' : 'invalid_request_error');
+const failure = (message, status = 502, headers) => Object.assign(new Error(message), { status, headers });
 
 async function upstreamMessage(res) {
   const text = await res.text().catch(() => '');
@@ -304,75 +133,224 @@ async function upstreamMessage(res) {
   }
 }
 
-// An upstream error as the SDK takes an Anthropic one: the status, the provider's words, and the headers that say when
-// to try again (Retry-After, rate limits).
-function errorResponse(status, message, headers) {
-  const keep = new Headers({ 'content-type': 'application/json' });
-  for (const [k, v] of headers || []) if (/^retry-after$|ratelimit/i.test(k)) keep.set(k, v);
-  return new Response(JSON.stringify({ type: 'error', error: { type: errorType(status), message } }), { status, headers: keep });
+function streamError(error, headers) {
+  const message = typeof error === 'string' ? error : error.message || error.msg || 'Chat Completions request failed';
+  const code = error.code || error.type || '';
+  const text = `${message} ${code}`;
+  const status = Number(error.status || code);
+  return failure(code ? `${message} (${code})` : message, status >= 400 && status < 600 ? status
+    : /rate[ _-]?limit|quota/i.test(text) ? 429 : /overload|capacity/i.test(text) ? 529
+    : /invalid|context_length|unsupported/i.test(code) ? 400 : 502, headers);
 }
 
-// The fetch for an Anthropic SDK client whose requests go to a Chat Completions endpoint: {baseURL, key, provider,
-// quirks} (quirks: what /connect found the provider to want).
-export function chatFetch({ baseURL, key, provider, quirks: known = {} }, fetchImpl = (...args) => globalThis.fetch(...args)) {
-  return async (url, init = {}) => {
-    const target = String(url);
-    if (!/\/v1\/messages(?:\?|$)/.test(target) || String(init.method || 'GET').toUpperCase() !== 'POST') {
-      return errorResponse(404, `${provider} speaks Chat Completions: ${new URL(target).pathname} is not offered`);
+// A finish_reason may precede the final usage-only chunk. Read up to [DONE] or EOF, not just
+// the end of the first choice. Never skip a corrupt data frame: it may contain tool arguments.
+const DONE = Symbol('done');
+async function* chunks(res, signal) {
+  if (!res.body) throw failure('Empty Chat Completions response');
+  const json = /application\/json/i.test(res.headers.get('content-type') || '');
+  let buf = '', pending = '';
+  const invalid = () => failure('Invalid JSON in Chat Completions response');
+  function* line(raw) {
+    if (!raw.trim() && pending) throw invalid();
+    if (!raw.startsWith('data:')) return;
+    const data = raw.slice(5).trim();
+    if (!data) return;
+    if (!pending && data === '[DONE]') { yield DONE; return; }
+    // Support both multi-line SSE data and providers omitting the blank line between chunks.
+    pending += pending ? `\n${data}` : data;
+    let value;
+    try { value = JSON.parse(pending); } catch { return; } // wait for the rest of this event
+    pending = '';
+    yield value;
+  }
+  for await (const text of res.body.pipeThrough(new TextDecoderStream(), { signal })) {
+    buf += text;
+    if (json) continue;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      yield* line(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
     }
-    const anth = JSON.parse(typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body));
-    const toolNames = new Map((anth.tools || []).filter((t) => t?.name).map((t) => [upstreamToolName(t.name), t.name]));
-    const quirkKey = crypto.createHash('sha256').update(JSON.stringify([provider, baseURL, key, anth.model])).digest('hex');
-    let res;
-    for (let attempt = 0; attempt <= QUIRKS.length; attempt++) {
-      const quirks = { ...known, ...quirksOf.get(quirkKey) };
-      res = await fetchImpl(`${baseURL}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${key}` },
-        body: JSON.stringify(buildChatRequest(anth, { quirks })),
-        signal: init.signal,
-      });
-      if (res.ok) break;
-      const message = await upstreamMessage(res);
-      const learned = res.status === 400 && QUIRKS.find((q) => !quirks[q.key] && q.test(message));
-      if (!learned || (learned.key === 'noEffort' && /^gpt-/i.test(anth.model) && anth.output_config?.effort)) return errorResponse(res.status, message, res.headers);
-      quirksOf.set(quirkKey, { ...quirks, [learned.key]: true }); // asked again without what it refused
+  }
+  if (json) {
+    let value;
+    try { value = JSON.parse(buf); } catch { throw invalid(); }
+    yield value;
+    yield DONE;
+  } else {
+    yield* line(buf);
+    if (pending) throw invalid();
+  }
+}
+
+const aborted = (blocks = []) => Object.assign(new Error('aborted'), { name: 'AbortError',
+  partial: blocks.filter((b) => b.type === 'text' && b.text.trim()).map((b) => ({ type: 'text', text: b.text })) });
+const timedOut = () => failure('Chat Completions request timed out', 408);
+
+async function consume(res, { model, names, provider, signal, timeout, onEvent, onCut }) {
+  const blocks = [];
+  const calls = new Map();
+  let active = null, finish = null, done = false, refused = false, usage;
+  function start(block) {
+    const index = blocks.push(block) - 1;
+    onEvent({ type: 'block_start', index, block });
+    return index;
+  }
+  function closeText() {
+    if (active !== null) onEvent({ type: 'block_stop', index: active, block: blocks[active] });
+    active = null;
+  }
+  function append(type, text) {
+    if (!text || typeof text !== 'string') return;
+    if (blocks[active]?.type !== type) {
+      closeText();
+      active = start(type === 'text' ? { type, text: '' } : { type, thinking: '', origin: provider,
+        signature: CHAT_SIGNATURE_PREFIX + crypto.randomBytes(8).toString('hex') });
     }
-    const conv = new ChatToAnthropic({ model: anth.model, toolNames, onEvent: () => {} });
-    const encoder = new TextEncoder();
-    const json = /application\/json/i.test(res.headers.get('content-type') || '');
-    const body = new ReadableStream({
-      async start(controller) {
-        conv.onEvent = (name, data) => controller.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
-        try {
-          if (json) { // a provider that answered the whole reply at once (stream not honoured)
-            conv.handle(await res.json());
-            conv.end();
-          } else {
-            const decoder = new TextDecoder();
-            let buf = '';
-            const line = (raw) => {
-              const text = raw.replace(/\r$/, '');
-              if (!text.startsWith('data:')) return;
-              const data = text.slice(5).trim();
-              if (!data) return;
-              if (data === '[DONE]') { conv.end(); return; }
-              try { conv.handle(JSON.parse(data)); } catch { /* a line that is not JSON (a comment, a keep-alive) */ }
-            };
-            for await (const chunk of res.body) {
-              buf += decoder.decode(chunk, { stream: true });
-              let nl;
-              while ((nl = buf.indexOf('\n')) >= 0) { line(buf.slice(0, nl)); buf = buf.slice(nl + 1); }
-            }
-            if (buf) line(buf);
-            conv.end();
-          }
-          controller.close();
-        } catch (e) {
-          controller.error(e);
-        }
-      },
-    });
-    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    blocks[active][type] += text;
+    onEvent({ type, index: active, text });
+  }
+  // Chat can interleave any number of calls. Their wire indexes are independent of Sev's
+  // block indexes; each stays open until the response finishes, not until another call starts.
+  function toolDelta(tc, position) {
+    closeText();
+    const at = Number.isInteger(tc.index) ? tc.index : position;
+    let call = calls.get(at);
+    if (!call) {
+      call = { id: tc.id, name: '', args: '' };
+      calls.set(at, call);
+    }
+    if (tc.id) call.id = tc.id;
+    const fn = tc.function || {};
+    if (fn.name && fn.name !== call.name) call.name += fn.name;
+    const args = typeof fn.arguments === 'string' ? fn.arguments : fn.arguments ? JSON.stringify(fn.arguments) : '';
+    call.args += args;
+    if (!call.name) return; // arguments sometimes arrive before the name
+    const opening = !call.block;
+    if (opening) {
+      call.id ||= `call_${crypto.randomBytes(12).toString('hex')}`;
+      call.block = { type: 'tool_use', input: {} };
+    }
+    call.block.id = call.id;
+    call.block.name = names.get(call.name) || call.name;
+    if (opening) call.index = start(call.block);
+    if (args || (opening && call.args)) onEvent({ type: 'tool_input', index: call.index, partial: call.args, block: call.block });
+  }
+  try {
+    for await (const chunk of chunks(res, signal)) {
+      signal.throwIfAborted();
+      if (chunk === DONE) { done = true; break; }
+      if (!chunk || typeof chunk !== 'object') throw failure('Invalid Chat Completions response');
+      if (chunk.model) model = chunk.model;
+      if (chunk.usage) usage = { ...usage, ...chunk.usage };
+      if (chunk.error) throw streamError(chunk.error, res.headers);
+      const choice = chunk.choices?.[0];
+      if (choice?.error) throw streamError(choice.error, res.headers);
+      const delta = choice?.delta || choice?.message || {};
+      append('thinking', delta.reasoning_content || delta.reasoning);
+      append('text', delta.content);
+      if (delta.refusal) { refused = true; append('text', delta.refusal); }
+      if (finish && delta.tool_calls?.length) throw failure('Tool call after Chat Completions finish');
+      if (Array.isArray(delta.tool_calls)) delta.tool_calls.forEach(toolDelta);
+      finish ||= choice?.finish_reason;
+      signal.throwIfAborted();
+    }
+    signal.throwIfAborted();
+    if (!finish && (!done || !blocks.length || calls.size)) throw failure('Chat Completions stream ended before the response completed');
+    closeText();
+    const stopReason = refused || finish === 'content_filter' ? 'refusal' : finish === 'length' ? 'max_tokens'
+      : finish && !['tool_calls', 'function_call', 'stop'].includes(finish) ? 'incomplete' : calls.size ? 'tool_use' : 'end_turn';
+    for (const { block, index, args } of calls.values()) {
+      if (!block) {
+        if (stopReason === 'tool_use') throw failure('Incomplete Chat Completions tool call');
+        continue;
+      }
+      if (stopReason === 'tool_use') {
+        let input;
+        try { input = JSON.parse(args); } catch { /* handled below */ }
+        block.input = input && typeof input === 'object' && !Array.isArray(input) ? input : { __invalid_json: args };
+      }
+      onEvent({ type: 'block_stop', index, block });
+    }
+    signal.throwIfAborted();
+    // The agent runs tool_use blocks even on a length stop. Discard the entire batch, including
+    // any syntactically complete prefix, on a truncated or refused reply.
+    const content = stopReason === 'tool_use' ? blocks : blocks.filter((b) => b.type !== 'tool_use');
+    return { message: { role: 'assistant', content }, model, usage: chatUsage(usage), stopReason,
+      ...(stopReason === 'incomplete' ? { incompleteReason: finish } : {}) };
+  } catch (err) {
+    const written = blocks.reduce((n, b) => n + (b.text || b.thinking || '').length, 0)
+      + [...calls.values()].reduce((n, call) => n + call.args.length, 0);
+    if (usage || written) {
+      const partial = chatUsage(usage);
+      onCut?.(model, { ...partial, output_tokens: Math.max(partial.output_tokens, Math.ceil(written / 4)) });
+    }
+    if (signal.aborted) throw timeout.aborted ? timedOut() : aborted(blocks);
+    throw err;
+  }
+}
+
+// /connect's quirks plus 400s learned for this endpoint, account and model only.
+const quirksOf = new Map();
+
+export function chatTransport(config, request, { ep, key, fallbackReason }) {
+  const { maxTokens, effort } = requestSettings(config, request, false);
+  const model = request.model.id;
+  const system = wellFormed(asBlocks(request.system).filter((b) => b?.type === 'text' && b.text?.trim()).map((b) => b.text).join('\n\n'));
+  const messages = wellFormed(request.messages);
+  const names = new Map();
+  const tools = convertTools(wellFormed(request.tools), names);
+  const quirks = { ...ep.quirks, ...quirksOf.get(key) };
+  const gpt = /^gpt-/i.test(model);
+  let limit = maxTokens;
+  return {
+    messages,
+    get maxTokens() { return limit; },
+    limit(n) { limit = n; },
+    async open({ signal, onEvent = () => {}, onCut }) {
+      if (signal?.aborted) throw aborted();
+      // Image fitting and token-limit recovery can change the request between attempts.
+      const payload = { model, messages: chatMessages(messages, system, ep.provider), stream: true };
+      if (!quirks.noStreamOptions) payload.stream_options = { include_usage: true };
+      if (limit > 0) payload[quirks.maxCompletionTokens ? 'max_completion_tokens' : 'max_tokens'] = limit;
+      if (effort && !quirks.noEffort) payload.reasoning_effort = effort === 'ultra' || (effort === 'max' && !gpt) ? 'xhigh' : effort;
+      if (tools.length) payload.tools = tools;
+      const sentEffort = payload.reasoning_effort || null;
+      const timeout = AbortSignal.timeout(config.apiTimeout || 600_000);
+      const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      let res;
+      try {
+        res = await fetch(`${ep.baseURL.replace(/\/+$/, '')}/chat/completions`, {
+          method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${ep.key}` },
+          body: JSON.stringify(payload), signal: combined,
+        });
+        if (!res.ok) throw failure(await upstreamMessage(res), res.status, res.headers);
+        combined.throwIfAborted();
+      } catch (err) {
+        if (combined.aborted) throw timeout.aborted ? timedOut() : aborted();
+        throw err;
+      }
+      return async () => {
+        const result = await consume(res, { model, provider: ep.provider, names, signal: combined, timeout, onEvent, onCut });
+        // Logical cache metadata for CacheStats; Chat providers do their own caching, no markers.
+        const last = messages.at(-1);
+        const marked = request.cacheMessages !== false && last?.role === 'user' && last.content?.length;
+        const caching = !config.promptCachingDisabled() && !!(system || tools.length || marked);
+        const cache = { caching, ttl: caching ? config.cacheTtl(request.cacheBucket ?? 'main') : '5m',
+          fingerprint: fingerprint({ model, system: [{ text: system }], tools, output_config: { effort: sentEffort } }) };
+        return { ...result, cache, protocol: ep.protocol, sentEffort,
+          fallbackReason: fallbackReason || (effort && quirks.noEffort ? 'unsupported_effort' : null) };
+      };
+    },
+    recover({ status, message }, emitted) {
+      if (status !== 400 || emitted) return false;
+      if (!quirks.maxCompletionTokens && limit > 0 && /max_completion_tokens/i.test(message)) quirks.maxCompletionTokens = true;
+      else if (!quirks.noStreamOptions && /stream_options/i.test(message)) quirks.noStreamOptions = true;
+      else if (!quirks.noEffort && !gpt && effort && /reasoning[_ ]effort|unrecognized.*reasoning|reasoning.*not supported/i.test(message)) quirks.noEffort = true;
+      else return false;
+      quirksOf.set(key, { ...quirksOf.get(key), ...quirks });
+      return true;
+    },
   };
 }
