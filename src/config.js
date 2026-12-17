@@ -597,7 +597,7 @@ export function savePickedModels(models) {
   return list;
 }
 
-function rememberedChoices() {
+export function rememberedChoices() {
   const entry = readJson(userSettingsFile())?.remembered?.[REMEMBERED_KEY];
   return entry && typeof entry === 'object' ? entry : {};
 }

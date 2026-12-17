@@ -183,7 +183,7 @@ export const handoverMethods = {
     this.restarts = (Array.isArray(state.restarts) ? state.restarts : []).filter((t) => Number.isFinite(t));
     this.used = state.used !== false; // (a state from before it was kept: a session in use)
     if (resumable) {
-      await this.loadSession(state.sessionFile, state.sessionId, { quiet: true });
+      await this.loadSession(state.sessionFile, state.sessionId, { quiet: true, choices: false });
       if (Array.isArray(state.todos)) this.agent.todos = state.todos;
       if (state.checkpoints) this.runtime.checkpoints.adopt(state.checkpoints);
     }

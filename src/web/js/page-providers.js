@@ -15,7 +15,7 @@ export async function providers() {
 let modelTab = null; // the provider whose tab 模型列表 shows (kept across redraws; a provider just connected gets it)
 function drawProviders(el, p) {
   $("#body", el).innerHTML = `<div id="pbody">
-      <div class="section-head"><div><h2>默认设置</h2><p>新会话用的模型和思考强度，选了就保存。会话里的 /model、/effort 只改那一个会话（并记住给下次用）；已经开着的会话要 /model default 或重启才换</p></div></div>
+      <div class="section-head"><div><h2>默认设置</h2><p>新会话用的模型和思考强度，选了就保存。会话输入框里选的模型和推理强度只改那一个会话，不影响其他会话；已经开着的会话要 /model default 才换成这里的默认</p></div></div>
       <div class="panel" id="defaults"><div class="panel-pad muted">正在读取…</div></div>
       <div class="section-head"><div><h2>模型列表</h2><p>勾选的模型出现在会话的模型菜单里，也是「默认模型」的选项（都不勾就列出全部）。列表只在点「刷新模型列表」时更新</p></div><div class="actions head-actions"><input type="search" id="modelFilter" placeholder="搜索模型…" style="width:180px"><button class="button secondary small" id="refreshModels" title="重新向 7bit.fun 和各供应商拉取模型列表">刷新模型列表</button><button class="button small" id="addProvider" title="连接 7bit.fun、DeepSeek、Kimi、OpenRouter 等供应商，或你自己的兼容接口">添加供应商</button></div></div>
       <div id="modelLists"><div class="panel panel-pad muted">正在读取…</div></div></div>`;

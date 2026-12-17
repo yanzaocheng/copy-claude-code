@@ -273,7 +273,7 @@ export async function forkSession(id, { turn, nth = 0 } = {}) {
   if (!cwd) throw httpError(409, '这个会话没有记下它的目录');
   const store = new SessionStore(cwd);
   const name = String(s.title || '会话').replace(/^分支：/, '').slice(0, 60);
-  store.append({ type: 'meta', name: `分支：${name}`, forkedFrom: { id, after: mark.after }, at: Date.now() });
+  store.append({ type: 'meta', name: `分支：${name}`, forkedFrom: { id, after: mark.after }, ...(loaded.choices || {}), at: Date.now() });
   if (loaded.systemPrompt) store.append({ type: 'meta', systemPrompt: loaded.systemPrompt, promptCode: loaded.promptCode, at: Date.now() });
   for (let i = 0; i < mark.after; i++) store.append({ type: 'message', message: loaded.messages[i], at: loaded.times[i] || Date.now() });
   store.setTurns(loaded.turns.filter((t) => t.after <= mark.after));

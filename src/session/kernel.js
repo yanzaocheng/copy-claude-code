@@ -25,7 +25,7 @@ import { SelectDialog } from '../ui/dialogs.js';
 import { DOT, toolHeader, modelInfo, resultLines, formatTokens, formatDuration } from '../ui/render.js';
 import { buildCommands, shortcutsHelp } from '../ui/commands.js';
 import { createRuntime } from '../core/runtime.js';
-import { SessionStore, firstUserText } from '../core/session.js';
+import { SessionStore, firstUserText, sessionChoices } from '../core/session.js';
 import { SessionControl } from '../core/session-control.js';
 import { sweepShells } from '../core/shells.js';
 import { estimateTokens, messageTokens } from '../core/context-meter.js';
@@ -131,9 +131,33 @@ export class SessionKernel {
     // (a listing that came in: what the input box suggests after an @ may have changed)
     this.fileIndex = new FileIndex(cwd, () => this.runtime?.config, () => this.emit('suggestions', { files: true }));
     this.storeError = (e, store) => this.notice(`Could not save the conversation to ${store.file} (${e.code || e.message}): it is written again whole before a restart, but /resume may miss what was not saved.`, 'warn');
-    this.store = new SessionStore(cwd);
-    this.store.onError = this.storeError;
+    this.attachStore(new SessionStore(cwd));
     this.on(liveView(this));
+  }
+
+  attachStore(store) {
+    store.onError = this.storeError;
+    store.choicesOf = () => sessionChoices(this.runtime?.config);
+    this.store = store;
+    return store;
+  }
+
+  // /model, /effort: this conversation's choice, written to its own file (never a default for the others).
+  saveChoices() { this.store?.saveChoices(); }
+
+  // A conversation opened again continues with its own model and effort. --model / --effort given for this run win;
+  // a model whose provider is no longer connected gives way to the default.
+  restoreChoices(saved) {
+    if (!saved) return;
+    const cfg = this.config;
+    if (saved.modelChoice && !this.flags.model) {
+      try {
+        if (cfg.providerConnected(cfg.resolveModel(saved.modelChoice).provider)) cfg.modelOverride = saved.modelChoice;
+      } catch { /* not a model any more: the default */ }
+    }
+    // (a 24-hour persistent window is chosen again for a session, never carried into a later one)
+    if (!this.flags.effort) cfg.effortOverride = saved.effortChoice && saved.effortChoice !== 'persistent' ? saved.effortChoice : null;
+    cfg.effortBoost = null;
   }
 
   // Whether this session can restart (to load new code, or for /cd): under the supervisor, or in the web console.
@@ -752,7 +776,7 @@ export class SessionKernel {
   }
 
   // `quiet`: do not print the transcript (a restart: it is still on screen).
-  async loadSession(file, id, { quiet = false, reset = false, signal } = {}) {
+  async loadSession(file, id, { quiet = false, reset = false, signal, choices = true } = {}) {
     const loaded = await this.runtime.useSession(id, async () => {
       const data = await SessionStore.loadAsync(file);
       signal?.throwIfAborted();
@@ -761,11 +785,13 @@ export class SessionKernel {
     });
     if (this.exiting) return;
     if (reset) this.agent.resetConversation();
+    // (a restart brings back the choices the process before had in memory, newer than the file's: see handover)
+    if (choices) this.restoreChoices(loaded.choices);
     this.adoptShells(id);
     this.previousSession = null; // the conversation before a /clear: resuming another one ends the offer
     this.seedOutput = [];
-    this.store = new SessionStore(this.cwd, id);
-    this.store.onError = this.storeError;
+    this.attachStore(new SessionStore(this.cwd, id));
+    this.store.choicesJson = loaded.choices ? JSON.stringify(loaded.choices) : null;
     this.runtime.trace?.setSessionId(id);
     this.topic = loaded.topic;
     this.customTitle = loaded.name;
@@ -799,8 +825,7 @@ export class SessionKernel {
   newSession() {
     const store = new SessionStore(this.cwd);
     this.runtime.useSession(store.id);
-    this.store = store;
-    this.store.onError = this.storeError;
+    this.attachStore(store);
     this.runtime.trace?.setSessionId(this.store.id);
     this.seedOutput = [];
     this.turnMarks = [];

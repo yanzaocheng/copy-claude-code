@@ -431,6 +431,12 @@ export async function compactSessions({ isOwned = () => false, root = path.join(
   return done;
 }
 
+// The model and effort a conversation runs with. Kept in its own file, so that opening it again continues with
+// them, not with what another conversation picked in the meantime.
+export function sessionChoices(config) {
+  return config ? { modelChoice: config.modelSpec || null, effortChoice: config.effortOverride ?? null } : null;
+}
+
 export class SessionStore {
   static onError = null; // (error, store): a write of the conversation failed (the first time for a store)
   onError = null; // the same for this store alone (its session's: the web console runs several in one process)
@@ -504,7 +510,21 @@ export class SessionStore {
     } finally { fs.closeSync(fd); }
   }
 
-  message(message, ordered = false) { return this.append({ type: 'message', message, at: Date.now() }, ordered); }
+  message(message, ordered = false) {
+    this.noteChoices(ordered);
+    return this.append({ type: 'message', message, at: Date.now() }, ordered);
+  }
+  // `choicesOf()` gives the conversation's current choices (sessionChoices); written when they differ from what the
+  // file holds: before the next message, or at once (saveChoices) when the conversation has a file already.
+  noteChoices(ordered = false) {
+    const now = this.choicesOf?.();
+    if (!now) return;
+    const json = JSON.stringify(now);
+    if (json === this.choicesJson) return;
+    this.choicesJson = json;
+    this.append({ type: 'meta', ...now, at: Date.now() }, ordered);
+  }
+  saveChoices() { if (this.started) this.noteChoices(); }
   toolStep(index, id, result, ordered = false) {
     const write = this.append(toolStep(index, id, result), ordered);
     return write ? write.then(() => !this.lost) : !this.lost;
@@ -630,6 +650,9 @@ function transcript(onRecord) {
       cost: Number(meta.cost) > 0 ? Number(meta.cost) : 0,
       cacheUntil: Number.isFinite(meta.cacheUntil) && meta.cacheUntil >= 0 ? meta.cacheUntil : null,
       cacheState: meta.cacheState && typeof meta.cacheState === 'object' ? meta.cacheState : null,
+      choices: typeof meta.modelChoice === 'string' && meta.modelChoice
+        ? { modelChoice: meta.modelChoice, effortChoice: typeof meta.effortChoice === 'string' && meta.effortChoice ? meta.effortChoice : null }
+        : null,
     };
   }
   return { visit, result };

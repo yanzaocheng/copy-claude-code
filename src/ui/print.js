@@ -5,7 +5,7 @@ import { createRuntime } from '../core/runtime.js';
 import { closeBrowser } from '../browser/session.js';
 import { shutdownInterpreters } from '../tools/code.js';
 import { shutdownBackgroundShells } from '../tools/bash.js';
-import { SessionStore } from '../core/session.js';
+import { SessionStore, sessionChoices } from '../core/session.js';
 import { describePause, resumeText, shouldAnnounce } from '../providers/ratelimit.js';
 import { c } from './ansi.js';
 
@@ -72,6 +72,7 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   const io = printIo({ flags, err, emit, store: () => store, promptCodeVersion: () => runtime.promptCodeVersion() });
   let store = new SessionStore(cwd);
   const runtime = await createRuntime({ cwd, flags, io, sessionId: store.id });
+  store.choicesOf = () => sessionChoices(runtime.config);
   // (nobody to ask here: an untrusted project's hooks, MCP servers and env stay off, said once)
   const skipped = runtime.config.settings.projectTrust;
   if (skipped?.needed) err(c.yellow(`This project's hooks, MCP servers and env are off: it is not trusted (${skipped.items.map((i) => i.name).join(', ')}). Trust it once in an interactive session (/trust), or set CLAUDE_PRO_TRUST_PROJECT=1.`));
@@ -88,7 +89,16 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
     runtime.agent.messages = loaded.messages;
     runtime.agent.restoreFileState(loaded.messages, loaded.times);
     runtime.agent.lastActivityAt = loaded.lastAt;
+    // the conversation's own model and effort, unless --model / --effort were given for this run
+    const saved = loaded.choices;
+    const cfg = runtime.config;
+    if (saved?.modelChoice && !flags.model) {
+      try { if (cfg.providerConnected(cfg.resolveModel(saved.modelChoice).provider)) cfg.modelOverride = saved.modelChoice; } catch { /* the default */ }
+    }
+    if (saved && !flags.effort) cfg.effortOverride = saved.effortChoice && saved.effortChoice !== 'persistent' ? saved.effortChoice : null;
     store = new SessionStore(cwd, flags.resumeId);
+    store.choicesOf = () => sessionChoices(runtime.config);
+    store.choicesJson = saved ? JSON.stringify(saved) : null;
     runtime.trace?.setSessionId(store.id);
     store.systemPrompt = loaded.systemPrompt;
     store.promptCode = loaded.promptCode;

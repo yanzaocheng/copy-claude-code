@@ -5,7 +5,7 @@ import path from 'node:path';
 import { c, glyphs, padEnd, truncate } from './ansi.js';
 import { SelectDialog, TextInputDialog } from './dialogs.js';
 import { renderTodos, resultLines, formatTokens, formatDuration } from './render.js';
-import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, applyRememberedChoices, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CONFIG_DIR } from '../config.js';
+import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, rememberedChoices, applyRememberedChoices, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CONFIG_DIR } from '../config.js';
 import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, loadGatewayModels, formatUsd } from '../providers/gateway.js';
 import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from '../providers/providers.js';
 import { modelChoices, webModelChoices, refreshModelLists, effortChoices } from '../providers/choices.js';
@@ -47,15 +47,16 @@ export function buildCommands(app) {
   const log = (...lines) => app.print(...lines);
   const out = (lines) => log(resultLines(Array.isArray(lines) ? lines : [lines]), '');
 
-  // /model and /effort choices are kept for later sessions (rememberChoice), for the provider in use; say so, or why
-  // they are not.
-  const keep = (cfg, patch, forgotten) => {
-    try {
-      rememberChoice(patch);
-      return c.dim(forgotten ? ' · the configured default from now on' : ' · kept for later sessions');
-    } catch (e) {
-      return c.yellow(` · for this session only (${e.message})`);
-    }
+  // /model and /effort change this conversation alone (kept in its file: opened again, it goes on with them). The
+  // default for new conversations is set apart: 模型与供应商 in the web console, or /config set model|effort.
+  const keep = (forgotten) => {
+    app.saveChoices?.();
+    return c.dim(forgotten ? ' · this conversation, the default for new ones' : ' · this conversation only');
+  };
+  // What a new conversation starts with (the settings, or a choice remembered by an older version).
+  const defaultChoice = (key) => {
+    const value = rememberedChoices()[key];
+    return typeof value === 'string' && value.trim() && value.trim().toLowerCase() !== 'persistent' ? value.trim() : null;
   };
 
   const reloadConfig = () => {
@@ -273,7 +274,7 @@ export function buildCommands(app) {
   add({
     name: 'model',
     argHint: '[model]',
-    description: 'Set the AI model (kept for later sessions; /model default forgets it)',
+    description: 'Set the AI model for this conversation (/model default: the one new conversations get)',
     async run(args) {
       const cfg = app.runtime.config;
       let choice = args.trim();
@@ -283,7 +284,7 @@ export function buildCommands(app) {
         if (!choice) return;
       }
       const forget = choice === '__default__' || choice === 'default';
-      const target = cfg.resolveModel(forget ? cfg.configuredModelSpec : choice);
+      const target = cfg.resolveModel(forget ? defaultChoice('model') || cfg.configuredModelSpec : choice);
       const sameProvider = target.provider === cfg.model.provider;
       const changed = target.id !== cfg.model.id || !sameProvider;
       // (Not asked at a pause for a rate limit: the cache runs out while waiting for the limit as well. Another
@@ -293,9 +294,9 @@ export function buildCommands(app) {
         cfg.effortOverride = 'auto';
         out(c.dim('Persistent mode is specific to the selected model. Effort reset to auto.'));
       }
-      cfg.modelOverride = forget ? null : choice;
+      cfg.modelOverride = forget ? defaultChoice('model') : choice;
       if (changed) app.runtime.invalidateSystemPrompt(); // the prompt names the model; the new model starts a cache of its own anyway
-      const kept = keep(cfg, { model: cfg.modelOverride }, forget);
+      const kept = keep(forget);
       await loadGatewayModels(cfg); // the window shown may come from the gateway's model list (see Config.resolveModel)
       // A turn paused for the other model's rate limit goes on with this one now (the one case in which /model runs
       // during a turn, see App.modelSwitchAtPause).
@@ -311,7 +312,7 @@ export function buildCommands(app) {
       const levels = modelEffortLevels(cfg.model, cfg);
       return levels.length ? `[${levels.join('|')}|auto|default]` : '';
     },
-    description: 'Set reasoning effort (persistent is session-only)',
+    description: 'Set reasoning effort for this conversation (/effort default: the one new conversations get)',
     async run(args) {
       const cfg = app.runtime.config;
       const model = cfg.model;
@@ -334,13 +335,13 @@ export function buildCommands(app) {
       }
       if (choice !== 'auto' && choice !== 'default' && !levels.includes(choice)) { out(c.red(`${id} does not take effort "${choice}". Use one of: ${levels.join(', ')}, auto, default`)); return; }
       const forget = choice === 'default';
-      const wanted = (forget ? cfg.configuredEffort : choice).trim().toLowerCase();
+      const wanted = (forget ? defaultChoice('effort') || cfg.configuredEffort : choice).trim().toLowerCase();
       const next = wanted && wanted !== 'auto' && wanted !== 'default' ? wanted : null;
       if (effortToSend(cfg, model, next) !== effortToSend(cfg, model, cfg.effort) && !(await confirmCacheLoss('Changing the effort'))) { out(c.dim('The effort was not changed.')); return; }
       // A 24-hour reasoning window is an explicit session choice, never a remembered default.
-      cfg.effortOverride = forget ? null : choice;
+      cfg.effortOverride = forget ? defaultChoice('effort') : choice;
       cfg.effortBoost = null; // the user's choice replaces what the model set for itself with the Effort tool
-      const note = choice === 'persistent' ? ' (this session only; may use significantly more tokens)' : keep(cfg, { effort: cfg.effortOverride }, forget);
+      const note = choice === 'persistent' ? (app.saveChoices?.(), ' (this conversation, this run only; may use significantly more tokens)') : keep(forget);
       out(`Effort set to ${c.bold(cfg.effort || 'auto')}${note}`);
     },
   });
