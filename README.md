@@ -104,7 +104,7 @@ sev -p "用 Read 工具读取 package.json，告诉我项目版本"
 | Ollama（本机） | OpenAI | localhost:11434/v1，不需要 Key |
 | 你自己的（Anthropic 兼容 / OpenAI 兼容） | 任选 | 自己填名字和地址：中转站、LM Studio、vLLM…… |
 
-同时有两种接口的供应商优先走 Anthropic 协议：思考过程、工具调用、图片都是原生的。OpenAI 协议由 Sev 在本地转换（`src/providers/openai-chat.js`，移植自 codex-gateway）：工具调用、图片、用量、`reasoning_content` 思考过程、推理强度（`/effort` → `reasoning_effort`）都会转换；提示词缓存标记和 Anthropic 的服务端工具不会发过去（WebSearch 会退回到抓取搜索页）。
+Sev 按模型和**实际连接**选择独立传输：OpenAI 和 7bit 的受支持 GPT 用 Responses；OpenAI 兼容端点用 Chat Completions；Anthropic 及其 Messages 兼容端点用 Messages。三条路径共享会话、工具权限、取消、限流与计费，不再把 Chat 请求转成 Anthropic SDK 请求。仅支持 Chat 的自定义服务不会因为模型名叫 GPT 就收到原生 Responses 专用字段。`/status` 显示协议、上次发送与上游报告的强度、降级信息和加速档位。
 
 连接时的步骤：粘贴 Key（只显示星号）→ 用 Key 请求它的模型列表（自动识别 Key 放在 `x-api-key` 还是 `Authorization: Bearer`；被拒绝可以重新粘贴）→ 从列表里选要用的模型（或“继续用当前模型”）→ 给这个模型发一个很小的请求，确认协议、Key 和模型都对，才保存。模型的上下文窗口、输出上限和价格取自 [models.dev](https://models.dev)（OpenCode 用的模型目录，缓存一天），没有收录的模型按 200k 窗口算、不计价。
 
@@ -118,6 +118,31 @@ Key 保存在 `~/.sev/providers.json`（只有你自己能读）。`/disconnect 
 ```
 
 网关地址是 `https://7bit.fun`。账户余额和用量在网关用户页查看。
+
+## 推理、任务委派与结果验收
+
+```bash
+sev --model 7bit/gpt-6.3-astra --effort max --delegate parallel
+sev config set delegation auto    # auto、off、parallel
+sev config set toolSearch auto    # auto、on、off
+```
+
+- `/delegate parallel` 鼓励同时交给不同子 Agent 的独立工作；是否拆分由模型判断。`off` 禁止启动新子 Agent，不中断已启动的任务；`auto` 按需委派。子任务会消耗用量。推理强度由 `/effort` 单独控制。旧 `ultra` 兼容为最高可用固定强度，未指定委派策略时沿用并行偏好。
+- `/effort persistent` 由用户在当前会话显式选择。OpenAI 官方直连 Astra 6.3 使用托管 `clock` 和 24 小时截止时间，不发送固定 effort；7bit 声明支持时使用 Sev **本地**截止时间和最高可用固定强度，不是官方托管模式。两者共享子任务预算（`persistentBudgetUsd` 默认 10 美元，按估算费用在下一步前暂停，不是账单硬上限），完成或阻塞就结束，不保证运行满 24 小时。
+- `/fast on` 或 `--fast` 只给受支持的 OpenAI 官方直连模型的主请求启用额外收费的加速，不用于持续任务、子任务或摘要。`/fast off` 恢复自动档。用户级 `serviceTier` 默认 `auto`，可设为 `fast`；不支持的连接不会收到该参数，显式 `--fast` 则直接报错。实际档位看 `/status`。控制台在推理菜单中也可单独设置委派和加速。
+- `toolSearch` 默认 `auto`，当可用 MCP 工具至少 8 个时按需加载。`on` 另将部分低频工具纳入搜索，`off` 全量列出。支持的 OpenAI 直连使用托管 `tool_search`，其他端点由本地 `ToolSearch` 从当前 Agent 获准的工具中检索，下一步可调用。不会从其他会话获取工具。
+- 后台命令结束后通知原任务或空闲用户，不单独唤起模型。需要等待结果时 `BashOutput` 可传 `wait: true`（默认等待 120 秒，最多 600 秒）或指定毫秒数。重复的大段 Read、Grep、Glob 输出只在当前上下文中仍有完全相同原文时才引用；`force: true` 可重取。不会为了节省 token 提前压缩历史。
+- `Verify` 记录目标和检查条件，不执行命令。`passed` 要求预先声明并匹配后续独立前台命令的精确结果；`observed` 表示模型记录的观察；未核实、待检查、失败、阻塞分别是 `unverified`、`pending`、`failed`、`blocked`。`/status` 和非交互 JSON 可查看状态。只做提醒，不会为验证重复执行发布、部署或安装。
+
+## 音视频（OpenAI 官方直连 Astra 6.3）
+
+```bash
+sev -p --model openai/gpt-6.3-astra --audio clip.wav "概括这段录音"
+sev -p --model openai/gpt-6.3-astra --video demo.mp4 "找出画面变化的大致时间"
+sev -p --model openai/gpt-6.3-astra --video-id file-abc123 "逐段检查已上传的视频"
+```
+
+一次一个附件，使用新的 `-p` 请求和固定推理模式，不执行本地工具、不自动重发。`--audio` 发送内联音频；`--video` 在本机抽取最多 12 帧及第一条音轨发送给模型，可能漏掉帧间事件。两者需要 FFmpeg 和 ffprobe，最长 20 分钟，本地视频最大 256 MiB。`--audio-id`、`--video-id` 引用你已上传到 OpenAI 的文件，后者使用托管 `video_read`；Sev 不会调用 Files API 上传文件。媒体附件本身不会写进对话历史，提示词和回答仍会保存。
 
 ## 配置
 
@@ -414,7 +439,7 @@ src/core/                Agent 与会话，不依赖终端：
   agents.js trace.js cache.js  自定义 agent/skill、运行记录、提示词缓存规则
 src/providers/           模型厂商：
   api.js                 Anthropic SDK 封装：流式、重试、effort/thinking 参数
-  providers.js           /connect 的厂商与连接；openai-chat.js 把 OpenAI 协议转成 Anthropic 事件
+  providers.js           /connect 的厂商与连接；transports.js 调度 Responses、Chat Completions、Messages 独立传输
   gateway.js             7bit.fun 网关的登录和模型列表；ratelimit.js 限流等待；pricing.js 价格
 src/session/             会话内核（终端和网页控制台都是它的客户端）：
   kernel.js              SessionKernel：对话、回合、排队、命令、Agent 的 io；不碰屏幕和进程，问它的持有者

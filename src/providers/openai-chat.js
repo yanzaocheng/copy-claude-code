@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { fingerprint } from '../core/cache.js';
 import { wellFormed } from '../utils/text.js';
 import { requestSettings } from './model-routing.js';
+import { providerModel, parseEffortInfo, withKnownEffort } from './providers.js';
 
 // A local tag, also used by older sessions. Neither it nor any other signature goes on this wire.
 export const CHAT_SIGNATURE_PREFIX = 'cgwcb:';
@@ -303,6 +304,9 @@ export function chatTransport(config, request, { ep, key, fallbackReason }) {
   const tools = convertTools(wellFormed(request.tools), names);
   const quirks = { ...ep.quirks, ...quirksOf.get(key) };
   const gpt = /^gpt-/i.test(model);
+  // Some Chat providers really do offer max. Only use the generic xhigh
+  // fallback for unlisted non-GPT models, not for explicit native levels.
+  const maxSupported = gpt || parseEffortInfo(withKnownEffort(model, providerModel(ep.provider, model))).levels.includes('max');
   let limit = maxTokens;
   return {
     messages,
@@ -314,7 +318,7 @@ export function chatTransport(config, request, { ep, key, fallbackReason }) {
       const payload = { model, messages: chatMessages(messages, system, ep.provider), stream: true };
       if (!quirks.noStreamOptions) payload.stream_options = { include_usage: true };
       if (limit > 0) payload[quirks.maxCompletionTokens ? 'max_completion_tokens' : 'max_tokens'] = limit;
-      if (effort && !quirks.noEffort) payload.reasoning_effort = effort === 'ultra' || (effort === 'max' && !gpt) ? 'xhigh' : effort;
+      if (effort && !quirks.noEffort) payload.reasoning_effort = effort === 'max' && !maxSupported ? 'xhigh' : effort;
       if (tools.length) payload.tools = tools;
       const sentEffort = payload.reasoning_effort || null;
       const timeout = AbortSignal.timeout(config.apiTimeout || 600_000);

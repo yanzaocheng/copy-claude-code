@@ -146,6 +146,11 @@ export class SessionKernel {
     if (this.owner && this.store && this.store.id !== store.id) {
       clearTimeout(this.adoptTimer);
       releaseBackgroundShells(this.owner, this.store.id);
+      // A new conversation never inherits a slash-command opt-in to premium processing or workers.
+      if (this.runtime?.config) {
+        this.runtime.config.tierOverride = null;
+        this.runtime.config.delegationOverride = null;
+      }
     }
     store.onError = this.storeError;
     store.choicesOf = () => sessionChoices(this.runtime?.config);

@@ -290,6 +290,7 @@ export function buildCommands(app) {
       // (Not asked at a pause for a rate limit: the cache runs out while waiting for the limit as well. Another
       // provider's model of the same name has no cache of this one.)
       if (changed && !app.agent.pausedForLimit && !(await confirmCacheLoss('Switching the model', { model: sameProvider ? target.id : target.label }))) { out(c.dim('The model was not changed.')); return; }
+      if (changed && cfg.tierOverride === 'fast') cfg.tierOverride = null;
       if (changed && cfg.effort === 'persistent') {
         cfg.effortOverride = 'auto';
         out(c.dim('Persistent mode is specific to the selected model. Effort reset to auto.'));
@@ -372,7 +373,7 @@ export function buildCommands(app) {
       // A 24-hour reasoning window is an explicit session choice, never a remembered default.
       cfg.effortOverride = forget ? defaultChoice('effort') : choice;
       cfg.effortBoost = null; // the user's choice replaces what the model set for itself with the Effort tool
-      const note = choice === 'persistent' ? (app.saveChoices?.(), ' (this conversation, this run only; may use significantly more tokens)') : keep(forget);
+      const note = choice === 'persistent' ? (app.saveChoices?.(), ` (${modelCapabilities(model, cfg).persistentMode === 'hosted' ? 'OpenAI hosted' : 'Sev local deadline + highest fixed effort'}; this run only; may use significantly more tokens)`) : keep(forget);
       out(`Effort set to ${c.bold(cfg.effort || 'auto')}${note}`);
     },
   });

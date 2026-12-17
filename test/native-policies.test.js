@@ -86,6 +86,29 @@ test('premium tiers depend on the route and are reported, not assumed', async ()
   assert.equal(calls.at(-1).tools.at(-1).type, 'clock');
 });
 
+test('explicit Fast on a proxy fails before sending, with no implicit premium downgrade', async () => {
+  const cfg = loadConfig({ cwd, flags: { model: 'proxy/gpt-6.3-astra', fast: true, delegation: 'off' } });
+  assert.equal(cfg.delegation, 'off');
+  const before = calls.length;
+  await assert.rejects(streamMessage(cfg, request(cfg)), /--fast requires/);
+  assert.equal(calls.length, before);
+});
+
+test('a Chat model advertising max keeps it and never reads Messages-only options', async (t) => {
+  saveConnection('customchat', { custom: true, protocol: 'openai', baseUrl: 'https://chat.invalid/v1', apiKey: 'test',
+    models: [{ id: 'example', efforts: ['low', 'high', 'max'] }] });
+  const cfg = loadConfig({ cwd, flags: { model: 'customchat/example', effort: 'max' } });
+  Object.defineProperty(cfg, 'thinkingBudget', { get: () => assert.fail('Messages-only control') });
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://chat.invalid/v1/chat/completions');
+    const body = JSON.parse(init.body);
+    assert.equal(body.reasoning_effort, 'max');
+    assert(!('thinking' in body || 'output_config' in body));
+    return Response.json({choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }]});
+  });
+  assert.equal((await streamMessage(cfg, request(cfg))).sentEffort, 'max');
+});
+
 test('hosted search defers large catalogs, with a bounded retry when rejected', async () => {
   const cfg = makeCfg();
   replies = [Response.json({error:{message:'defer_loading unsupported'}},{status:400}), ok('default')];

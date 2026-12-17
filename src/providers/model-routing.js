@@ -144,7 +144,8 @@ export function defaultEffort(model, config = null, meta = null) {
   const info = modelMeta(config, model, meta);
   if (!effortSupported(model, config, info)) return null;
   const remote = parseEffortInfo(info).defaultLevel;
-  if (remote) return remote;
+  // Orchestration modes must never be activated by a provider's default.
+  if (remote && !['persistent', 'ultra'].includes(remote)) return remote;
   if (/^claude-(?:opus|haiku)-5-5(?:-|$)/i.test(id)) return 'medium';
   if (/^claude-(?:fable|mythos|opus-(?:5|4-[5-8])|sonnet-(?:5|4-6))(?:-|$)/i.test(id)) return 'high';
   return null;
@@ -155,9 +156,11 @@ export function defaultEffort(model, config = null, meta = null) {
 export function effortToSend(config, model, effort) {
   if (!effort) return effort;
   const info = modelMeta(config, model);
-  const levels = modelEffortLevels(model, config, info);
+  const modes = modelEffortLevels(model, config, info);
+  if (effort === 'persistent') return modes.includes('persistent') ? 'persistent' : null;
+  const levels = modes.filter((v) => v !== 'persistent');
   if (!levels.length) return null;
-  if (effort === 'ultra' && isAstra63(modelIdOf(model))) effort = 'max';
+  if (effort === 'ultra') effort = 'max';
   const mapped = parseEffortInfo(info).map?.[effort];
   return mapped && levels.includes(mapped) ? mapped : nearestEffort(effort, levels);
 }
