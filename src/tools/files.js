@@ -10,6 +10,7 @@ import { buildPreview, previewFile, splitLines } from '../utils/diff.js';
 import { fitImage, imageSize, MAX_IMAGE_BYTES } from '../utils/images.js';
 import { isAstra63, responsesRoute } from '../providers/openai-responses.js';
 import { decodeText, encodeText, encodingName } from '../utils/encoding.js';
+import { MIN_LARGE_TOKENS, resultForContext } from '../core/result-context.js';
 
 const MAX_LINES = 10_000;
 const MAX_LINE_CHARS = 20_000;
@@ -96,20 +97,15 @@ function renderNotebook(json) {
   }).join('\n\n');
 }
 
-// Compare the actual numbered output, not just a path or timestamp. Only refer back to
-// a full Read that is still visible in the recent conversation, never a pre-compaction cache.
-function justRead(messages, file, cwd, content) {
-  if (!messages || content.length < 16_000) return false;
-  for (let i = messages.length - 1; i > 0 && i >= messages.length - 8; i--) {
-    const result = messages[i], calls = messages[i - 1];
-    if (result.role !== 'user' || calls.role !== 'assistant' || !Array.isArray(calls.content) || !Array.isArray(result.content)) continue;
-    for (const call of calls.content) {
-      if (call.type !== 'tool_use' || call.name !== 'Read' || typeof call.input?.file_path !== 'string') continue;
-      if (resolvePath(call.input.file_path, cwd) !== file) continue;
-      if (result.content.some((b) => b.type === 'tool_result' && b.tool_use_id === call.id && !b.is_error && b.content === content)) return true;
-    }
-  }
-  return false;
+// Reserve only what will be shown, before marking a file as seen. Ordinary small reads
+// can still make progress near the threshold; allow_large always requires an exact fit.
+function reserveRead(ctx, content, { large = false, notebook = false } = {}) {
+  const fit = ctx.agent?.takeContext?.(content);
+  if (!fit || fit.ok || (!large && fit.tokens < MIN_LARGE_TOKENS)) return null;
+  const n = (t) => t.toLocaleString('en-US');
+  const next = notebook ? 'Look at parts of it with the Bash tool (python or jq on its JSON), or use Grep to search it.'
+    : 'Read the parts you need with offset and limit, or use the Grep tool to search for specific content.';
+  return { isError: true, content: `File content (about ${n(fit.tokens)} tokens) does not fit in the context left (about ${n(Math.max(0, fit.room))} tokens before auto-compaction). ${next}` };
 }
 
 export const ReadTool = {
@@ -183,6 +179,8 @@ Usage:
         if (rendered.length > MAX_OUTPUT_CHARS || tooManyTokens(rendered)) {
           return { isError: true, content: `Notebook content (${Math.round(rendered.length / 1024)}KB, about ${tokensOf(rendered).toLocaleString('en-US')} tokens) exceeds the maximum allowed size. Look at parts of it with the Bash tool (python or jq on its JSON), or use Grep to search it.` };
         }
+        const refused = reserveRead(ctx, rendered, { notebook: true });
+        if (refused) return refused;
         ctx.fileState.set(file, { mtimeMs: stat.mtimeMs, hash: hashOf(raw) });
         return { content: rendered, display: { summary: `Read ${(nb.cells || []).length} cells` } };
       } catch (e) {
@@ -223,13 +221,7 @@ Usage:
     let content = numberLines(slice, start, large ? Infinity : MAX_LINE_CHARS);
     // a line cut short is not seen whole either: a Write from what was shown would put "… [line truncated]" in the file
     const longLines = !large && slice.some((l) => l.length > MAX_LINE_CHARS);
-    if (large) {
-      const fit = ctx.agent?.takeContext?.(content);
-      if (fit && !fit.ok) {
-        const n = (t) => t.toLocaleString('en-US');
-        return { isError: true, content: `File content (about ${n(fit.tokens)} tokens) does not fit in the context left (about ${n(Math.max(0, fit.room))} tokens before auto-compaction). Read the parts you need with offset and limit, or use the Grep tool to search for specific content.` };
-      }
-    } else if (!input.limit && (content.length > MAX_OUTPUT_CHARS || tooManyTokens(content))) {
+    if (!large && !input.limit && (content.length > MAX_OUTPUT_CHARS || tooManyTokens(content))) {
       return { isError: true, content: `File content (${Math.round(content.length / 1024)}KB, about ${tokensOf(content).toLocaleString('en-US')} tokens) exceeds the maximum allowed size. Use the offset and limit parameters to read specific portions of the file, or use the Grep tool to search for specific content. If you need the whole file at once, pass allow_large: true.` };
     }
     let cut = false;
@@ -243,12 +235,16 @@ Usage:
       content = `${kept}${whole ? '' : '\n'}… [output cut at ${why}: line ${end} is the last one shown${whole ? '' : ', and only in part'}; read on from there with offset/limit, or pass allow_large: true to read it all at once]`;
       cut = true;
     }
+    // Keep the range marker even on a repeat: rebuildFileState uses it to deny a whole
+    // Write after a partial Read. Encoding warnings must survive too.
+    const range = end < total ? `\n\n(File has ${total} lines total; showing lines ${start}-${end}. Use offset/limit to read more.)` : '';
+    content += range + note;
+    const repeat = !cut && !longLines && resultForContext(ctx.agent?.messages, 'Read', input, content, { cwd: ctx.cwd });
+    if (repeat) content = repeat + range + note;
+    const refused = reserveRead(ctx, content, { large });
+    if (refused) return refused;
     seen(cut || longLines || start > 1 || end < total);
-    if (end < total) content += `\n\n(File has ${total} lines total; showing lines ${start}-${end}. Use offset/limit to read more.)`;
-    content += note;
-    if (!input.force && !large && !input.offset && !input.limit && !cut && !longLines && end === total && justRead(ctx.agent?.messages, file, ctx.cwd, content)) {
-      return { content: 'Unchanged: the full file is still in the recent Read result. Use force: true to see it again, or offset/limit for a section.', display: { summary: 'Unchanged since recent Read' } };
-    }
+    if (repeat) return { content, display: { summary: 'Unchanged since earlier Read' } };
     return { content, display: { summary: `Read ${slice.length} line${slice.length === 1 ? '' : 's'}` } };
   },
 };
