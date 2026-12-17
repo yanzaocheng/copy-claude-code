@@ -2,7 +2,7 @@
 // Claude Code's settings.json:
 //   "hooks": { "PreToolUse": [ { "matcher": "Bash|Edit", "hooks": [ { "type": "command", "command": "..." } ] } ],
 //              "PostToolUse": [...], "UserPromptSubmit": [...], "Stop": [...] }
-// The event payload is passed as JSON on stdin (like Claude Code) and in $CLAUDE_PRO_HOOK_INPUT; $CLAUDE_PROJECT_DIR is set too.
+// The event payload is passed as JSON on stdin (like Claude Code) and in $SEV_HOOK_INPUT; $CLAUDE_PROJECT_DIR is set too.
 // Exit code 0: fine (stdout is kept as extra context). Exit code 2: block, stderr goes to the model.
 // Any other non-zero exit code, a hook that cannot start and one that times out are reported as a warning and
 // let through, unless the hook says "onFailure": "block" (as in Claude Code): then they block like exit code 2.
@@ -28,7 +28,7 @@ function runCommand(shell, command, { cwd, payload, timeout, signal }) {
       const json = JSON.stringify(payload);
       child = spawnShell(shell, command, {
         cwd,
-        env: { ...childEnv(), CLAUDE_PRO_HOOK_INPUT: json, CLAUDE_PROJECT_DIR: cwd },
+        env: { ...childEnv(), SEV_HOOK_INPUT: json, CLAUDE_PRO_HOOK_INPUT: json, CLAUDE_PROJECT_DIR: cwd },
         stdin: json,
       });
     } catch (e) {

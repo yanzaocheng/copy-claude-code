@@ -62,7 +62,7 @@ export function takeRestartState(env = process.env) {
 
 const tidy = (text) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '').replace(/\n+Node\.js v[\d.]+\s*$/, '').trim().slice(0, 4000);
 
-// Start the program's own code in a throwaway process (`claude-pro --self-check`: every module loads, the
+// Start the program's own code in a throwaway process (`sev --self-check`: every module loads, the
 // interface comes up in a fake terminal, the tools and the system prompt are well formed) and say whether
 // it worked. Resolves {ok, output, ms}; never rejects.
 export function runSelfCheck({ root = INSTALL_DIR, signal, timeoutMs = 60_000 } = {}) {
@@ -74,7 +74,7 @@ export function runSelfCheck({ root = INSTALL_DIR, signal, timeoutMs = 60_000 } 
     let timedOut = false;
     let child;
     try {
-      child = spawn(process.execPath, [path.join(root, 'bin', 'claude-pro.js'), '--self-check'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = spawn(process.execPath, [path.join(root, 'bin', 'sev.js'), '--self-check'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (e) {
       resolve({ ok: false, output: e.message, ms: 0 });
       return;
@@ -145,5 +145,5 @@ export function watchSource(root, onChange, { files: SOURCE = /\.(m?js|json)$/i 
 // is never taken for what the session is about (see firstUserText).
 export function restartNote({ reason = '', then = '' } = {}) {
   const why = reason ? ` (${reason})` : '';
-  return `[claude-pro restarted${why}. The new code is loaded and the conversation was resumed from the saved session. ${then ? `Continue with: ${then}` : 'Carry on where you left off.'}]`;
+  return `[Sev restarted${why}. The new code is loaded and the conversation was resumed from the saved session. ${then ? `Continue with: ${then}` : 'Carry on where you left off.'}]`;
 }

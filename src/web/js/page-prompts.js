@@ -50,7 +50,7 @@ export async function promptsPage() {
   };
 
   $("#body", el).innerHTML = `
-      <div class="section-head"><div><h2>内置默认</h2><p>claude-pro 自带的系统提示词；所有自定义「替换」模式仍会自动保留环境信息、CLAUDE.md、自动记忆和 MCP 说明</p></div></div>
+      <div class="section-head"><div><h2>内置默认</h2><p>Sev 自带的系统提示词；所有自定义「替换」模式仍会自动保留环境信息、CLAUDE.md、自动记忆和 MCP 说明</p></div></div>
       <div class="panel">
         <div class="prompt-card${defaultActive ? " active" : ""}" data-id="default" data-search="内置默认 default 默认提示词">
           <div class="prompt-card-head">

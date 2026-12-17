@@ -100,7 +100,7 @@ function sessionCwd(file) {
   }
 }
 
-// Where claude-pro sessions ran lately on this computer, newest first: [{path, at}] of the directories that are
+// Where Sev sessions ran lately on this computer, newest first: [{path, at}] of the directories that are
 // still there. `projects`: the config directory's projects folder. One line read per project (its newest session's
 // first line).
 export function recentDirectories({ projects, max = MAX_RECENT }) {

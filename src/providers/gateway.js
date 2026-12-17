@@ -13,7 +13,7 @@ import { CONFIG_DIR, GATEWAY_DEFAULT_URL, normalizeGatewayUrl, noteServedModels,
 import { EFFORT_ORDER, parseEffortInfo } from './providers.js';
 
 export { GATEWAY_DEFAULT_URL, normalizeGatewayUrl };
-export const gatewayLoginFile = () => path.join(process.env.CLAUDE_PRO_CONFIG_DIR || CONFIG_DIR, 'gateway.json');
+export const gatewayLoginFile = () => path.join(CONFIG_DIR, 'gateway.json');
 
 // The login /connect saved for this gateway, {url, apiKey, account, savedAt}, or null when there is none. It is where
 // the key of every gateway request comes from: there is no environment variable or .env file for it. A login saved
@@ -67,7 +67,7 @@ const listKey = ({ url, apiKey }) => `${normalizeGatewayUrl(url)}\n${apiKey}`;
 // The last list of each gateway and key, on disk too (cache/gateway-model-lists.json; the key only as a hash): the
 // web console's pickers read it instead of asking the gateway each time they open, also after a restart. Refreshed
 // by every fetch, and by the console's 刷新模型列表 button.
-const listFile = () => path.join(process.env.CLAUDE_PRO_CONFIG_DIR || CONFIG_DIR, 'cache', 'gateway-model-lists.json');
+const listFile = () => path.join(CONFIG_DIR, 'cache', 'gateway-model-lists.json');
 const diskKey = ({ url, apiKey }) => `${normalizeGatewayUrl(url)} ${crypto.createHash('sha256').update(String(apiKey)).digest('hex').slice(0, 16)}`;
 let diskListMemo = null; // {file, at, data}, so misses on every footer frame do not keep reading disk
 const readListFile = ({ fresh = false } = {}) => {

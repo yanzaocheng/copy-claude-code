@@ -10,7 +10,7 @@ test('a model or effort picked in one conversation stays with it and never chang
   const cwd = path.join(root, 'project');
   fs.mkdirSync(cwd);
   const base = 'http://127.0.0.1:1';
-  Object.assign(process.env, { CLAUDE_PRO_CONFIG_DIR: path.join(root, 'config'), CLAUDE_PRO_GATEWAY_URL: base, CLAUDE_PRO_ONLINE: '0' });
+  Object.assign(process.env, { SEV_CONFIG_DIR: path.join(root, 'config'), SEV_GATEWAY_URL: base, SEV_ONLINE: '0' });
   const { saveGatewayLogin } = await import('../src/providers/gateway.js');
   const { loadConfig, applyRememberedChoices, rememberedChoices } = await import('../src/config.js');
   const { SessionStore, sessionChoices } = await import('../src/core/session.js');

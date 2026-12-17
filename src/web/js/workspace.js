@@ -200,7 +200,7 @@ function searchContent() {
   }, 250);
 }
 
-// 添加工作区: a folder chosen on the computer claude-pro runs on (the system's folder dialog here, the directory
+// 添加工作区: a folder chosen on the computer Sev runs on (the system's folder dialog here, the directory
 // browser from elsewhere), listed in the sidebar and opened there
 async function addWorkspaceDir() {
   const add = async (cwd) => {
@@ -413,7 +413,7 @@ export function wireSidebar() {
             if (ids.length && confirm(`归档这个项目的 ${ids.length} 个会话？`)) await archive(ids);
           } else {
             await api("/api/projects/open", { method: "POST", body: { cwd: pm.dataset.cwd, target: value } });
-            toast(value === "vscode" ? "已在运行 claude-pro 的电脑上打开 VS Code" : "已在运行 claude-pro 的电脑上打开资源管理器");
+            toast(value === "vscode" ? "已在运行 Sev 的电脑上打开 VS Code" : "已在运行 Sev 的电脑上打开资源管理器");
           }
         } catch (e) { fail(e); }
       }, { dropdown: true });

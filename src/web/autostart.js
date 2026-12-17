@@ -1,34 +1,37 @@
-// 开机自动启动: the web console started at log-in, in the background (`claude-pro web -d --no-open`), so that
+// 开机自动启动: the web console started at log-in, in the background (`sev web -d --no-open`), so that
 // 远程访问 answers from the moment the computer is on. Per system, all of it for this user alone:
 //   Windows  a shortcut in the Startup folder, its window minimized (the command ends at once; the console goes on)
 //   macOS    a LaunchAgent (~/Library/LaunchAgents), run at load
 //   Linux    an XDG autostart entry (~/.config/autostart): a desktop session's log-in; a server has none
-// The command is this claude-pro (this Node, this install): enabling it again after a move or a Node change renews it.
+// The command is this Sev (this Node, this install): enabling it again after a move or a Node change renews it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from '../utils/proc.js';
 import { INSTALL_DIR } from '../config.js';
 
-const NAME = 'claude-pro 控制台';
-const LABEL = 'fun.7bit.claude-pro.web';
-const ENTRY = path.join(INSTALL_DIR, 'bin', 'claude-pro.js');
+const NAME = 'Sev 控制台';
+const LABEL = 'fun.7bit.sev.web';
+const ENTRY = path.join(INSTALL_DIR, 'bin', 'sev.js');
+const OLD_ENTRY = path.join(INSTALL_DIR, 'bin', 'claude-pro.js');
 const ARGS = ['web', '-d', '--no-open'];
 
-function where() {
+function where(legacy = false) {
   const home = os.homedir();
   if (process.platform === 'win32') {
     const appdata = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-    return { kind: 'windows', file: path.join(appdata, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', `${NAME}.lnk`) };
+    return { kind: 'windows', file: path.join(appdata, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', legacy ? 'claude-pro 控制台.lnk' : `${NAME}.lnk`) };
   }
-  if (process.platform === 'darwin') return { kind: 'macos', file: path.join(home, 'Library', 'LaunchAgents', `${LABEL}.plist`) };
+  if (process.platform === 'darwin') return { kind: 'macos', file: path.join(home, 'Library', 'LaunchAgents', legacy ? 'fun.7bit.claude-pro.web.plist' : `${LABEL}.plist`) };
   const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
-  return { kind: 'linux', file: path.join(config, 'autostart', 'claude-pro-web.desktop') };
+  return { kind: 'linux', file: path.join(config, 'autostart', legacy ? 'claude-pro-web.desktop' : 'sev-web.desktop') };
 }
 
 // {supported, enabled, kind, file, hint}: on Linux without a desktop session there is no log-in to start it at
 export function autostartStatus() {
   const w = where();
+  const old = where(true);
+  if (!fs.existsSync(w.file) && fs.existsSync(old.file)) w.file = old.file;
   const headless = w.kind === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !fs.existsSync(path.dirname(w.file));
   return {
     supported: !headless,
@@ -75,7 +78,7 @@ export async function renewAutostart() {
   const has = (s) => buf.includes(Buffer.from(s, st.kind === 'windows' ? 'utf16le' : 'utf8'));
   // (a .lnk keeps its paths and arguments as UTF-16; the plist and the .desktop entry are text, as setAutostart writes)
   const args = st.kind === 'windows' ? ARGS.join(' ') : st.kind === 'macos' ? ARGS.map((a) => `<string>${xml(a)}</string>`).join('') : ARGS.map(desktopQuote).join(' ');
-  if (!has(ENTRY) || has(args)) return false;
+  if (!has(OLD_ENTRY) && (!has(ENTRY) || has(args))) return false;
   await setAutostart(true);
   return true;
 }
@@ -87,6 +90,9 @@ export async function setAutostart(enabled) {
     fs.rmSync(st.file, { force: true });
     return autostartStatus();
   }
+  // Replace an old shortcut only once the new one was written successfully.
+  const previous = st.file;
+  st.file = where().file;
   fs.mkdirSync(path.dirname(st.file), { recursive: true });
   if (st.kind === 'windows') await windowsShortcut(st.file);
   else if (st.kind === 'macos') {
@@ -110,5 +116,6 @@ NoDisplay=true
 X-GNOME-Autostart-enabled=true
 `);
   }
+  if (previous !== st.file) fs.rmSync(previous, { force: true });
   return autostartStatus();
 }

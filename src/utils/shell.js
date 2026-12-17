@@ -228,17 +228,17 @@ export function killTreeSync(child, { orphans = false } = {}) {
 }
 
 // The environment of what the program starts (Bash, REPL, hooks, MCP servers): non-interactive and colour free, and
-// without what makes a process a restartable session of this program (a hook that ran `claude-pro -p` was given the
+// without what makes a process a restartable session of this program (a hook that ran `sev -p` was given the
 // Restart tool and the prompt about its own source).
 export function childEnv() {
   const env = { ...process.env };
-  Object.assign(env, { GIT_EDITOR: 'true', GIT_PAGER: 'cat', PAGER: 'cat', NO_COLOR: '1', CLAUDE_PRO: '1' });
+  Object.assign(env, { GIT_EDITOR: 'true', GIT_PAGER: 'cat', PAGER: 'cat', NO_COLOR: '1', SEV: '1', CLAUDE_PRO: '1' });
   delete env.FORCE_COLOR;
   for (const key of ['CLAUDE_PRO_SUPERVISED', 'CLAUDE_PRO_RESTART_FILE', 'CLAUDE_PRO_RESTARTED']) delete env[key];
   return env;
 }
 
-// Windows: a process keeps the environment it started with and hands it on, so a program installed after claude-pro
+// Windows: a process keeps the environment it started with and hands it on, so a program installed after Sev
 // (or its console) started, by an installer that adds its folder to the PATH in the registry, was "command not found"
 // in the Bash tool and in the console's terminals, while a PowerShell the user opened anew found it (agy,
 // 2026-12-08). This appends to this process's PATH the registry's entries it lacks (at the end, so what the process
@@ -291,11 +291,11 @@ export function run(cmd, args, { cwd, timeout = 5000, maxBuffer = 1024 * 1024 } 
 }
 
 const rgWorks = new Map();
-// The ripgrep binary to use: CLAUDE_PRO_RIPGREP_PATH if it runs, else `rg` on PATH, else the copy VS Code ships
-// (Windows), else null (Grep then uses its JS scanner, about 4x slower). CLAUDE_PRO_RIPGREP_PATH=off skips
+// The ripgrep binary to use: SEV_RIPGREP_PATH if it runs, else `rg` on PATH, else the copy VS Code ships
+// (Windows), else null (Grep then uses its JS scanner, about 4x slower). SEV_RIPGREP_PATH=off skips
 // ripgrep altogether.
 export function ripgrepPath(config) {
-  const configured = String(config?.env?.CLAUDE_PRO_RIPGREP_PATH ?? process.env.CLAUDE_PRO_RIPGREP_PATH ?? '').trim();
+  const configured = String(config?.env?.SEV_RIPGREP_PATH ?? process.env.SEV_RIPGREP_PATH ?? process.env.CLAUDE_PRO_RIPGREP_PATH ?? '').trim();
   if (/^(off|none|false|0)$/i.test(configured)) return null;
   for (const c of [configured, 'rg', ...vscodeRipgreps()].filter(Boolean)) {
     if (!rgWorks.has(c)) rgWorks.set(c, run(c, ['--version']) !== null);
@@ -352,7 +352,7 @@ export function spawnShell(shell, command, { cwd, env, stdin, out = null, exitFi
   // The command is evaluated via an env var so no quoting is needed. Each command starts in the session's
   // directory: a `cd` lasts for that command only (the user's choice, 2026-11-21). On Windows the script first
   // writes its own (MSYS) process id to a file, which is how killTree finds everything under it.
-  const pidFile = isWin ? keptPidFile || path.join(os.tmpdir(), `claude-pro-pid-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`) : null;
+  const pidFile = isWin ? keptPidFile || path.join(os.tmpdir(), `sev-pid-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`) : null;
   const script = [
     ...(pidFile ? ['if [ -n "$CLAUDE_PRO_PID_FILE" ]; then echo $$ > "$CLAUDE_PRO_PID_FILE"; fi'] : []),
     // (a trap: the command's own `exit` ends the shell before any line after it)
@@ -425,7 +425,7 @@ export function pruneStaleShellFiles(dir = os.tmpdir(), maxAgeMs = 7 * 24 * 3600
   const cutoff = Date.now() - maxAgeMs;
   let removed = 0;
   for (const name of names) {
-    if (!/^claude-pro-(?:pid|cwd)-/.test(name)) continue;
+    if (!/^(?:sev|claude-pro)-(?:pid|cwd)-/.test(name)) continue;
     const file = path.join(dir, name);
     try {
       if (fs.statSync(file).mtimeMs < cutoff) { fs.rmSync(file, { force: true }); removed++; }

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 
 // No agent config, database, gateway, DNS resolution of public hosts, or real credential in these tests.
-process.env.CLAUDE_PRO_CONFIG_DIR = join(tmpdir(), `unused-relay-config-${randomUUID()}`);
+process.env.SEV_CONFIG_DIR = join(tmpdir(), `unused-relay-config-${randomUUID()}`);
 const { createConsoleRelay } = await import('../src/console-relay/server.js');
 const domain = 'console.example', ctrl = `remote.${domain}`, host = `alice.${domain}`;
 const api = '/v1/console/handle', tunnel = '/v1/console/tunnel', ask = `/internal/tunnel-ask?domain=${host}`;

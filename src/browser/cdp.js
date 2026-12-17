@@ -109,6 +109,6 @@ export class Cdp {
 
   close() {
     try { this.ws.close(); } catch { /* already closed */ }
-    this.shutdown('closed by claude-pro');
+    this.shutdown('closed by Sev');
   }
 }

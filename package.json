@@ -1,7 +1,7 @@
 {
-  "name": "@yanzc/claude-pro",
+  "name": "@yanzc/sev",
   "version": "0.34.0",
-  "description": "claude-pro: a command line coding agent for many model providers (Anthropic, OpenAI, DeepSeek, Kimi, GLM, Qwen, OpenRouter, the 7bit.fun gateway, your own endpoint...). Full access with no permission prompts; file edits are checkpointed and can be rewound.",
+  "description": "Sev: a command line coding agent for many model providers (Anthropic, OpenAI, DeepSeek, Kimi, GLM, Qwen, OpenRouter, the 7bit.fun gateway, your own endpoint...). Full access with no permission prompts; file edits are checkpointed and can be rewound.",
   "type": "module",
   "repository": {
     "type": "git",
@@ -9,6 +9,7 @@
   },
   "homepage": "https://github.com/yanzaocheng/copy-claude-code#readme",
   "keywords": [
+    "sev",
     "claude",
     "coding-agent",
     "cli",
@@ -19,8 +20,8 @@
     "ai"
   ],
   "bin": {
-    "claude-pro": "bin/claude-pro.js",
-    "claude-pro-remote": "bin/claude-pro-remote.js"
+    "sev": "bin/sev.js",
+    "sev-remote": "bin/sev-remote.js"
   },
   "files": [
     "bin/",
@@ -30,8 +31,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "start": "node bin/claude-pro.js",
-    "check": "node bin/claude-pro.js --self-check",
+    "start": "node bin/sev.js",
+    "check": "node bin/sev.js --self-check",
     "test": "node --test",
     "release": "node scripts/release.mjs"
   },

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { readJson } from '../../utils/jsonfile.js';
 import {
-  BASIC_SETTINGS, KNOWN_KEYS, loadConfig, settingsFiles, writeConfigSetting, unsetConfigSetting,
+  BASIC_SETTINGS, KNOWN_KEYS, envSetting, loadConfig, settingsFiles, writeConfigSetting, unsetConfigSetting,
   rememberChoice, pickedModels, savePickedModels,
 } from '../../config.js';
 import {
@@ -29,7 +29,7 @@ function settingsView(project) {
   const inFile = (json, key) => {
     if (!json) return undefined;
     if (Object.hasOwn(BASIC_SETTINGS, key)) return json[key] ?? (BASIC_SETTINGS[key].legacy ? json.env?.[BASIC_SETTINGS[key].legacy] : undefined);
-    return json.env?.[key];
+    return envSetting(json.env, key);
   };
   const entry = (key, basic) => ({
     key, basic,

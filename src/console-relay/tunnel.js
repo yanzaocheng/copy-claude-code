@@ -83,11 +83,11 @@ function page(res, status, title, body = '') {
   if (res.headersSent) return res.destroy(); // never signal successful EOF for an interrupted stream
   if (!res.req.complete) res.shouldKeepAlive = false;
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
-  res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · claude-pro</title><style>:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:1em}h1{font-size:1.4em}a{display:block;color:inherit;text-decoration:none;border:1px solid #8888;border-radius:.6em;margin:.6em 0;padding:.6em 1em}small{display:block;opacity:.75}</style><main><h1>${esc(title)}</h1>${body}</main></html>`);
+  res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Sev</title><style>:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:1em}h1{font-size:1.4em}a{display:block;color:inherit;text-decoration:none;border:1px solid #8888;border-radius:.6em;margin:.6em 0;padding:.6em 1em}small{display:block;opacity:.75}</style><main><h1>${esc(title)}</h1>${body}</main></html>`);
 }
 
 function chooser(res, group, domain) {
-  const pcs = [...group.computers.values()].map(({ computer, machine, version, since }) => `<a href="/__cp/use/${esc(computer)}"><strong>${esc(machine)}</strong><small>在线 · claude-pro ${esc(version)} · ${esc(new Date(since).toLocaleString('zh-CN', { hour12: false }))} 起</small></a>`);
+  const pcs = [...group.computers.values()].map(({ computer, machine, version, since }) => `<a href="/__cp/use/${esc(computer)}"><strong>${esc(machine)}</strong><small>在线 · Sev ${esc(version)} · ${esc(new Date(since).toLocaleString('zh-CN', { hour12: false }))} 起</small></a>`);
   page(res, 200, '选择电脑', `<p>${esc(group.handle)}.${esc(domain)} 有 ${pcs.length} 台电脑在线：</p>${pcs.join('')}`);
 }
 

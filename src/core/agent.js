@@ -194,7 +194,7 @@ const PROGRAM_TEXT = /^(?:<(?:system-reminder|task-notification|peer-message|bas
 const SUMMARY_TEXT = /^(?:This session is being continued|\[Summarized conversation\])/;
 // The note a restarted session goes on with (see restartNote), in front of what the user had queued meanwhile: not the
 // user's either, and in a session that restarts often those notes took the room of what the user wrote.
-const RESTART_NOTE = /^\[claude-pro restarted[\s\S]*?\](?:\n\n|$)/;
+const RESTART_NOTE = /^\[(?:Sev|claude-pro) restarted[\s\S]*?\](?:\n\n|$)/;
 
 // The user's own messages in `messages`, oldest first, to keep word for word through a compaction as Codex does: what
 // they typed ("[image]" for a picture) and what earlier summaries kept. The newest that fit in `budget` estimated

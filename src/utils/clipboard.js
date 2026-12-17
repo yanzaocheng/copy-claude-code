@@ -81,7 +81,7 @@ export function imageFromFile(file) {
 }
 
 async function readWindows(source) {
-  const outFile = path.join(os.tmpdir(), `claude-pro-clipboard-${process.pid}-${Date.now()}.img`);
+  const outFile = path.join(os.tmpdir(), `sev-clipboard-${process.pid}-${Date.now()}.img`);
   const encoded = Buffer.from(PS_SCRIPT, 'utf16le').toString('base64');
   const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
     env: { CLAUDE_PRO_IMG_OUT: outFile, CLAUDE_PRO_IMG_SOURCE: source || '' },
@@ -100,7 +100,7 @@ async function readWindows(source) {
 }
 
 async function readMac() {
-  const outFile = path.join(os.tmpdir(), `claude-pro-clipboard-${process.pid}-${Date.now()}.png`);
+  const outFile = path.join(os.tmpdir(), `sev-clipboard-${process.pid}-${Date.now()}.png`);
   const r = await run('osascript', [
     '-e', `set f to (open for access POSIX file "${outFile}" with write permission)`,
     '-e', 'try', '-e', 'write (the clipboard as «class PNGf») to f', '-e', 'end try', '-e', 'close access f',

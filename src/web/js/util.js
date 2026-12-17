@@ -98,7 +98,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 function showLoggedOut(message) {
-  main.innerHTML = `<div class="page"><div class="panel panel-pad" style="max-width:560px;margin:60px auto"><h1>需要从 claude-pro 打开</h1><p class="sub">${esc(message)}</p><p>在任意 claude-pro 会话里输入 <code>/web</code>，或在终端运行 <code>claude-pro web</code>，会自动打开并登录这个页面。</p></div></div>`;
+  main.innerHTML = `<div class="page"><div class="panel panel-pad" style="max-width:560px;margin:60px auto"><h1>需要从 Sev 打开</h1><p class="sub">${esc(message)}</p><p>在任意 Sev 会话里输入 <code>/web</code>，或在终端运行 <code>sev web</code>，会自动打开并登录这个页面。</p></div></div>`;
 }
 
 export const ICON = {

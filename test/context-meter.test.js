@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-meter-'));
-Object.assign(process.env, { CLAUDE_PRO_CONFIG_DIR: cwd, CLAUDE_PRO_GATEWAY_URL: 'http://127.0.0.1:1', CLAUDE_PRO_ONLINE: '0' });
+Object.assign(process.env, { SEV_CONFIG_DIR: cwd, SEV_GATEWAY_URL: 'http://127.0.0.1:1', SEV_ONLINE: '0' });
 after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 const { messageTokens, estimateTokens } = await import('../src/core/context-meter.js');
 const { Agent, normalizeMessages, repairToolResults } = await import('../src/core/agent.js');

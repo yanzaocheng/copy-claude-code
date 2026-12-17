@@ -148,7 +148,7 @@ async function startWebUpdate(expectedVersion) {
 // ---------------------------------------------------------------- workspace folder deletion
 
 // Whether a workspace's folder may be deleted with it: not a drive's root, not the home folder or one of its usual
-// folders, not the system's, not claude-pro's own (its code, its configuration), nor a folder holding any of them.
+// folders, not the system's, not Sev's own (its code, its configuration), nor a folder holding any of them.
 function folderDeletable(dir) {
   const d = path.resolve(dir);
   let st = null;
@@ -160,7 +160,7 @@ function folderDeletable(dir) {
     ...(isWin ? [] : ['/usr', '/etc', '/var', '/opt', '/bin', '/lib', '/System', '/Applications'])].filter(Boolean);
   for (const k of kept) {
     if (same(d, k) || inside(k, d)) throw httpError(400, `这个目录不能整个删除（它是或包含 ${k}）`);
-    if ((k === CONFIG_DIR || k === INSTALL_DIR) && inside(d, k)) throw httpError(400, `这个目录属于 claude-pro 自己（${k}），不能删除`);
+    if ((k === CONFIG_DIR || k === INSTALL_DIR) && inside(d, k)) throw httpError(400, `这个目录属于 Sev 自己（${k}），不能删除`);
   }
   return d;
 }
@@ -194,20 +194,20 @@ async function launchSession(cwd, { resumeFile = null, resumeId = null, initialC
   if (host.updating) throw httpError(409, '正在安装更新，请稍后再试');
   if (host.restarting || host.recovering) throw httpError(409, '控制台正在恢复会话，请稍后再试');
   const session = await host.launch({ cwd, resumeFile, resumeId, initialChoices });
-  if (session.exiting || !session.runtime) throw httpError(500, '会话没能启动（详情在 ~/.claude-pro/web-errors.log）');
+  if (session.exiting || !session.runtime) throw httpError(500, `会话没能启动（详情在 ${path.join(CONFIG_DIR, 'web-errors.log')}）`);
   return { opened: true, peerId: session.peers?.id || null, sessionId: session.store?.id || null };
 }
 
-// claude-pro in `cwd` in a new terminal tab (Windows Terminal when there is one, else a console window), with `args`
+// Sev in `cwd` in a new terminal tab (Windows Terminal when there is one, else a console window), with `args`
 // (ids and flags only: nothing a shell would take apart). Elsewhere than Windows only the command to run is given.
 function launchTerminal(cwd, args, title) {
-  const bin = path.join(INSTALL_DIR, 'bin', 'claude-pro.js');
-  const command = `cd "${cwd}" && claude-pro${args.length ? ` ${args.join(' ')}` : ''}`;
+  const bin = path.join(INSTALL_DIR, 'bin', 'sev.js');
+  const command = `cd "${cwd}" && sev${args.length ? ` ${args.join(' ')}` : ''}`;
   if (!isWin) return { opened: false, command };
   const wt = windowsTerminal();
   const env = { ...process.env };
   const child = wt
-    ? spawn(wt, ['-w', '0', 'new-tab', '-d', cwd, '--title', String(title || 'claude-pro').replace(/;/g, ',').slice(0, 40), process.execPath, bin, ...args], { detached: true, stdio: 'ignore', windowsHide: false, env })
+    ? spawn(wt, ['-w', '0', 'new-tab', '-d', cwd, '--title', String(title || 'Sev').replace(/;/g, ',').slice(0, 40), process.execPath, bin, ...args], { detached: true, stdio: 'ignore', windowsHide: false, env })
     : spawn('cmd.exe', ['/c', 'start', '""', '/D', `"${cwd}"`, `"${process.execPath}"`, `"${bin}"`, ...args], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env });
   child.on('error', () => {});
   child.unref();
@@ -375,7 +375,7 @@ export const sessionRoutes = [
     return { raw: { type: /^image\/(?:png|jpeg|gif|webp)$/.test(image.mediaType) ? image.mediaType : 'application/octet-stream', data: image.data } };
   }],
   ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/output\/([\w-]+)$/, (req, [dir, id, tool]) => sessionToolOutput(dir, id, tool)],
-  ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/export$/, async (req, [dir, id]) => ({ raw: { type: 'text/markdown; charset=utf-8', data: await sessionMarkdown(dir, id), name: `claude-pro-${id.slice(0, 8)}.md` } })],
+  ['GET', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/export$/, async (req, [dir, id]) => ({ raw: { type: 'text/markdown; charset=utf-8', data: await sessionMarkdown(dir, id), name: `sev-${id.slice(0, 8)}.md` } })],
   ['POST', /^\/api\/sessions\/([\w.-]+)\/([\w-]+)\/rename$/, async (req, [dir, id], body) => {
     if ((await running()).has(id) || sessionOpenIn(id)) throw httpError(409, '会话正在运行：请在它的终端里用 /rename，或在「运行中」里给它发 /rename');
     const name = renameSession(dir, id, body?.name);
@@ -419,7 +419,7 @@ export const sessionRoutes = [
     }
     const peer = findPeerById(peerId);
     const r = await peerRequest(peer, 'POST', '/command', { type, body: body || {} }, { timeout: type === 'options' ? 20_000 : 10_000 });
-    if (r.status === 404) throw httpError(409, '这个会话的 claude-pro 版本较旧，不支持网页操作');
+    if (r.status === 404) throw httpError(409, '这个会话的 Sev 版本较旧，不支持网页操作');
     if (!r.body?.ok) throw httpError(409, r.body?.error || '会话没有执行这个操作');
     if (type === 'end' || type === 'send' || type === 'interrupt') notifyWorkspace();
     return r.body;

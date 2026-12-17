@@ -132,7 +132,7 @@ addEventListener("beforeinstallprompt", (e) => {
   installPrompt = e;
   installItem.classList.remove("hidden");
 });
-addEventListener("appinstalled", () => { installPrompt = null; installItem.classList.add("hidden"); toast("已安装：桌面和开始菜单里有 claude-pro 了"); });
+addEventListener("appinstalled", () => { installPrompt = null; installItem.classList.add("hidden"); toast("已安装：桌面和开始菜单里有 Sev 了"); });
 installItem.addEventListener("click", async (e) => {
   e.preventDefault();
   if (!installPrompt) return;
@@ -168,7 +168,7 @@ function noticeNoProvider() {
     sessionStorage.setItem("cpNoProviderShown", "1");
     const m = modal({
       title: "先添加一个模型供应商",
-      body: `<p style="margin:0 0 10px">claude-pro 需要连上至少一个模型供应商才能工作：7bit.fun、DeepSeek、Kimi、OpenAI、OpenRouter……也可以是任何兼容 Anthropic 或 OpenAI 接口的服务。</p><p class="muted" style="margin:0;font-size:13px">添加之后，在「模型与供应商」里还能勾选会话里要用的模型、设置默认模型。</p>`,
+      body: `<p style="margin:0 0 10px">Sev 需要连上至少一个模型供应商才能工作：7bit.fun、DeepSeek、Kimi、OpenAI、OpenRouter……也可以是任何兼容 Anthropic 或 OpenAI 接口的服务。</p><p class="muted" style="margin:0;font-size:13px">添加之后，在「模型与供应商」里还能勾选会话里要用的模型、设置默认模型。</p>`,
       foot: '<button class="button secondary" data-close>稍后</button><button class="button" id="goAddProvider">添加供应商</button>',
     });
     $("#goAddProvider", m.el).addEventListener("click", () => {

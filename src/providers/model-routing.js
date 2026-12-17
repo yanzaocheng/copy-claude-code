@@ -85,7 +85,7 @@ const noEffort = new Set();
 export const refuseEffort = (key) => noEffort.add(key);
 const modelIdOf = (model) => (typeof model === 'string' ? model : String(model?.id || ''));
 // What is known of a model's effort: its entry in its provider's list (the gateway's, or the one /connect kept; `meta`
-// when the caller has it already), with claude-pro's own table under it (DeepSeek's levels, which its list leaves out).
+// when the caller has it already), with Sev's own table under it (DeepSeek's levels, which its list leaves out).
 const modelMeta = (config, model, meta = null) => {
   const id = modelIdOf(model);
   if (!id) return null;

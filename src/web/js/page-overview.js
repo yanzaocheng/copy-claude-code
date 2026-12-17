@@ -5,12 +5,12 @@ import { page } from "./view.js";
 import { paintBrandUpdate } from "./update.js";
 
 export async function overview() {
-  const el = page('<h1>概览</h1><p class="sub">这台电脑上的 claude-pro</p><div class="empty">正在加载…</div>');
+  const el = page('<h1>概览</h1><p class="sub">这台电脑上的 Sev</p><div class="empty">正在加载…</div>');
   let o;
   try { o = await api("/api/overview"); } catch (e) { el.innerHTML = `<h1>概览</h1><div class="empty">加载失败：${esc(e.message)}</div>`; return; }
   $("#brandVersion").textContent = `v${o.version}`;
   const gw = o.gateway;
-  el.innerHTML = `<h1>概览</h1><p class="sub">这台电脑上的 claude-pro · ${esc(o.host)}</p>
+  el.innerHTML = `<h1>概览</h1><p class="sub">这台电脑上的 Sev · ${esc(o.host)}</p>
       <div class="cards">
         <a class="panel stat" href="#/new"><div class="label">运行中的会话</div><div class="value">${o.running}</div><div class="hint">${o.busy ? `${o.busy} 个正在工作` : "都空闲"}</div></a>
         <a class="panel stat" href="#/sessions"><div class="label">会话记录</div><div class="value">${o.sessions}</div><div class="hint">${o.projects} 个项目 · 占用 ${fmtBytes(o.storage)}</div></a>

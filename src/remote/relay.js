@@ -9,7 +9,7 @@
 
 import crypto from 'node:crypto';
 import { relayAuth, pairedIds, seal, unseal, pendingUnpairs, unpairSent } from './devices.js';
-import { GATEWAY_DEFAULT_URL } from '../config.js';
+import { GATEWAY_DEFAULT_URL, envSetting } from '../config.js';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const STATUS_MS = 500; // how often the status is compared with what the relay has
@@ -19,13 +19,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const newSessionId = () => crypto.randomBytes(9).toString('base64url');
 
-// Where the relay is: the 7bit.fun gateway (it needs no account there), or CLAUDE_PRO_RELAY_URL (one's own gateway, the
+// Where the relay is: the 7bit.fun gateway (it needs no account there), or SEV_RELAY_URL (one's own gateway, the
 // tests).
-export const relayUrl = (env = process.env) => String(env.CLAUDE_PRO_RELAY_URL || GATEWAY_DEFAULT_URL).replace(/\/+$/, '');
+export const relayUrl = (env = process.env) => String(envSetting(env, 'SEV_RELAY_URL') || GATEWAY_DEFAULT_URL).replace(/\/+$/, '');
 
 // Whether an interactive session connects to the relay (when this computer is paired with another) at all: it does
-// unless CLAUDE_PRO_ONLINE=0, which the self-check and the tests set.
-export const onlineEnabled = (env = process.env) => !/^(0|false|no|off)$/i.test(env.CLAUDE_PRO_ONLINE || '');
+// unless SEV_ONLINE=0, which the self-check and the tests set.
+export const onlineEnabled = (env = process.env) => !/^(0|false|no|off)$/i.test(envSetting(env, 'SEV_ONLINE') || '');
 
 export class RelayClient {
   // handlers: message(frame) (false: not now, it is sent again on the next stream), pair(frame), status() -> object,

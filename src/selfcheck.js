@@ -1,4 +1,4 @@
-// `claude-pro --self-check`: start the program the way a session does, but in a fake terminal, and see that
+// `sev --self-check`: start the program the way a session does, but in a fake terminal, and see that
 // it comes up. A restart runs this first in a throwaway process, so that code which does not load or start
 // is found out while the session that can still fix it is running.
 
@@ -17,7 +17,7 @@ async function check() {
   const fail = (text) => problems.push(text);
   // The App starts as a session does, so that code only a real start runs is checked
   // too, but this process must not show up as a session or go online.
-  Object.assign(process.env, { CLAUDE_PRO_PEERS: '0', CLAUDE_PRO_ONLINE: '0' });
+  Object.assign(process.env, { SEV_PEERS: '0', SEV_ONLINE: '0' });
 
   let App;
   try {

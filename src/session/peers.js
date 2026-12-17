@@ -18,7 +18,7 @@ const shown = (text) => String(text ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f
 
 export const peerMethods = {
   // Register this session so that the other sessions on the machine can send it tasks. Not in the tests
-  // (which drive the App themselves) and not with CLAUDE_PRO_PEERS=0.
+  // (which drive the App themselves) and not with SEV_PEERS=0.
   async startPeer() {
     if (this.driven || !peersEnabled()) return;
     try {
@@ -40,7 +40,7 @@ export const peerMethods = {
   },
 
   // This session's name for the others.
-  peerLabel() { return this.peers?.name || this.sessionName || cleanName(path.basename(this.cwd)) || 'claude-pro'; },
+  peerLabel() { return this.peers?.name || this.sessionName || cleanName(path.basename(this.cwd)) || 'Sev'; },
 
   // /rename: the session's name, for the other sessions (@name, here and on the paired computers) and as the conversation's
   // title (the tab, /resume, the web page), instead of the topic. Returns the name it got: name-2... when another
@@ -71,7 +71,7 @@ export const peerMethods = {
       peer = found.peer;
     }
     if (peer.remote && !this.remote?.online) throw new Error(`@${peer.label} is on another computer, and this session is not connected to the relay now (/status says why).`);
-    if (!peer.remote && !this.peers) throw new Error('Talking to other sessions on this computer is off (CLAUDE_PRO_PEERS=0).');
+    if (!peer.remote && !this.peers) throw new Error('Talking to other sessions on this computer is off (SEV_PEERS=0).');
     let r;
     if (peer.remote) {
       const payload = this.relayPayload('task', text, { to: peer.id });
@@ -177,7 +177,7 @@ export const peerMethods = {
     if (msg.kind === 'notice') {
       // about a task this session sent: it waits for the user over there (the text is ours, not the other side's)
       this.print(`${c.blue('✉')} ${c.bold(`@${msg.from.name}`)} ${c.dim('got the task: it waits for its user to allow it')}`, '');
-      if (!this.userSentToPeers.has(`${msg.from.id}:${msg.inReplyTo}`)) this.agent.addReminder(`The claude-pro session ${msg.from.name} on another computer got your message; its user has to allow the task there before it runs, and its answer comes once it is done (or a refusal).`);
+      if (!this.userSentToPeers.has(`${msg.from.id}:${msg.inReplyTo}`)) this.agent.addReminder(`The Sev session ${msg.from.name} on another computer got your message; its user has to allow the task there before it runs, and its answer comes once it is done (or a refusal).`);
       return;
     }
     if (msg.kind === 'task' && msg.from.remote && !msg.authorized) {
@@ -189,7 +189,7 @@ export const peerMethods = {
     if (msg.kind === 'reply' && this.userSentToPeers.delete(`${msg.from.id}:${msg.inReplyTo}`)) {
       // the answer to something the user sent: shown, and noted for the model, without a turn of its own
       this.print(`${c.blue('✉')} ${from} ${c.dim('answered:')}`, ...renderMarkdown(shown(msg.text), { width: width - 2 }).map((l) => '  ' + l), '');
-      this.agent.addReminder(`The user sent a message to another claude-pro session, ${msg.from.name} (${msg.from.cwd}), which answered:\n${msg.text}`);
+      this.agent.addReminder(`The user sent a message to another Sev session, ${msg.from.name} (${msg.from.cwd}), which answered:\n${msg.text}`);
       return;
     }
     const display = `✉ ${msg.kind === 'reply' ? 'answer from' : 'task from'} @${msg.from.name}: ${shown(msg.text)}`;
@@ -270,7 +270,7 @@ export const peerMethods = {
       let found = resolvePeer(local, this.remotePeers, ref, { ids: false });
       if (!found.peer && !found.ambiguous && this.remote) found = resolvePeer(local, await this.refreshRemotePeers(), ref, { ids: false });
       const p = found.peer;
-      if (p) notes.push(`@${ref} is the claude-pro session "${p.label || p.name}" ${p.remote ? `on the user's computer "${p.machine}"` : 'on this computer'}, working in ${p.cwd}`);
+      if (p) notes.push(`@${ref} is the Sev session "${p.label || p.name}" ${p.remote ? `on the user's computer "${p.machine}"` : 'on this computer'}, working in ${p.cwd}`);
       else if (found.ambiguous) notes.push(found.error);
     }
     if (!notes.length) return [];

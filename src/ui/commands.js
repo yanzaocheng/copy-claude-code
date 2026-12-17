@@ -5,7 +5,7 @@ import path from 'node:path';
 import { c, glyphs, padEnd, truncate } from './ansi.js';
 import { SelectDialog, TextInputDialog } from './dialogs.js';
 import { renderTodos, resultLines, formatTokens, formatDuration } from './render.js';
-import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, rememberedChoices, applyRememberedChoices, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CONFIG_DIR } from '../config.js';
+import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, rememberedChoices, applyRememberedChoices, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CLI_NAME, CONFIG_DIR } from '../config.js';
 import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, loadGatewayModels, formatUsd } from '../providers/gateway.js';
 import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from '../providers/providers.js';
 import { modelChoices, webModelChoices, refreshModelLists, effortChoices } from '../providers/choices.js';
@@ -36,7 +36,7 @@ export function shortcutsHelp() {
     ['@ for files and sessions', '/verbose for detailed tool output'],
     ['# to memorize', 'esc to interrupt'],
     ['\\⏎ or alt+⏎ for newline', 'ctrl + l to clear, ctrl + d to exit'],
-    ['ctrl + v to paste text or an image', 'claude-pro web: the web console'],
+    ['ctrl + v to paste text or an image', 'sev web: the web console'],
   ];
   return rows.map(([a, b]) => c.dim('  ' + padEnd(a, 30) + b));
 }
@@ -100,9 +100,9 @@ export function buildCommands(app) {
         'Always review the agent\'s changes before committing them.',
         '',
         c.bold('Usage modes:'),
-        `  • REPL: ${c.bold(APP_NAME)} (interactive session)`,
-        `  • Non-interactive: ${c.bold(`${APP_NAME} -p "question"`)}`,
-        `  Run ${c.bold(`${APP_NAME} -h`)} for all command line flags`,
+        `  • REPL: ${c.bold(CLI_NAME)} (interactive session)`,
+        `  • Non-interactive: ${c.bold(`${CLI_NAME} -p "question"`)}`,
+        `  Run ${c.bold(`${CLI_NAME} -h`)} for all command line flags`,
         '',
         c.bold('Shortcuts:'),
         ...shortcutsHelp(),
@@ -193,7 +193,7 @@ export function buildCommands(app) {
     description: "Restart to load changes to the program's own source code (the conversation continues)",
     async run(args) {
       if (!app.canRestart()) {
-        out(c.red(`Restarting needs an interactive session started with \`${APP_NAME}\` (not -p, and without CLAUDE_PRO_NO_SUPERVISOR). Quit and start it again.`));
+        out(c.red(`Restarting needs an interactive session started with \`${CLI_NAME}\` (not -p, and without SEV_NO_SUPERVISOR). Quit and start it again.`));
         return;
       }
       const force = /\bforce\b/i.test(args);
@@ -377,7 +377,7 @@ export function buildCommands(app) {
         title: `Connect ${hostOf(url)}`,
         body: [
           `Make an API key on ${c.blue(page)} (创建新密钥) and paste it here.`,
-          c.dim('The key is checked with the gateway, then kept in ~/.claude-pro/gateway.json, readable by you alone.'),
+          c.dim(`The key is checked with the gateway, then kept in ${path.join(CONFIG_DIR, 'gateway.json')}, readable by you alone.`),
         ],
         question: 'API key:',
         placeholder: saved ? 'Enter: keep the saved key · or paste another (Ctrl+V)' : 'paste the key (Ctrl+V)',
@@ -441,7 +441,7 @@ export function buildCommands(app) {
         title: `Connect ${info.name}`,
         body: [
           info.keyPage ? `Make an API key on ${c.blue(info.keyPage)} and paste it here.` : `The API key for ${base}${info.keyless ? ' (none needed: Enter)' : ''}.`,
-          c.dim(`${info.protocol === 'openai' ? 'OpenAI Chat Completions' : 'Anthropic Messages API'} · ${base} · kept in ~/.claude-pro/providers.json, readable by you alone.`),
+          c.dim(`${info.protocol === 'openai' ? 'OpenAI Chat Completions' : 'Anthropic Messages API'} · ${base} · kept in ${path.join(CONFIG_DIR, 'providers.json')}, readable by you alone.`),
         ],
         question: 'API key:',
         placeholder: keep ? 'Enter: keep the saved key · or paste another (Ctrl+V)' : info.keyless ? 'Enter: no key' : 'paste the key (Ctrl+V)',
@@ -782,7 +782,7 @@ export function buildCommands(app) {
         lines.push(...files.slice(0, 30).map((f) => c.dim(`  ${f}`)));
         if (files.length > 30) lines.push(c.dim(`  … +${files.length - 30} more`));
       } else {
-        lines.push('', c.dim('Auto memory is off (CLAUDE_PRO_DISABLE_AUTO_MEMORY).'));
+        lines.push('', c.dim('Auto memory is off (SEV_DISABLE_AUTO_MEMORY).'));
       }
       out(lines);
     },
@@ -987,7 +987,7 @@ export function buildCommands(app) {
     try { view = await remoteStatus(web, action === 'on' ? 12_000 : 0); } catch (e) { out(c.red(`读不到控制台状态：${e.message}`)); return; }
     const t = view.tunnel || {};
     const lines = [];
-    if (t.status === 'online') lines.push(`${c.green('✔')} 远程访问已开启：${c.bold(c.blue(`https://${t.host}`))}`, c.dim('在手机上打开它，输入密码。电脑休眠或关机时打不开；claude-pro 的任何会话启动时都会把它重新接上。'));
+    if (t.status === 'online') lines.push(`${c.green('✔')} 远程访问已开启：${c.bold(c.blue(`https://${t.host}`))}`, c.dim('在手机上打开它，输入密码。电脑休眠或关机时打不开；Sev 的任何会话启动时都会把它重新接上。'));
     else if (t.status === 'error') lines.push(c.red(`远程访问没有接上：${t.error}`));
     else lines.push(c.yellow(`远程访问正在连接独立中继…${t.error ? c.dim(`（${t.error}）`) : ''}`));
     lines.push(c.dim(`登录着的设备 ${view.sessions?.length || 0} 台 · /web remote logout 让它们全部退出 · /web remote password 改密码 · /web remote off 关闭`));
@@ -1238,7 +1238,7 @@ export function buildCommands(app) {
     description: 'Show MCP server status',
     run() {
       const status = app.runtime.mcp.status();
-      if (!status.length) { out(c.dim('No MCP servers configured. Add them to .mcp.json or "mcpServers" in ~/.claude-pro/settings.json.')); return; }
+      if (!status.length) { out(c.dim(`No MCP servers configured. Add them to .mcp.json or "mcpServers" in ${path.join(CONFIG_DIR, 'settings.json')}.`)); return; }
       out(status.map((s) => `${s.status === 'connected' ? c.green('✔') : c.red('✘')} ${c.bold(s.name)} ${c.dim(s.status === 'connected' ? `${s.tools} tools${s.serverInfo?.name ? ` · ${s.serverInfo.name} ${s.serverInfo.version || ''}` : ''}` : s.error || s.status)}`));
     },
   });

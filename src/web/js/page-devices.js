@@ -24,7 +24,7 @@ async function draw(el, d = null) {
     : x.sessions ? `<span class="pill ok">在线 · ${x.sessions} 个会话</span>` : `<span class="pill off">没有会话在线</span>${x.lastSeen ? ` <span class="muted" style="font-size:12px">最近 ${esc(ago(x.lastSeen))}</span>` : ""}`);
   box.innerHTML = `
     <div class="panel panel-pad dev-me"><div><div class="muted" style="font-size:12.5px">本机</div><div style="font-weight:650;margin-top:2px">${esc(d.me.name)}</div>${d.me.id ? `<div class="mono faint" style="font-size:12px" title="设备 ID：第一次用到时生成，之后不变">设备 ${esc(d.me.id)}</div>` : ""}</div>
-      <div class="muted" style="font-size:12.5px;max-width:420px">同一台电脑上的会话之间直接互发任务，不需要配对。在设置里改 <span class="mono">CLAUDE_PRO_MACHINE_NAME</span> 可以给本机起个好认的名字。</div></div>
+      <div class="muted" style="font-size:12.5px;max-width:420px">同一台电脑上的会话之间直接互发任务，不需要配对。在设置里改 <span class="mono">SEV_MACHINE_NAME</span> 可以给本机起个好认的名字。</div></div>
     <div class="section-head"><div><h2>已配对的电脑</h2><p>${d.devices.length} 台</p></div></div>
     <div class="panel">${d.devices.length ? `<table class="list"><tbody>${d.devices.map((x) => `<tr>
         <td><strong>${esc(x.name)}</strong> <span class="mono faint" style="font-size:12px">${esc(x.id.slice(0, 8))}</span></td>
@@ -77,7 +77,7 @@ function addComputer(el) {
     const code = String(p.code).replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3");
     pane.innerHTML = `<div class="pair-code mono" aria-label="配对码">${esc(code)}</div>
       <div class="pair-left muted" id="pairLeft"></div>
-      <ol class="pair-steps"><li>到另一台电脑上打开 claude-pro 控制台：<b>我的电脑 → 添加电脑 → 输入配对码</b>，填上面的 9 位数字</li><li>或者在那台电脑的终端会话里输入 <span class="mono">/pair ${esc(p.code)}</span></li></ol>
+      <ol class="pair-steps"><li>到另一台电脑上打开 Sev 控制台：<b>我的电脑 → 添加电脑 → 输入配对码</b>，填上面的 9 位数字</li><li>或者在那台电脑的终端会话里输入 <span class="mono">/pair ${esc(p.code)}</span></li></ol>
       <div class="pair-wait"><span class="spinner"></span>等待另一台电脑输入…</div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">配对码 10 分钟内有效，输错 3 次就作废。只告诉你自己：知道它的人能在这 10 分钟里把他的电脑配对进来。</p>`;
     const left = () => { const s = Math.max(0, Math.round((p.expiresAt - Date.now()) / 1000)); const box = $("#pairLeft", pane); if (box) box.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} 后失效`; };

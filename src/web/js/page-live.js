@@ -55,7 +55,7 @@ export function liveView(peerId) {
     draftKey: `live:${peerId}`,
     suggest: (text, cursor) => post("suggest", { text, cursor }),
     onSend: async (text, images, { now = false } = {}) => {
-      if (/^\s*\/(exit|quit|restart|reload|update)(\s|$)/i.test(text)) throw new Error("结束、重启会话和更新 claude-pro 只能在终端里操作");
+      if (/^\s*\/(exit|quit|restart|reload|update)(\s|$)/i.test(text)) throw new Error("结束、重启会话和更新 Sev 只能在终端里操作");
       const replaceInterrupted = Boolean(editing?.replaceable && !now && !(status.turn ?? status.busy));
       const r = await post("send", { text, images, ...(now ? { now: true } : {}), ...(replaceInterrupted ? { replaceInterrupted: true } : {}) });
       if (editing) { editing = null; renderEditBar(); syncInterrupted(); }
@@ -255,7 +255,7 @@ export function liveView(peerId) {
     const busy = Boolean(status.turn ?? status.busy);
     statusAt = Date.now();
     if (status.cwd) setDockWorkspace(status.cwd);
-    $("#ltitle", el).textContent = status.title || status.name || "claude-pro";
+    $("#ltitle", el).textContent = status.title || status.name || "Sev";
     const sub = `@${esc(status.name || "")}${status.cwd ? ` · ${pathButton(status.cwd)}` : ""}${status.hidden ? "" : " · 在终端窗口里运行"}`;
     if (sub !== subShown) { $("#lsub", el).innerHTML = sub; subShown = sub; }
     $("#lmodel span", el).textContent = status.model || "模型";

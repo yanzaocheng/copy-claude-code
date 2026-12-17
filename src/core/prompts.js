@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { environmentBlock, memoryFiles } from './context.js';
-import { APP_NAME, CONFIG_DIR, INSTALL_DIR, settingsFiles } from '../config.js';
+import { APP_NAME, CLI_NAME, CONFIG_DIR, INSTALL_DIR, configRoot, settingsFiles } from '../config.js';
 
 // A fingerprint of the code that builds the main system prompt (this file and context.js). The session file keeps
 // it with the prompt, so that a conversation resumed after that code changed (an update, or a Restart after the
@@ -50,17 +50,18 @@ const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b
 export const VALID_PROMPT_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 
 export function promptFiles(cwd) {
+  const root = configRoot(cwd);
   return {
     user: path.join(CONFIG_DIR, 'system-prompt.md'),
-    project: path.join(cwd, '.claude-pro', 'system-prompt.md'),
-    local: path.join(cwd, '.claude-pro', 'system-prompt.local.md'),
+    project: path.join(root, 'system-prompt.md'),
+    local: path.join(root, 'system-prompt.local.md'),
   };
 }
 
 export function promptDirs(cwd) {
   return {
     user: path.join(CONFIG_DIR, 'prompts'),
-    project: path.join(cwd, '.claude-pro', 'prompts'),
+    project: path.join(configRoot(cwd), 'prompts'),
   };
 }
 
@@ -201,7 +202,7 @@ export function promptOptionsList(cwd, { id = undefined } = {}) {
   const active = activePromptSummary(cwd, { id });
   const presets = listPrompts(cwd);
   return [
-    { value: 'default', label: '内置默认', description: '使用 claude-pro 内置系统提示词', current: active.id === 'default' },
+    { value: 'default', label: '内置默认', description: '使用 Sev 内置系统提示词', current: active.id === 'default' },
     ...presets.map((p) => ({
       value: p.id,
       label: p.name,
@@ -221,7 +222,7 @@ export function promptCodeVersion(cwd, { id = undefined } = {}) {
 
 // The built-in instructions for the main agent (shown in Settings as the default, and replaced or appended to when the
 // user customizes the prompt; environment, memory, auto-memory and MCP sections are still added automatically).
-export const DEFAULT_MAIN_PROMPT = `You are ${APP_NAME}, an interactive command line agent. You help the user with software engineering tasks (solving bugs, adding functionality, refactoring, explaining code, running builds and tests) and with anything else they ask that you can do with your knowledge and the tools on this machine. Use the instructions below and the tools available to you to assist the user.
+export const DEFAULT_MAIN_PROMPT = `You are ${APP_NAME} (阿七), an interactive command line agent. The command to start you is \`${CLI_NAME}\`. You help the user with software engineering tasks (solving bugs, adding functionality, refactoring, explaining code, running builds and tests) and with anything else they ask that you can do with your knowledge and the tools on this machine. Use the instructions below and the tools available to you to assist the user.
 
 # Communication
 - Your output is shown in a terminal, rendered as GitHub-flavored markdown in a monospace font: keep it scannable.

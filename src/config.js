@@ -1,9 +1,9 @@
 // Ordinary settings live at the top level of settings.json; optional advanced keys live in its env block.
 // Sources, lowest precedence first:
 //   1. built-in defaults
-//   2. ~/.claude-pro/settings.json
-//   3. <project>/.claude-pro/settings.json
-//   4. <project>/.claude-pro/settings.local.json
+//   2. ~/.sev/settings.json
+//   3. <project>/.sev/settings.json
+//   4. <project>/.sev/settings.local.json
 //   5. process environment (advanced keys only)
 //   6. command line flags (--model, --effort ...)
 // The model and effort chosen with /model and /effort are remembered apart from these (see
@@ -16,6 +16,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { normalizeTtl } from './core/cache.js';
+import { CONFIG_DIR, configRoot } from './utils/config-dir.js';
 import { writeJson } from './utils/jsonfile.js';
 import { GATEWAY_PROVIDER, splitModelRef, providerModel, providerInfo, normalizeBaseUrl, connectedProviders, readConnections, knownModel } from './providers/providers.js';
 
@@ -23,7 +24,7 @@ export const INSTALL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.u
 // A source checkout (a git clone, also when npm links to one), as opposed to a copy installed from npm: the agent
 // edits its own code only in a checkout, since the next update replaces an installed copy.
 export const SOURCE_CHECKOUT = fs.existsSync(path.join(INSTALL_DIR, '.git'));
-export const CONFIG_DIR = process.env.CLAUDE_PRO_CONFIG_DIR || path.join(os.homedir(), '.claude-pro');
+export { CONFIG_DIR, configRoot };
 // The config directory holds keys, conversations, the tokens with which sessions take tasks: on a computer with other
 // users (Linux, macOS; a home directory others may enter), only its owner may enter it. (Windows keeps a user's
 // profile to that user.)
@@ -34,7 +35,8 @@ if (process.platform !== 'win32') {
     if (st.uid === process.getuid?.() && (st.mode & 0o077)) fs.chmodSync(CONFIG_DIR, 0o700);
   } catch { /* made later, as before */ }
 }
-export const APP_NAME = 'claude-pro';
+export const APP_NAME = 'Sev';
+export const CLI_NAME = 'sev';
 export const GATEWAY_DEFAULT_URL = 'https://7bit.fun';
 // The gateway's earlier address (until 2026-11-19), no longer used: a login or a setting saved with it means the same
 // gateway, so it is read as the new one (and gateway.json rewritten with it, readGatewayLogin) and no computer has to
@@ -53,7 +55,7 @@ let gatewayMemo = null; // {at, data}
 export function readGatewayLogin(url) {
   if (!gatewayMemo || Date.now() - gatewayMemo.at >= 1000) {
     let data = null;
-    const file = path.join(process.env.CLAUDE_PRO_CONFIG_DIR || CONFIG_DIR, 'gateway.json');
+    const file = path.join(CONFIG_DIR, 'gateway.json');
     try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none */ }
     // saved with the old address: the file says the new one from now on (what reads it raw sees it too)
     if (data?.url && normalizeGatewayUrl(data.url) !== String(data.url).trim().replace(/\/+$/, '')) {
@@ -77,7 +79,7 @@ export const BASIC_SETTINGS = {
   decisionModel: { default: '', description: 'Model for decisions and reviews, provider/model (e.g. 7bit/claude-fable-5-2): the Plan, architect and reviewer sub-agents run on it while the session works on its own model; empty or off: none (no architect and reviewer agents, Plan on the session model)' },
   promptCacheTtl: { default: '1h', legacy: 'CLAUDE_CODE_PROMPT_CACHE_TTL', description: 'Conversation prompt cache: 5m or 1h' },
   subagentPromptCacheTtl: { default: '5m', legacy: 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL', description: 'Sub-agent, compaction and side-query prompt cache: 5m or 1h' },
-  // `userOnly`: read from ~/.claude-pro/settings.json only. It deletes the data of every project, so a project's
+  // `userOnly`: read from ~/.sev/settings.json only. It deletes the data of every project, so a project's
   // settings file (it comes with the repository) must not lower it.
   persistentBudgetUsd: { default: 10, userOnly: true, description: 'Persistent only: pause before the next step at this estimated spend per user turn, in USD. Not a hard billing limit.' },
   cleanupPeriodDays: { default: 30, userOnly: true, description: 'Days a conversation is kept after it was last used (then deleted with its traces, as in Claude Code; at least 1)' },
@@ -86,13 +88,13 @@ export const BASIC_SETTINGS = {
 // Advanced keys, shown only by /config advanced (or config list --advanced). Settings files may also carry
 // unrelated env entries; those are left alone, but are not advertised as configuration of this program.
 export const KNOWN_KEYS = {
-  CLAUDE_PRO_MACHINE_NAME: 'This computer\'s name for sessions on your other computers (@公司 ...; default: the host name)',
-  CLAUDE_PRO_PYTHON: 'The Python interpreter the REPL tool runs (default: python on Windows, python3 elsewhere, from PATH)',
+  SEV_MACHINE_NAME: 'This computer\'s name for sessions on your other computers (@公司 ...; default: the host name)',
+  SEV_PYTHON: 'The Python interpreter the REPL tool runs (default: python on Windows, python3 elsewhere, from PATH)',
 };
 
 // Read from the process environment as the keys above are, but not offered as settings (the user's call, 2026-11-28:
-// nobody needs to set them). The tests and the self-check point the gateway elsewhere (CLAUDE_PRO_GATEWAY_URL) and keep
-// sessions off the relay (CLAUDE_PRO_ONLINE=0); the gateway is connected with /connect, and a computer's sessions reach
+// nobody needs to set them). The tests and the self-check point the gateway elsewhere (SEV_GATEWAY_URL) and keep
+// sessions off the relay (SEV_ONLINE=0); the gateway is connected with /connect, and a computer's sessions reach
 // the relay when it is paired. max_tokens is lowered by itself to what the gateway allows, the models of now refuse
 // thinking off (the effort sets it), Git Bash is found through the git on PATH and rg on PATH or in VS Code, and
 // prompt caching off only costs more (it is for looking into the cache). Then the agent's choice (the user left it
@@ -100,7 +102,7 @@ export const KNOWN_KEYS = {
 // conversations in the console's sidebar. Then the user's again: the project memory and the trace (the usage page's
 // data) stay on, and the Browser tool finds the browser by itself (and remembers the one it used). These stay
 // read, Claude Code's spellings among them, for whoever has them in a shell.
-const ENV_ONLY_KEYS = ['CLAUDE_PRO_GATEWAY_URL', 'CLAUDE_PRO_ONLINE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'MAX_THINKING_TOKENS', 'API_TIMEOUT_MS', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_PRO_RIPGREP_PATH', 'DISABLE_PROMPT_CACHING', 'CLAUDE_PRO_MAX_RETRIES', 'CLAUDE_PRO_RATE_LIMIT_MAX_WAIT_MS', 'CLAUDE_PRO_DISABLE_TOPIC_TITLE', 'CLAUDE_PRO_DISABLE_AUTO_MEMORY', 'CLAUDE_PRO_TRACE', 'CLAUDE_PRO_BROWSER'];
+const ENV_ONLY_KEYS = ['SEV_GATEWAY_URL', 'SEV_ONLINE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'MAX_THINKING_TOKENS', 'API_TIMEOUT_MS', 'CLAUDE_CODE_GIT_BASH_PATH', 'SEV_RIPGREP_PATH', 'DISABLE_PROMPT_CACHING', 'SEV_MAX_RETRIES', 'SEV_RATE_LIMIT_MAX_WAIT_MS', 'SEV_DISABLE_TOPIC_TITLE', 'SEV_DISABLE_AUTO_MEMORY', 'SEV_TRACE', 'SEV_BROWSER'];
 
 function basicValue(key, value) {
   if (key === 'persistentBudgetUsd') {
@@ -126,9 +128,15 @@ function basicValue(key, value) {
   throw new Error(`Invalid ${key}: ${text}. ${BASIC_SETTINGS[key].description}.`);
 }
 
+// Resolve aliases within each source, before applying the next (higher priority) one.
+const legacyKey = (key) => key.replace(/^SEV_/, 'CLAUDE_PRO_');
+export const envSetting = (env, key) => env?.[key] ?? env?.[legacyKey(key)];
+
 // The supported spelling, or an error instead of saving a setting that will do nothing.
 export function configKey(key) {
-  if (Object.hasOwn(BASIC_SETTINGS, key) || Object.hasOwn(KNOWN_KEYS, key)) return key;
+  if (Object.hasOwn(BASIC_SETTINGS, key)) return key;
+  const advanced = String(key).replace(/^CLAUDE_PRO_/, 'SEV_');
+  if (Object.hasOwn(KNOWN_KEYS, advanced)) return advanced;
   const alias = Object.entries(BASIC_SETTINGS).find(([, spec]) => spec.legacy === key);
   if (alias) return alias[0];
   throw new Error(`Unknown setting: ${key}. Use /config for ordinary settings or /config advanced for advanced settings.`);
@@ -149,7 +157,10 @@ export function writeConfigSetting(file, key, value) {
     if (basic) {
       json[key] = normalized;
       if (json.env) { delete json.env[basic.legacy]; if (!Object.keys(json.env).length) delete json.env; }
-    } else json.env = { ...(json.env || {}), [key]: normalized };
+    } else {
+      json.env = { ...(json.env || {}), [key]: normalized };
+      delete json.env[legacyKey(key)];
+    }
   });
   return key;
 }
@@ -162,6 +173,7 @@ export function unsetConfigSetting(file, key) {
     if (basic) delete json[key];
     if (json.env) {
       delete json.env[basic?.legacy || key];
+      if (Object.hasOwn(KNOWN_KEYS, key)) delete json.env[legacyKey(key)];
       if (!Object.keys(json.env).length) delete json.env;
     }
   });
@@ -179,10 +191,11 @@ function readJson(file) {
 }
 
 export function settingsFiles(cwd) {
+  const root = configRoot(cwd);
   return {
     user: path.join(CONFIG_DIR, 'settings.json'),
-    project: path.join(cwd, '.claude-pro', 'settings.json'),
-    local: path.join(cwd, '.claude-pro', 'settings.local.json'),
+    project: path.join(root, 'settings.json'),
+    local: path.join(root, 'settings.local.json'),
   };
 }
 
@@ -190,10 +203,10 @@ export function settingsFiles(cwd) {
 // ---------------------------------------------------------------- trusting a project
 //
 // What a project can make this program run or send elsewhere: hooks and MCP servers (commands), and env (it can
-// point the gateway, the shell or a provider somewhere else) in its .claude-pro/settings.json and
+// point the gateway, the shell or a provider somewhere else) in its .sev/settings.json and
 // settings.local.json, and the MCP servers of its .mcp.json. A repository cloned from elsewhere carries them, so they
 // apply only once the user trusted the project as it is: trusted-projects.json keeps, by project, a hash of them, and
-// a change asks again. A project that has none of them asks nothing. CLAUDE_PRO_TRUST_PROJECT=1 trusts without
+// a change asks again. A project that has none of them asks nothing. SEV_TRUST_PROJECT=1 trusts without
 // asking (a script, CI).
 const trustFile = () => path.join(CONFIG_DIR, 'trusted-projects.json');
 const projectKey = (cwd) => {
@@ -201,9 +214,8 @@ const projectKey = (cwd) => {
   return process.platform === 'win32' ? abs.toLowerCase() : abs;
 };
 
-// The project files of `cwd` (not the user's own: in the home directory, .claude-pro/settings.json is the user's)
-function projectFiles(cwd) {
-  const files = settingsFiles(cwd);
+// The project files of `cwd` (not the user's own: in the home directory, .sev/settings.json is the user's)
+function projectFiles(files) {
   const user = path.resolve(files.user);
   const out = [];
   for (const scope of ['project', 'local']) if (path.resolve(files[scope]) !== user) out.push(files[scope]);
@@ -211,10 +223,10 @@ function projectFiles(cwd) {
 }
 
 // What of the project needs trust: {hash, items: [{kind: 'mcp'|'hooks'|'env', name, file}]}, or null when nothing.
-export function projectRisk(cwd) {
+export function projectRisk(cwd, files = settingsFiles(cwd)) {
   const parts = [];
   const items = [];
-  for (const file of projectFiles(cwd)) {
+  for (const file of projectFiles(files)) {
     const json = readJson(file);
     if (!json) continue;
     const pick = { mcpServers: json.mcpServers || null, hooks: json.hooks || null, env: json.env || null };
@@ -225,7 +237,7 @@ export function projectRisk(cwd) {
     for (const name of Object.keys(pick.env || {})) items.push({ kind: 'env', name, file });
   }
   const mcpFile = path.join(cwd, '.mcp.json');
-  // (in the home directory, as its .claude-pro/settings.json, a .mcp.json is the user's own)
+  // (in the home directory, as its .sev/settings.json, a .mcp.json is the user's own)
   const mcpJson = path.resolve(cwd) === path.resolve(os.homedir()) ? null : readJson(mcpFile);
   if (mcpJson?.mcpServers && Object.keys(mcpJson.mcpServers).length) {
     parts.push(['.mcp.json', { mcpServers: mcpJson.mcpServers }]);
@@ -245,7 +257,7 @@ function readTrust() {
 
 export function projectTrusted(cwd, risk = projectRisk(cwd)) {
   if (!risk) return true;
-  if (/^(1|true|yes)$/i.test(process.env.CLAUDE_PRO_TRUST_PROJECT || '') || process.env.CLAUDE_PRO_SELF_CHECK === '1') return true;
+  if (/^(1|true|yes)$/i.test(envSetting(process.env, 'SEV_TRUST_PROJECT') || '') || process.env.CLAUDE_PRO_SELF_CHECK === '1') return true;
   return readTrust()[projectKey(cwd)]?.hash === risk.hash;
 }
 
@@ -271,8 +283,10 @@ export function loadConfig({ cwd = process.cwd(), flags = {} } = {}) {
   const env = {};
   const sources = {};
   const set = (obj, source) => {
-    for (const [k, v] of Object.entries(obj || {})) {
+    for (const [name, v] of Object.entries(obj || {})) {
       if (v === undefined || v === null) continue;
+      const k = name.replace(/^CLAUDE_PRO_/, 'SEV_');
+      if (name !== k && obj[k] != null) continue;
       env[k] = String(v);
       sources[k] = source;
     }
@@ -282,9 +296,9 @@ export function loadConfig({ cwd = process.cwd(), flags = {} } = {}) {
   // Settings files can still carry "permissions" from other tools; there are no permission rules here, so they are ignored.
   const settings = { mcpServers: {}, hooks: {} };
   // a project's hooks, MCP servers and env apply once it is trusted (see projectRisk)
-  const risk = projectRisk(cwd);
+  const risk = projectRisk(cwd, files);
   const trusted = projectTrusted(cwd, risk);
-  const projectOnes = new Set(projectFiles(cwd).map((f) => path.resolve(f)));
+  const projectOnes = new Set(projectFiles(files).map((f) => path.resolve(f)));
   for (const [scope, file] of Object.entries(files)) {
     let json = readJson(file);
     if (!json) continue;
@@ -312,7 +326,10 @@ export function loadConfig({ cwd = process.cwd(), flags = {} } = {}) {
   settings.projectTrust = risk && !trusted ? { needed: true, hash: risk.hash, items: risk.items } : null;
 
   const fromProcess = {};
-  for (const k of [...Object.keys(KNOWN_KEYS), ...ENV_ONLY_KEYS]) if (process.env[k] !== undefined && process.env[k] !== '') fromProcess[k] = process.env[k];
+  for (const k of [...Object.keys(KNOWN_KEYS), ...ENV_ONLY_KEYS]) {
+    const value = envSetting(process.env, k);
+    if (value !== undefined && value !== '') fromProcess[k] = value;
+  }
   set(fromProcess, 'process environment');
 
   for (const key of ['model', 'effort']) {
@@ -379,7 +396,7 @@ export class Config {
     this.effortBoostKeepNext = false; // a restart continues the request: the next turn keeps the boost
   }
 
-  get gatewayUrl() { return normalizeGatewayUrl(this.env.CLAUDE_PRO_GATEWAY_URL); }
+  get gatewayUrl() { return normalizeGatewayUrl(this.env.SEV_GATEWAY_URL); }
   // The gateway is one provider among the others (7bit in model names), connected when its key is saved.
   get gatewayConnected() { return Boolean(readGatewayLogin(this.gatewayUrl)); }
   providerConnected(id) { return id === GATEWAY_PROVIDER ? this.gatewayConnected : connectedProviders().some((p) => p.id === id); }
@@ -513,8 +530,8 @@ export class Config {
   promptCachingDisabled() { return isOn(this.env.DISABLE_PROMPT_CACHING); }
   get apiTimeout() { return int(this.env.API_TIMEOUT_MS, 600_000); }
   get persistentBudgetUsd() { return this.setting('persistentBudgetUsd'); }
-  get maxRetries() { return int(this.env.CLAUDE_PRO_MAX_RETRIES, 6); }
-  get rateLimitMaxWait() { return Math.max(0, int(this.env.CLAUDE_PRO_RATE_LIMIT_MAX_WAIT_MS, 6 * 3_600_000)); }
+  get maxRetries() { return int(this.env.SEV_MAX_RETRIES, 6); }
+  get rateLimitMaxWait() { return Math.max(0, int(this.env.SEV_RATE_LIMIT_MAX_WAIT_MS, 6 * 3_600_000)); }
   // A rate limit that does not say when it resets is tried again at most this far apart.
   get rateLimitPoll() { return 300_000; }
   // An overloaded API (529): the backoff, and how long to keep trying once the retries are used up (see planRetry).
@@ -543,9 +560,9 @@ export class Config {
   // How deep sub-agents may nest: the main agent is depth 0; an agent below this depth gets the Task tool.
   get maxSubagentDepth() { return 2; }
 
-  get autoMemoryEnabled() { return !/^(1|true|yes)$/i.test(this.env.CLAUDE_PRO_DISABLE_AUTO_MEMORY || ''); }
+  get autoMemoryEnabled() { return !/^(1|true|yes)$/i.test(this.env.SEV_DISABLE_AUTO_MEMORY || ''); }
   get traceEnabled() {
-    const value = this.env.CLAUDE_PRO_TRACE;
+    const value = this.env.SEV_TRACE;
     return value === undefined || !/^(0|false|no|off)$/i.test(String(value).trim());
   }
 

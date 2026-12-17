@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Release claude-pro in one command (what was done by hand at every "发布"):
+// Release Sev in one command (what was done by hand at every "发布"):
 //
 //   npm run release -- <patch|minor|major|x.y.z> [--dry-run] [--node22] [--no-gateway] [--no-wait]
 //
@@ -90,12 +90,12 @@ try {
   run('npm', ['test', '--silent']);
   if (flag('--node22')) {
     step('启动自检（Node 22）');
-    run('npm', ['exec', '--yes', '--package=node@22', '--', 'node', 'bin/claude-pro.js', '--self-check']);
+    run('npm', ['exec', '--yes', '--package=node@22', '--', 'node', 'bin/sev.js', '--self-check']);
   }
   step('检查打包内容');
   const packed = JSON.parse(run('npm', ['pack', '--dry-run', '--json', '--silent'], { capture: true }).out)[0];
   const secret = packed.files.filter((f) => /(^|\/)(\.env(\..*)?|credentials\.json|\.npmrc|jar\.txt|[^/]*\.bundle|gateway\.json|providers\.json)$/i.test(f.path));
-  const need = ['bin/claude-pro.js', 'src/main.js', 'src/web/page.html', 'src/web/js/main.js', 'src/web/logo.svg', 'src/web/icon.ico', 'README.md', 'LICENSE'];
+  const need = ['bin/sev.js', 'bin/sev-remote.js', 'bin/claude-pro.js', 'bin/claude-pro-remote.js', 'src/main.js', 'src/web/page.html', 'src/web/js/main.js', 'src/web/logo.svg', 'src/web/icon.ico', 'README.md', 'LICENSE'];
   const missing = need.filter((n) => !packed.files.some((f) => f.path === n));
   if (packed.version !== version) throw new Error(`打包的版本是 ${packed.version}`);
   if (secret.length) throw new Error(`包里有不该发布的文件：${secret.map((f) => f.path).join(', ')}`);
@@ -133,7 +133,7 @@ if (!flag('--no-gateway') && fs.existsSync(path.join(GATEWAY, 'deploy', 'deploy.
     if (gwDirty) console.log(`网关仓库有未提交的改动，跳过同步，请手动处理：\n${gwDirty}`);
     else {
       for (const [from, to] of stale) fs.copyFileSync(path.join(ROOT, from), path.join(GATEWAY, 'src', to));
-      git(['commit', '--quiet', '-m', `claude-pro installers: copies of claude-pro ${version}'s`, '--', ...stale.map(([, to]) => `src/${to}`)], { cwd: GATEWAY });
+      git(['commit', '--quiet', '-m', `Sync installers for Sev ${version}`, '--', ...stale.map(([, to]) => `src/${to}`)], { cwd: GATEWAY });
       const { findShell } = await import(new URL('../src/utils/shell.js', import.meta.url));
       run(isWin ? findShell(null).path : 'bash', ['deploy/deploy.sh'], { cwd: GATEWAY });
       git(['push', 'origin', 'main'], { cwd: GATEWAY });
@@ -156,4 +156,4 @@ if (!flag('--no-wait')) {
   }
   console.log(ok ? `npm 上的最新版本是 ${version}，可以安装了` : 'npm 10 分钟内还没生效：稍后用 npm view 再看');
 }
-console.log(`\n${bold(`✔ claude-pro ${version} 已发布`)}`);
+console.log(`\n${bold(`✔ Sev ${version} 已发布`)}`);

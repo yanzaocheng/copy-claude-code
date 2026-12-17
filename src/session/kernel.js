@@ -31,7 +31,7 @@ import { sweepShells } from '../core/shells.js';
 import { estimateTokens, messageTokens } from '../core/context-meter.js';
 import { TOPIC_TITLE_SYSTEM, topicTitlePrompt } from '../core/prompts.js';
 import { defaultEffort, quickQuery } from '../providers/api.js';
-import { CONFIG_DIR, APP_NAME } from '../config.js';
+import { CONFIG_DIR, CLI_NAME } from '../config.js';
 import { gatewayLogin, loadGatewayModels, formatUsd } from '../providers/gateway.js';
 import { connectedProviders } from '../providers/providers.js';
 import { describePause, resumeText, shouldAnnounce } from '../providers/ratelimit.js';
@@ -104,7 +104,7 @@ export class SessionKernel {
     // messages sent to sessions on other computers that may still be answered ('sessionId:messageId' -> when)
     this.sentToRemote = new Map(flags?.restart?.sentToRemote || []);
     this.remote = null; // the connection to the relay, through which the paired computers reach this session (see relay.js)
-    // the local web console's live view of this session (claude-pro web, see live.js and web/server.js)
+    // the local web console's live view of this session (sev web, see live.js and web/server.js)
     this.liveFeed = new LiveFeed({
       seed: () => [
         ...transcriptItems(this.agent?.messages || [], { tools: this.runtime?.tools || [], ctx: this.agent?.makeCtx(), cwd: this.cwd, images: true, turns: this.turnMarks }),
@@ -121,7 +121,7 @@ export class SessionKernel {
     // message the line follows, to find it again when the messages are replaced), and the array they were made on.
     this.turnMarks = [];
     this.marksBase = null;
-    this.sessionName = flags?.restart?.peerName || null; // this session's name when the sessions of this computer do not know it (CLAUDE_PRO_PEERS=0)
+    this.sessionName = flags?.restart?.peerName || null; // this session's name when the sessions of this computer do not know it (SEV_PEERS=0)
     this.customTitle = null; // the conversation's name given with /rename: the title, instead of the topic
     this.remotePeers = []; // the sessions on the paired computers, as last listed by the relay (see peers.js)
     this.remotePeersAt = 0;
@@ -257,14 +257,14 @@ export class SessionKernel {
     if (!restart && u?.requests) {
       farewell.push(c.dim(`Total usage: ${formatTokens(u.input + u.cacheRead + u.cacheWrite)} input (${formatTokens(u.cacheRead)} cached), ${formatTokens(u.output)} output, ${u.requests + u.compactions} requests`));
     }
-    if (!restart && agent?.messages.length) farewell.push(c.dim(`Resume this session with: ${APP_NAME} --resume ${this.store.id}`));
+    if (!restart && agent?.messages.length) farewell.push(c.dim(`Resume this session with: ${CLI_NAME} --resume ${this.store.id}`));
     return { farewell, settled };
   }
 
   // /update: the holder installs it (the web console's page may not send it).
   updateFromNpm() {
     if (this.holder.update) return this.holder.update();
-    this.notice('Update claude-pro from the terminal (/update) or the web console\'s version button.');
+    this.notice('Update Sev from the terminal (/update) or the web console\'s version button.');
     return undefined;
   }
 
@@ -334,7 +334,7 @@ export class SessionKernel {
   // answer, and when there is none (a rate limit, no network) the title just stays as it is.
   refreshTopic(message) {
     const text = String(message ?? '').trim();
-    if (!text || this.customTitle || /^(1|true|yes)$/i.test(this.config.env.CLAUDE_PRO_DISABLE_TOPIC_TITLE || '')) return;
+    if (!text || this.customTitle || /^(1|true|yes)$/i.test(this.config.env.SEV_DISABLE_TOPIC_TITLE || '')) return;
     const store = this.store;
     const seq = ++this.topicSeq;
     const current = this.topic;
@@ -1108,7 +1108,7 @@ export class SessionKernel {
   logError(e) {
     const msg = e?.message || String(e);
     this.print(c.red(`${DOT} API Error: ${msg}`), '');
-    if (process.env.CLAUDE_PRO_DEBUG && e?.stack) this.print(c.dim(e.stack));
+    if ((process.env.SEV_DEBUG ?? process.env.CLAUDE_PRO_DEBUG) && e?.stack) this.print(c.dim(e.stack));
   }
 }
 

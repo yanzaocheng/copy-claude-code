@@ -13,7 +13,7 @@ import { MarkdownStream, renderMarkdown } from './markdown.js';
 import {
   DOT, toolHeader, renderToolResult, modelInfo, renderUserMessage, resultLines, formatTokens, formatDuration, toolLabel, bashModeLines,
 } from './render.js';
-import { VERSION, APP_NAME, projectRisk, projectTrusted, trustProject } from '../config.js';
+import { VERSION, APP_NAME, CLI_NAME, projectRisk, projectTrusted, trustProject } from '../config.js';
 import { canRestart, writeRestartState, RESTART_EXIT_CODE } from '../restart.js';
 import { resolvePath } from '../utils/paths.js';
 import { formatClock, humanDuration } from '../providers/ratelimit.js';
@@ -314,7 +314,7 @@ export class App {
     const cfg = this.config;
     const model = cfg.model;
     const lines = [
-      `${c.claude('✻')} Welcome to ${c.bold(APP_NAME)}! ${c.dim(`v${VERSION} · /help · ? for shortcuts · ${APP_NAME} web: the web console`)}`,
+      `${c.claude('✻')} Welcome to ${c.bold(APP_NAME)}! ${c.dim(`v${VERSION} · /help · ? for shortcuts · ${CLI_NAME} web: the web console`)}`,
       c.dim(`  cwd:     ${this.cwd}`),
       c.dim(`  model:   ${model.label}${cfg.effort ? ` · effort ${cfg.effort}` : ''} · ${formatTokens(model.contextWindow)} context`),
       c.dim(`  backend: ${cfg.endpointLabel}`),

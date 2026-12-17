@@ -1,13 +1,13 @@
-// The connections to the user's own browsers, held by one process for every claude-pro session of this user.
+// The connections to the user's own browsers, held by one process for every Sev session of this user.
 //
 // A browser whose remote debugging was turned on in its settings (edge://inspect, chrome://inspect) asks the user to
-// allow every new connection, and has no "always allow". With a connection per claude-pro process, every restart
-// (one after every change to claude-pro's own source, in every open session) and every other session asked again:
+// allow every new connection, and has no "always allow". With a connection per Sev process, every restart
+// (one after every change to Sev's own source, in every open session) and every other session asked again:
 // the user had to click Allow over and over. The broker keeps one connection per browser instance and lends it to
 // the sessions over a local pipe, passing the DevTools messages through: their ids renumbered, the events of an
 // attached tab sent to the session that attached it, the browser's own events to all. A connection is kept as long
 // as the browser keeps it (until it quits or its remote debugging is turned off), also when no session uses it: it
-// was closed ten minutes after the last session let go, and as sessions restart after every change to claude-pro
+// was closed ten minutes after the last session let go, and as sessions restart after every change to Sev
 // and come and go, the next one, often hours later, had to ask again (the user, 2026-12-01: "every new
 // conversation asks"). Meanwhile the browser shows its "controlled by automated test software" bar. The broker
 // exits when it has no connection and no session. While its own connection waits for the user's answer, the

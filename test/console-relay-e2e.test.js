@@ -32,8 +32,8 @@ function browser(port, host, target, { method = 'GET', headers = {}, body } = {}
 test('standalone relay: migrate an enabled console without a gateway, require its own password, reconnect and revoke', { timeout: 55_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-console-e2e-'));
   const cfg = path.join(dir, 'client'); fs.mkdirSync(cfg, { mode: 0o700 });
-  process.env.CLAUDE_PRO_CONFIG_DIR = cfg;
-  process.env.CLAUDE_PRO_GATEWAY_URL = 'http://127.0.0.1:1'; process.env.CLAUDE_PRO_ONLINE = '0';
+  process.env.SEV_CONFIG_DIR = cfg;
+  process.env.SEV_GATEWAY_URL = 'http://127.0.0.1:1'; process.env.SEV_ONLINE = '0';
   const ra = await import('../src/web/remote-access.js');
   const stateDir = path.join(dir, 'relay');
   Registry.create(stateDir, 'console.test');

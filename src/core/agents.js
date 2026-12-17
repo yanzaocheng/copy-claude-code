@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_DIR } from '../config.js';
+import { CONFIG_DIR, configRoot } from '../config.js';
 import { CLAUDE_EFFORTS } from '../providers/api.js';
 
 const READ_ONLY_TOOLS = ['Glob', 'Grep', 'Read', 'Bash', 'WebFetch', 'WebSearch', 'BashOutput'];
@@ -145,7 +145,7 @@ export function loadAgents(cwd, { decision = false } = {}) {
   const dirs = [
     path.join(CONFIG_DIR, 'agents'),
     path.join(cwd, '.claude', 'agents'),
-    path.join(cwd, '.claude-pro', 'agents'),
+    path.join(configRoot(cwd), 'agents'),
   ];
   for (const dir of dirs) {
     let entries = [];
@@ -178,7 +178,7 @@ export function loadSkills(cwd) {
   const roots = [
     [path.join(CONFIG_DIR, 'skills'), 'user'],
     [path.join(cwd, '.claude', 'skills'), 'project'],
-    [path.join(cwd, '.claude-pro', 'skills'), 'project'],
+    [path.join(configRoot(cwd), 'skills'), 'project'],
   ];
   for (const [root, scope] of roots) {
     let dirs = [];

@@ -1,4 +1,4 @@
-// The browser the Browser tool drives: one DevTools connection per claude-pro process, kept for the whole session,
+// The browser the Browser tool drives: one DevTools connection per Sev process, kept for the whole session,
 // because a browser whose remote debugging was turned on in its settings asks the user to allow every new
 // connection. Only the tabs it works in are attached (the others, asleep ones included, are never touched: tab
 // titles come from the browser, not from the pages), and every command has a time limit.
@@ -59,7 +59,7 @@ export function knownBrowsers({ platform = process.platform, home = os.homedir()
   ];
 }
 
-// Where claude-pro kept a browser of its own until 2026-11-30 (the user wants the agent in their browser, logged in as
+// Where Sev kept a browser of its own until 2026-11-30 (the user wants the agent in their browser, logged in as
 // them): one still running from there is never taken for the user's.
 const RETIRED_DIR = () => path.join(CONFIG_DIR, 'browser-profile');
 
@@ -214,7 +214,7 @@ export async function browserInstances() {
 // The instance the session used last (the one before a restart, too), when it is still there and
 // the call asks for no browser in particular or for one of its kind (`w`, the call's own browser field: the user's
 // pick wins over the configured default): its tab ids are the ones the conversation knows.
-// (the browser claude-pro had of its own, which a session may remember from before 2026-11-30: not gone back to)
+// (the browser Sev had of its own, which a session may remember from before 2026-11-30: not gone back to)
 async function preferredTarget(preferred, w) {
   if (!preferred?.dir || preferred.own || samePath(preferred.dir, RETIRED_DIR())) return null;
   if (w && w !== 'auto' && w !== preferred.name) return null;
@@ -223,16 +223,16 @@ async function preferredTarget(preferred, w) {
 }
 
 // The browser to connect to: the one used last when it is still there (see preferredTarget), else `spec` (the
-// call's browser field), else CLAUDE_PRO_BROWSER, else the first known browser that allows remote debugging, else
+// call's browser field), else SEV_BROWSER, else the first known browser that allows remote debugging, else
 // one on a profile directory of its own: always the user's, logged in as them. `spec` may also be a profile directory.
 export async function resolveBrowser(spec, env, signal, preferred = null) {
-  const wanted = String(spec || env?.CLAUDE_PRO_BROWSER || '').trim();
+  const wanted = String(spec || env?.SEV_BROWSER || '').trim();
   const w = wanted.toLowerCase();
-  if (w === 'off') throw new BrowserError('the browser is turned off for claude-pro (CLAUDE_PRO_BROWSER=off)');
+  if (w === 'off') throw new BrowserError('the browser is turned off for Sev (SEV_BROWSER=off)');
   const again = await preferredTarget(preferred, String(spec || '').trim().toLowerCase());
   if (again) return again;
   if (w && w !== 'auto') {
-    if (w === 'own') throw new BrowserError('claude-pro has no browser of its own: the agent works in the user\'s browser (edge, chrome…), where they are logged in');
+    if (w === 'own') throw new BrowserError('Sev has no browser of its own: the agent works in the user\'s browser (edge, chrome…), where they are logged in');
     const known = knownBrowsers().find((b) => b.name === w);
     if (known) {
       const url = await readEndpoint(known.dir);
@@ -424,7 +424,7 @@ class BrowserSession {
 
   // A tab's id is "t" and the start of its own id in the browser (its targetId, which it keeps while it is open),
   // 4 hex digits or as many more as it takes to tell it from the other open tabs. Numbers given in the order of a
-  // connection (t1, t2...) started again at every reconnect and restart of claude-pro, so that an id in the
+  // connection (t1, t2...) started again at every reconnect and restart of Sev, so that an id in the
   // conversation could then be another tab, the one the agent would click in or close. These ids mean the same tab
   // in every connection and every session (see tab).
   relabel() {
@@ -642,7 +642,7 @@ class BrowserSession {
 
   async objectId(tab, backendNodeId, ref) {
     try {
-      const { object } = await this.send(tab, 'DOM.resolveNode', { backendNodeId, objectGroup: 'claude-pro' });
+      const { object } = await this.send(tab, 'DOM.resolveNode', { backendNodeId, objectGroup: 'sev' });
       return object.objectId;
     } catch (e) {
       throw this.gone(ref || `e${backendNodeId}`, e);
@@ -888,7 +888,7 @@ class BrowserSession {
   }
 
   async release(tab) {
-    if (tab?.sessionId) await this.send(tab, 'Runtime.releaseObjectGroup', { objectGroup: 'claude-pro' }, { timeoutMs: 3000 }).catch(() => {});
+    if (tab?.sessionId) await this.send(tab, 'Runtime.releaseObjectGroup', { objectGroup: 'sev' }, { timeoutMs: 3000 }).catch(() => {});
   }
 }
 
@@ -919,7 +919,7 @@ export function closeBrowserSession(owner) {
   s.close();
 }
 
-// For a process that ends by itself (claude-pro -p): an open connection would keep it alive, and so would the
+// For a process that ends by itself (sev -p): an open connection would keep it alive, and so would the
 // pipe of WebFetch's headless browser (render.js).
 export function closeBrowser() {
   browserSession.close();

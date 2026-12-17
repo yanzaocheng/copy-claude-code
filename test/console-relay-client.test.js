@@ -7,7 +7,7 @@ import path from 'node:path';
 // Only a local fake relay is used. Import the client after isolating its config directory.
 test('credentials are origin-bound, not provider keys; unsuccessful setup preserves prior settings and login', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-console-client-'));
-  process.env.CLAUDE_PRO_CONFIG_DIR = dir; process.env.CLAUDE_PRO_ONLINE = '0';
+  process.env.SEV_CONFIG_DIR = dir; process.env.SEV_ONLINE = '0';
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const c = await import('../src/web/remote-access.js');
   const token = 'cpr_' + 'A'.repeat(43), second = 'cpr_' + 'B'.repeat(43);

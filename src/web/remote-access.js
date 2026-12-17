@@ -8,7 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { isIP } from 'node:net';
-import { CONFIG_DIR, VERSION } from '../config.js';
+import { CONFIG_DIR, VERSION, envSetting } from '../config.js';
 import { writeJson } from '../utils/jsonfile.js';
 
 export const remoteFile = () => path.join(CONFIG_DIR, 'web-remote.json');
@@ -408,6 +408,6 @@ export class TunnelClient {
 }
 
 function machineLabel() {
-  const raw = process.env.CLAUDE_PRO_MACHINE_NAME || os.hostname() || 'computer';
+  const raw = envSetting(process.env, 'SEV_MACHINE_NAME') || os.hostname() || 'computer';
   return String(raw).replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 40) || 'computer';
 }

@@ -1,6 +1,6 @@
-# claude-pro — 完全访问的命令行编程 Agent
+# Sev（阿七）— 完全访问的命令行编程 Agent
 
-`claude-pro` 是一个**自己实现**的终端 AI 编程助手，**支持多家模型厂商**：用 `/connect` 接上 Anthropic、OpenAI、DeepSeek、Kimi、智谱、通义、OpenRouter、7bit.fun 网关或你自己的接口，各用各的 Key，可以同时连接多家、随时切换模型。7bit.fun 只是其中一家，额外提供余额、远程网页控制和跨电脑会话。
+Sev 是一个**自己实现**的终端 AI 编程助手，**支持多家模型厂商**：用 `/connect` 接上 Anthropic、OpenAI、DeepSeek、Kimi、智谱、通义、OpenRouter、7bit.fun 网关或你自己的接口，各用各的 Key，可以同时连接多家、随时切换模型。7bit.fun 只是其中一家，额外提供余额、远程网页控制和跨电脑会话。
 
 最大的特点：**没有任何权限确认**。Bash 命令、文件读写、联网、MCP 工具，模型要用就直接执行，不弹窗、不问、没有 allow/deny 规则。它面向你自己的测试机器，目的是让模型的能力不被打断地发挥出来。作为补偿，每次文件修改都会做检查点，`/rewind` 可以撤销。
 
@@ -15,7 +15,9 @@
   ⎿  PASS
 ```
 
-> **认证**：`/connect` 里粘贴各家的 API Key。7bit.fun 的 Key 保存在 `~/.claude-pro/gateway.json`，其他厂商的保存在 `~/.claude-pro/providers.json`。跨电脑互发任务不需要任何账号：两台电脑用 `/pair` 配对一次即可，用哪家的模型都行。
+> **从 claude-pro 升级**：包名改为 `@yanzc/sev`，启动命令改为 `sev`；不要安装同名的 `sev` 包。旧版的 `/update` 不会跨包名升级，请按下方说明重新安装。新用户默认使用 `~/.sev/`；如果只有 `~/.claude-pro/`，就继续在原处读写，登录、会话、记忆和配对无需迁移。项目目录也按同一规则选择 `.sev/` 或 `.claude-pro/`，不合并两套目录。可用 `SEV_CONFIG_DIR` 指定用户配置目录。兼容旧 `CLAUDE_PRO_*` 变量，同一来源优先使用 `SEV_*`。
+
+> **认证**：`/connect` 里粘贴各家的 API Key。7bit.fun 的 Key 保存在 `~/.sev/gateway.json`，其他厂商的保存在 `~/.sev/providers.json`。跨电脑互发任务不需要任何账号：两台电脑用 `/pair` 配对一次即可，用哪家的模型都行。
 
 ## 安装与运行
 
@@ -31,13 +33,13 @@ irm https://7bit.fun/claude-pro/install.ps1 | iex
 curl -fsSL https://7bit.fun/claude-pro/install.sh | sh
 ```
 
-脚本（[install.ps1](install.ps1)、[install.sh](install.sh)）先看机器上有没有 Node.js 22 以上、npm 全局目录能不能写：有就直接用它 `npm i -g`；没有就下载一份便携的 Node.js 24 到 `~/.claude-pro/runtime`（按官方 SHA256 校验），只把 `claude-pro` 这一个命令加进 PATH，不覆盖你自己的 node。连不上 nodejs.org 时（国内）自动改用 npmmirror。Windows 上没装 Git for Windows 时会用 winget 装上（Bash 工具要用 Git Bash）。Windows 上还会在桌面和开始菜单建一个「claude-pro 控制台」，Linux 桌面上建在应用菜单里：双击运行 `claude-pro web --app`，控制台没启动就先启动，在一个独立窗口里打开。再运行一次就是更新或修复；可以用环境变量 `CLAUDE_PRO_MIRROR=npmmirror|official`、`CLAUDE_PRO_USE_RUNTIME=1`、`CLAUDE_PRO_NO_MODIFY_PATH=1`、`CLAUDE_PRO_NO_SHORTCUT=1` 调整，说明在脚本开头。
+脚本（[install.ps1](install.ps1)、[install.sh](install.sh)）先看机器上有没有 Node.js 22 以上、npm 全局目录能不能写：有就直接用它 `npm i -g`；没有就下载一份便携的 Node.js 24 到 `~/.sev/runtime`（按官方 SHA256 校验），只把 `sev` 这一个命令加进 PATH，不覆盖你自己的 node。连不上 nodejs.org 时（国内）自动改用 npmmirror。Windows 上没装 Git for Windows 时会用 winget 装上（Bash 工具要用 Git Bash）。Windows 上还会在桌面和开始菜单建一个「Sev 控制台」，Linux 桌面上建在应用菜单里：双击运行 `sev web --app`，控制台没启动就先启动，在一个独立窗口里打开。再运行一次就是更新或修复；可以用环境变量 `SEV_MIRROR=npmmirror|official`、`SEV_USE_RUNTIME=1`、`SEV_NO_MODIFY_PATH=1`、`SEV_NO_SHORTCUT=1` 调整，说明在脚本开头。
 
 已经有 Node.js 22+ 的，也可以直接用 npm：
 
 ```bash
-npm install -g @yanzc/claude-pro
-claude-pro                 # 在任意项目目录里运行
+npm install -g @yanzc/sev
+sev                 # 在任意项目目录里运行
 ```
 
 Windows 上 Bash 工具使用 Git Bash，会自动查找（PATH 里 git 所在的安装目录，或默认安装位置）。
@@ -50,28 +52,28 @@ Windows 上 Bash 工具使用 Git Bash，会自动查找（PATH 里 git 所在�
 git clone https://github.com/yanzaocheng/copy-claude-code.git
 cd copy-claude-code
 npm install
-node bin/claude-pro.js     # 直接运行
-npm link                   # 注册全局命令 claude-pro，之后在任意项目目录里输入 claude-pro
+node bin/sev.js     # 直接运行
+npm link                   # 注册全局命令 sev，之后在任意项目目录里输入 sev
 ```
 
-> 在 Git Bash 自带的 mintty 窗口里交互模式需要 `winpty claude-pro`；推荐在 Windows Terminal / PowerShell / cmd 中运行。
+> 在 Git Bash 自带的 mintty 窗口里交互模式需要 `winpty sev`；推荐在 Windows Terminal / PowerShell / cmd 中运行。
 
 ## 登录与供应商
 
 交互式启动时，如果还没有连接任何厂商，会自动打开 `/connect`；也可以手动运行：
 
 ```powershell
-claude-pro /connect
-claude-pro
-claude-pro --model opus
-claude-pro -p "用 Read 工具读取 package.json，告诉我项目版本"
+sev /connect
+sev
+sev --model opus
+sev -p "用 Read 工具读取 package.json，告诉我项目版本"
 ```
 
-网关的 key 保存在 `~/.claude-pro/gateway.json`（Windows 对应 `%USERPROFILE%\.claude-pro\gateway.json`），不会读取 Claude CLI 或 Codex CLI 的登录文件。
+网关的 key 保存在 `~/.sev/gateway.json`（Windows 对应 `%USERPROFILE%\.sev\gateway.json`），不会读取 Claude CLI 或 Codex CLI 的登录文件。
 
 ## 7bit.fun 网关
 
-先登录 https://7bit.fun/user ，在「API 密钥」点「创建新密钥」，然后在 claude-pro 里运行 `/connect`，选第一项 **7bit.fun**，粘贴 Key。输入时只显示星号和长度；Key 先用 `GET /v1/account` 验证，通过后才保存，并显示账户名和余额。被拒绝时会显示网关的原话，可以再粘贴一次。已经连接时再选 7bit.fun，回车保留原来的 Key，或者粘贴新的替换。`/disconnect 7bit.fun` 忘掉网关 Key，这台电脑的会话随之从网关下线。
+先登录 https://7bit.fun/user ，在「API 密钥」点「创建新密钥」，然后在 Sev 里运行 `/connect`，选第一项 **7bit.fun**，粘贴 Key。输入时只显示星号和长度；Key 先用 `GET /v1/account` 验证，通过后才保存，并显示账户名和余额。被拒绝时会显示网关的原话，可以再粘贴一次。已经连接时再选 7bit.fun，回车保留原来的 Key，或者粘贴新的替换。`/disconnect 7bit.fun` 忘掉网关 Key，这台电脑的会话随之从网关下线。
 
 2026-11-19 起没有 `/login`、`/logout` 命令，也不再用浏览器跳转授权（网关的 `/cli/login` 已停用）。之前保存的 Key 照常可用，不需要重新连接。
 
@@ -102,11 +104,11 @@ claude-pro -p "用 Read 工具读取 package.json，告诉我项目版本"
 | Ollama（本机） | OpenAI | localhost:11434/v1，不需要 Key |
 | 你自己的（Anthropic 兼容 / OpenAI 兼容） | 任选 | 自己填名字和地址：中转站、LM Studio、vLLM…… |
 
-同时有两种接口的供应商优先走 Anthropic 协议：思考过程、工具调用、图片都是原生的。OpenAI 协议由 claude-pro 在本地转换（`src/providers/openai-chat.js`，移植自 codex-gateway）：工具调用、图片、用量、`reasoning_content` 思考过程、推理强度（`/effort` → `reasoning_effort`）都会转换；提示词缓存标记和 Anthropic 的服务端工具不会发过去（WebSearch 会退回到抓取搜索页）。
+同时有两种接口的供应商优先走 Anthropic 协议：思考过程、工具调用、图片都是原生的。OpenAI 协议由 Sev 在本地转换（`src/providers/openai-chat.js`，移植自 codex-gateway）：工具调用、图片、用量、`reasoning_content` 思考过程、推理强度（`/effort` → `reasoning_effort`）都会转换；提示词缓存标记和 Anthropic 的服务端工具不会发过去（WebSearch 会退回到抓取搜索页）。
 
 连接时的步骤：粘贴 Key（只显示星号）→ 用 Key 请求它的模型列表（自动识别 Key 放在 `x-api-key` 还是 `Authorization: Bearer`；被拒绝可以重新粘贴）→ 从列表里选要用的模型（或“继续用当前模型”）→ 给这个模型发一个很小的请求，确认协议、Key 和模型都对，才保存。模型的上下文窗口、输出上限和价格取自 [models.dev](https://models.dev)（OpenCode 用的模型目录，缓存一天），没有收录的模型按 200k 窗口算、不计价。
 
-Key 保存在 `~/.claude-pro/providers.json`（只有你自己能读）。`/disconnect [供应商]` 忘掉它的 Key；正在用它的模型时会回到默认模型。余额和远程网页只跟 7bit.fun 的登录有关，和当前用哪家的模型无关；跨电脑互发任务靠配对（`/pair`），和任何账号都无关。一段对话中途换到另一家的模型时，上一家的思考过程不会发给下一家（它无法验证别家的签名），换回去时又会带上。
+Key 保存在 `~/.sev/providers.json`（只有你自己能读）。`/disconnect [供应商]` 忘掉它的 Key；正在用它的模型时会回到默认模型。余额和远程网页只跟 7bit.fun 的登录有关，和当前用哪家的模型无关；跨电脑互发任务靠配对（`/pair`），和任何账号都无关。一段对话中途换到另一家的模型时，上一家的思考过程不会发给下一家（它无法验证别家的签名），换回去时又会带上。
 
 ```text
 /connect            供应商列表（已连接的打 ✔）
@@ -119,7 +121,7 @@ Key 保存在 `~/.claude-pro/providers.json`（只有你自己能读）。`/disc
 
 ## 配置
 
-各家的 key 只来自 `/connect`（7bit.fun 的在 `~/.claude-pro/gateway.json`，其他厂商的在 `~/.claude-pro/providers.json`），没有环境变量或 `.env` 文件可以设置它们。
+各家的 key 只来自 `/connect`（7bit.fun 的在 `~/.sev/gateway.json`，其他厂商的在 `~/.sev/providers.json`），没有环境变量或 `.env` 文件可以设置它们。
 
 一般只需要 `/connect`、`/model`、`/effort` 和 settings。六个普通设置直接写在 `settings.json` 顶层（下面也是默认值；`model` 不写时跟随已连接的厂商，见上面的 `/connect`）：
 
@@ -134,21 +136,21 @@ Key 保存在 `~/.claude-pro/providers.json`（只有你自己能读）。`/disc
 }
 ```
 
-`cleanupPeriodDays` 和 Claude Code 的同名设置一样：会话最后一次使用超过这么多天就删除（连同它的 trace，此后 `/resume` 里也看不到），每次启动后在后台清理所有项目，一台机器一小时最多一次；保存的大块工具输出最多留 7 天、`/rewind` 快照最多 14 天，项目记忆从不删。最小 1，想长期保留就设 `3650` 之类的大数。这一项只从 `~/.claude-pro/settings.json` 读，项目里的设置文件改不了它。
+`cleanupPeriodDays` 和 Claude Code 的同名设置一样：会话最后一次使用超过这么多天就删除（连同它的 trace，此后 `/resume` 里也看不到），每次启动后在后台清理所有项目，一台机器一小时最多一次；保存的大块工具输出最多留 7 天、`/rewind` 快照最多 14 天，项目记忆从不删。最小 1，想长期保留就设 `3650` 之类的大数。这一项只从 `~/.sev/settings.json` 读，项目里的设置文件改不了它。
 
 也可以用命令修改：
 
 ```bash
-claude-pro config list                       # 普通设置，含默认值
-claude-pro config set model sonnet
-claude-pro config set promptCacheTtl 1h
-claude-pro config list --advanced            # 另外显示高级配置
-claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
+sev config list                       # 普通设置，含默认值
+sev config set model sonnet
+sev config set promptCacheTtl 1h
+sev config list --advanced            # 另外显示高级配置
+sev config set SEV_MACHINE_NAME 公司
 ```
 
 会话中 `/config` 默认只显示这五项，`/config advanced` 查看高级项；`/config set model sonnet` 等同于 CLI 的 `config set`。普通设置写顶层，高级设置写 `env`。`/config set/unset` 保留 `--project`、`--local`，分别修改项目共享设置或本地设置。`/model`、`/effort` 仍会记住选择；`--model`、`--effort` 可覆盖本次启动。
 
-设置文件从低到高：`~/.claude-pro/settings.json`、项目 `.claude-pro/settings.json`、`.claude-pro/settings.local.json`。高级项仍兼容进程环境变量（高于设置文件）；普通设置不从进程环境读取。旧 `settings.json.env` 中的 `CLAUDE_PRO_GATEWAY_MODEL`、`CLAUDE_CODE_EFFORT_LEVEL`、`CLAUDE_CODE_PROMPT_CACHE_TTL`、`CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 只作为兼容别名读取，同文件顶层新字段优先；用 `config set` 或 `/config set` 设置旧别名，会改写顶层新字段并移除同文件旧别名。没有 `--provider` 或 `CLAUDE_PRO_PROVIDER` 配置：用哪家由模型名决定（`/model`、`--model deepseek/deepseek-v4-pro`、设置 `model`）。
+设置文件从低到高：`~/.sev/settings.json`、项目 `.sev/settings.json`、`.sev/settings.local.json`。高级项仍兼容进程环境变量（高于设置文件）；普通设置不从进程环境读取。旧 `settings.json.env` 中的 `CLAUDE_PRO_GATEWAY_MODEL`、`CLAUDE_CODE_EFFORT_LEVEL`、`CLAUDE_CODE_PROMPT_CACHE_TTL`、`CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 只作为兼容别名读取，同文件顶层新字段优先；用 `config set` 或 `/config set` 设置旧别名，会改写顶层新字段并移除同文件旧别名。没有 `--provider` 或 `SEV_PROVIDER` 配置：用哪家由模型名决定（`/model`、`--model deepseek/deepseek-v4-pro`、设置 `model`）。
 
 ## 系统提示词
 
@@ -164,14 +166,14 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 
 ## 运行时 Trace：用真实数据优化模型和工具
 
-默认在每个会话写入独立的隐私保护 JSONL：`~/.claude-pro/projects/<项目>/traces/<session-id>.jsonl`。Trace 只保存 turn/request/tool/compaction 的计数、耗时、token 数、缓存 fingerprint 和参数结构，不保存 API key、cookie、token、密码、完整 prompt、工具输入或工具输出。大输出只记录大小和是否落盘；单个文件固定 20 MiB，超出后轮换为 `.1`；30 天没再写入的 trace 在启动时清理。
+默认在每个会话写入独立的隐私保护 JSONL：`~/.sev/projects/<项目>/traces/<session-id>.jsonl`。Trace 只保存 turn/request/tool/compaction 的计数、耗时、token 数、缓存 fingerprint 和参数结构，不保存 API key、cookie、token、密码、完整 prompt、工具输入或工具输出。大输出只记录大小和是否落盘；单个文件固定 20 MiB，超出后轮换为 `.1`；30 天没再写入的 trace 在启动时清理。
 
 ```text
 /trace       # 当前会话的请求、工具、缓存和压缩汇总
 /trace 20    # 另外显示最近 20 条结构化事件
 ```
 
-环境变量 `CLAUDE_PRO_TRACE=0` 可以关闭。目录固定为上述项目 Trace 目录，旧 `CLAUDE_PRO_TRACE_DIR`、`CLAUDE_PRO_TRACE_MAX_SIZE` 不再生效。`/cost` 也会显示轻量工具成功率。Trace 是 best-effort，写入失败不会影响 Agent 主循环。
+环境变量 `SEV_TRACE=0` 可以关闭。目录固定为上述项目 Trace 目录，旧 `CLAUDE_PRO_TRACE_DIR`、`CLAUDE_PRO_TRACE_MAX_SIZE` 不再生效。`/cost` 也会显示轻量工具成功率。Trace 是 best-effort，写入失败不会影响 Agent 主循环。
 
 ## 限流：自动暂停，到点自动恢复
 
@@ -179,7 +181,7 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 
 ## 终端标题、状态行与窗口缩放
 
-- **终端标题**：标签/窗口标题显示 `✳ <会话标题> | <目录> · <模型> · <effort>`（会话标题是**当前话题**：每次发消息后，后台让小模型（haiku）判断是否换了话题，换了就生成一个简短标题；"继续"之类的消息不会改标题。话题记在会话文件里，`/resume`、重启后仍在，`/resume` 列表也显示它。旧会话没有话题时，恢复时按最近一条提问生成。还没生成时显示第一条提问。最多 40 字，保证模型和 effort 不被窄标签截掉）。忙碌时前缀在 `⠂`/`⠐` 之间闪动，限流暂停时变 `⏸`，退出时恢复进入前的标题。`/model`、`/effort`、`/clear`、`/resume` 后自动更新。**VS Code**(1.140 起)只对它认得的 AI 命令行(claude/codex/copilot/gemini)把程序设置的标题显示在标签上(`terminal.integrated.tabs.allowAgentCliTitle`,默认开),其余一律显示进程名 `node`;它在 Windows 上靠 `node.exe` 命令行里的 `\claude-code\` 路径段识别它,所以监督进程用 `bin\claude-code\..\claude-pro.js` 启动会话(目录不必存在,Node 自己化简 `..`)。不经过监督进程的启动方式(`CLAUDE_PRO_NO_SUPERVISOR=1`)或 Linux/macOS 上,要在 VS Code 设置里把 `terminal.integrated.tabs.title` 改成 `${sequence}` 才能看到标题。
+- **终端标题**：标签/窗口标题显示 `✳ <会话标题> | <目录> · <模型> · <effort>`（会话标题是**当前话题**：每次发消息后，后台让小模型（haiku）判断是否换了话题，换了就生成一个简短标题；"继续"之类的消息不会改标题。话题记在会话文件里，`/resume`、重启后仍在，`/resume` 列表也显示它。旧会话没有话题时，恢复时按最近一条提问生成。还没生成时显示第一条提问。最多 40 字，保证模型和 effort 不被窄标签截掉）。忙碌时前缀在 `⠂`/`⠐` 之间闪动，限流暂停时变 `⏸`，退出时恢复进入前的标题。`/model`、`/effort`、`/clear`、`/resume` 后自动更新。**VS Code**(1.140 起)只对它认得的 AI 命令行(claude/codex/copilot/gemini)把程序设置的标题显示在标签上(`terminal.integrated.tabs.allowAgentCliTitle`,默认开),其余一律显示进程名 `node`;它在 Windows 上靠 `node.exe` 命令行里的 `\claude-code\` 路径段识别它,所以监督进程用 `bin\claude-code\..\sev.js` 启动会话(目录不必存在,Node 自己化简 `..`)。不经过监督进程的启动方式(`SEV_NO_SUPERVISOR=1`)或 Linux/macOS 上,要在 VS Code 设置里把 `terminal.integrated.tabs.title` 改成 `${sequence}` 才能看到标题。
 - **用户的提问**：带一条深灰色背景（横跨整个窗口宽度），和回复一眼就能分开。背景条是用当前背景色清除行尾（`\x1b[K`）画出来的，不靠补空格，窗口变宽变窄都正好铺满。
 - **状态行**：终端没有常驻页脚。每次回答结束后打印一行 `✻ Done at 14:05 · worked 1m 3s · $0.12 (total $3.40) · ctx 45k/1M · opus-5-5 max`：完成时间、这一轮用时、这一轮的花费（括号里是对话累计）、上下文用量、模型和 effort。花费按官方价（和网关扣费同一张价目表，含 5 分钟/1 小时缓存写入、长上下文价）把每个请求算进去，子 agent、压缩、话题标题、WebFetch 都算，按 Esc 中断的请求按已读入的输入和估算的已输出部分算；记在会话文件里，重启、`/resume` 后接着累计，`/clear` 从零开始。`/cost` 第一行也显示它，`-p --output-format json` 的结果带本次运行的 `total_cost_usd`。不认识价格的模型（第三方端点的自定义模型）不计；网关上游分组倍率不是 1 的账户以网关流水为准。输入行下面只在需要马上知道时出现一行提示（再按一次 Ctrl-C 退出、本轮结束后重启、正在更新）。
 - **缩放窗口**：拖动期间不重绘，停下约 80ms 后从左上角整屏绝对重绘一次，输入框不会再留下残影。注意：很短的会话里这次重绘会覆盖终端上方 shell 的内容。
@@ -191,65 +193,65 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 - **模型自己重启**：改完 `src/`、`bin/` 里的代码后，模型调用 `Restart` 工具。它先在一个临时进程里把新代码完整启动一遍（所有模块能加载、界面能画出来、工具定义和系统提示词合法）——**启动不起来就不重启**，把错误还给模型去修，修好再调用；通过后在**本回合结束时**重启，对话、待办列表、`/model`、`/effort`、排队的消息、输入框里没发出去的草稿、`/rewind` 检查点都带过去，新进程里模型收到一条"已重启"的提示后接着做（可用 `then` 指定重启后先验证什么）。只在**源码仓库**（有 `.git` 的克隆，包括 `npm link` 到它）里这样做：从 npm 装的副本没有版本控制、下次更新会被覆盖，那里不给模型 `Restart` 工具，系统提示词改成"不要改自己的文件，绕过问题并在最后说明缺陷，方便用户反馈"。
 - **改了源码自动重启**：`src/`、`bin/` 下的文件变过，就自动做同样的检查并重启。本会话的回合进行中发生的改动（多半是它自己改的）在回合结束时加载；会话空闲时看到的改动是别处做的（另一个会话在改程序、编辑器），要等源码连续 3 分钟没有再变才加载，输入行下面会提示，急用可以 `/restart`——否则一个会话每改一步，其余打开的会话都跟着检查、重启一次，加载的还是改到一半的代码。npm 装好的新版本是完整的，不用等。检查不通过只提示错误、不重启。按 Esc 打断的那一回合不会触发。源码自动重启固定开启，旧 `CLAUDE_PRO_AUTO_RESTART` 不再生效。
 - **手动**：`/restart`（别名 `/reload`），`/restart force` 跳过检查并无视后台任务。
-- 后台 agent 会被重启杀掉，所以有它在跑时拒绝重启（可 `force`）。后台命令（`Bash` 的 `run_in_background`，比如开发服务器）不受重启影响：输出写在 `~/.claude-pro/shells/` 里，新进程接管它，编号不变，没读过的输出还在。会话结束时它跟着结束；进程崩溃后 10 分钟没人接管的会被清理。5 分钟内重启超过 5 次视为死循环，拒绝。
+- 后台 agent 会被重启杀掉，所以有它在跑时拒绝重启（可 `force`）。后台命令（`Bash` 的 `run_in_background`，比如开发服务器）不受重启影响：输出写在 `~/.sev/shells/` 里，新进程接管它，编号不变，没读过的输出还在。会话结束时它跟着结束；进程崩溃后 10 分钟没人接管的会被清理。5 分钟内重启超过 5 次视为死循环，拒绝。
 - 重启之间终端保持原样（不退回 shell 提示符，原始模式不关），重启时敲的键不会丢；标签标题也不闪。
-- 需要真正退出再启动的只有两种情况：改了 `bin/claude-pro.js` 或 `src/supervisor.js`（运行中的监督进程是旧代码）；以及新代码启动不起来而你想强行重启。`-p`、管道、`config` 子命令不经过监督进程；`CLAUDE_PRO_NO_SUPERVISOR=1` 也可以关掉它（环境变量，不是配置项）。
-- `claude-pro --self-check` 可以单独运行那个启动检查。
+- 需要真正退出再启动的只有两种情况：改了 `bin/sev.js` 或 `src/supervisor.js`（运行中的监督进程是旧代码）；以及新代码启动不起来而你想强行重启。`-p`、管道、`config` 子命令不经过监督进程；`SEV_NO_SUPERVISOR=1` 也可以关掉它（环境变量，不是配置项）。
+- `sev --self-check` 可以单独运行那个启动检查。
 
-## 本机 Web 控制台：claude-pro web
+## 本机 Web 控制台：sev web
 
-在会话里输入 `/web`，或在终端运行 `claude-pro web`（`--no-open` 只启动不打开浏览器），会在浏览器里打开 `http://127.0.0.1:7878`（端口被占用时换一个随机端口）。它和终端用的是同一份配置和数据，改动对新会话生效。
+在会话里输入 `/web`，或在终端运行 `sev web`（`--no-open` 只启动不打开浏览器），会在浏览器里打开 `http://127.0.0.1:7878`（端口被占用时换一个随机端口）。它和终端用的是同一份配置和数据，改动对新会话生效。
 
 | 命令 | 运行方式 |
 |---|---|
-| `claude-pro web` | 前台运行：终端保持占用，`Ctrl+C` 或关掉终端窗口就停止控制台。控制台加载新代码重启时终端自动接上 |
-| `claude-pro web -d` | 后台运行：启动后立即返回，一直运行到 `claude-pro web stop`。控制台已经在前台运行时，把它转到后台 |
-| `claude-pro web stop` | 停止控制台；正在运行的后台会话下次启动时恢复 |
+| `sev web` | 前台运行：终端保持占用，`Ctrl+C` 或关掉终端窗口就停止控制台。控制台加载新代码重启时终端自动接上 |
+| `sev web -d` | 后台运行：启动后立即返回，一直运行到 `sev web stop`。控制台已经在前台运行时，把它转到后台 |
+| `sev web stop` | 停止控制台；正在运行的后台会话下次启动时恢复 |
 
 会话里的 `/web`、桌面快捷方式（`--app`）和脚本里（没有终端时）启动的控制台不占用任何终端，没有后台会话、没有打开的网页、没开远程访问 30 分钟后自己退出。
 
 - **装成桌面应用**：控制台是可安装的网页应用。Chrome / Edge 地址栏会出现「安装」，「设置」菜单里也有「安装为桌面应用」；装好后有自己的窗口和图标，出现在桌面、开始菜单（macOS 是程序坞）。手机上用远程访问打开后，可以「添加到主屏幕」。只要页面在用，登录 cookie 就会自动续期。
 - **布局**：左边是「工作区」，按项目目录分组列出会话，可以搜索和折叠。正在工作或等待回答的会话带状态点；鼠标停留显示目录和状态。右边是选中的会话。
-- **新会话（后台会话）**：选择目录、模型和思考强度，再发送第一条消息（可以带图片）。模型和思考强度只应用于新会话，不修改全局设置。选「其他目录」时打开页面里的目录选择器（左边是主目录、桌面、各磁盘和最近的项目，右边逐级点进去，可以筛选），浏览的是运行 claude-pro 的电脑上的目录，远程访问时也一样。没在运行的会话，在它的输入框里发消息就会在后台接着运行。这些会话只在控制台里看和操作，不开任何窗口，也不用“结束”：想做别的就直接点开另一个对话。标题由模型按对话内容自动起，话题变了标题跟着变；对话页顶部的 ⋯ 菜单可以导出 Markdown、归档或删除。压缩上下文是自动的，也可以发 `/compact`；想在终端里接着用，在终端运行 `claude-pro --resume <id>`。工作区里只有正在工作或在等你回答的会话带圆点。这样终端窗口都可以关掉，只用控制台（本机或远程访问）。
-  - **都在控制台的进程里运行**（和 DeepSeek Harness 一样）：后台会话不再各开一个 claude-pro 进程和监督进程，每个会话省下 100 MB 以上（实测 8 个会话加控制台共约 75 MB），启动只要约 0.1 秒。每个会话的后台命令、REPL 解释器、浏览器标签互相分开，`/bashes` 只列自己的。
+- **新会话（后台会话）**：选择目录、模型和思考强度，再发送第一条消息（可以带图片）。模型和思考强度只应用于新会话，不修改全局设置。选「其他目录」时打开页面里的目录选择器（左边是主目录、桌面、各磁盘和最近的项目，右边逐级点进去，可以筛选），浏览的是运行 Sev 的电脑上的目录，远程访问时也一样。没在运行的会话，在它的输入框里发消息就会在后台接着运行。这些会话只在控制台里看和操作，不开任何窗口，也不用“结束”：想做别的就直接点开另一个对话。标题由模型按对话内容自动起，话题变了标题跟着变；对话页顶部的 ⋯ 菜单可以导出 Markdown、归档或删除。压缩上下文是自动的，也可以发 `/compact`；想在终端里接着用，在终端运行 `sev --resume <id>`。工作区里只有正在工作或在等你回答的会话带圆点。这样终端窗口都可以关掉，只用控制台（本机或远程访问）。
+  - **都在控制台的进程里运行**（和 DeepSeek Harness 一样）：后台会话不再各开一个 Sev 进程和监督进程，每个会话省下 100 MB 以上（实测 8 个会话加控制台共约 75 MB），启动只要约 0.1 秒。每个会话的后台命令、REPL 解释器、浏览器标签互相分开，`/bashes` 只列自己的。
   - **加载新代码时一起重启**：源码改了、`/update` 装了新版本、模型调用 Restart、或用了 `/restart`，控制台等所有后台会话都空闲了（没有在回答、没有待回答的提问、没有在跑的后台 agent），再整体换成新进程，每个会话接着原来的对话、编号不变，打开的网页自动接上。后台命令（开发服务器等）不用等，也不会被停掉：新进程直接接管。侧栏会话和项目后面的「⌘ 数字」是正在后台运行的程序数，鼠标停留可以看到是哪些。要求重启的会话会收到提示，说明在等哪些会话。`/cd` 不需要新代码，只重启那一个会话。
   - **不分“运行中”和“已保存”**：点开任何一个对话，控制台就在 0.1 秒内把它接起来，直接是可以发消息、能切模型的实时页面。只是打开看看的对话不花钱：不请求标题，直到发出第一条消息。没人在看、也没在工作的会话，30 分钟后自动收起（对话已保存，再点开又接上），所以控制台里只留着真正在用的会话。
-  - **自动恢复**：正在运行的后台会话记在 `~/.claude-pro/web-running.json`。控制台进程意外退出（崩溃、被结束）后，下次启动时（`claude-pro web`、`/web`，或开着远程访问的会话启动时）把它们全部恢复，`claude-pro web stop` 停掉的也一样。出错记录在 `~/.claude-pro/web-errors.log`。
+  - **自动恢复**：正在运行的后台会话记在 `~/.sev/web-running.json`。控制台进程意外退出（崩溃、被结束）后，下次启动时（`sev web`、`/web`，或开着远程访问的会话启动时）把它们全部恢复，`sev web stop` 停掉的也一样。出错记录在 `~/.sev/web-errors.log`。
 - **在新对话中分支**：每个回答下面那行「完成 · 用时 · 花费 · 上下文」末尾的分支图标，把对话到这一轮为止的内容（消息、图片、每轮的完成行）复制成一个新会话，名字是「分支：原来的名字」，在同一个目录里马上运行并打开，可以从这里换个方向接着聊；原来的对话不受影响。新会话沿用原来的系统提示词，能接着用原来的提示词缓存。
 - **在对话中查找**：对话页顶部的放大镜（或 Ctrl+F）在对话下方打开查找框，所有匹配的地方都高亮，当前那处颜色更深并滚到中间；Enter / Shift+Enter（或 ↓ ↑）前后跳，Esc 关闭。匹配在折起来的思考过程或长输出里时会自动展开；对话还在输出时结果跟着更新。选中一段文字再按 Ctrl+F 会直接查它。
 - **会话**：运行中的会话实时显示，底部输入框可以发消息（输入 `@` 弹出文件、本机会话和其他电脑上会话的补全，输入 `/` 弹出命令，↑↓ 选、Tab 或 Enter 填入、Esc 关掉；选会话后接着写任务，回车就发给它）、粘贴/拖入/添加图片、拖入桌面应用快捷方式把目标路径填到光标处（不会启动应用或自动发送；浏览器拿不到路径时可用资源管理器的「复制为路径」）、停止当前任务、切换模型和推理强度；没在运行的会话显示完整记录，可以「在终端中继续」。
 - **文件与终端（右侧面板，布局和 VS Code 一样）**：会话页右上角的面板按钮、Ctrl+P（找文件）或 Ctrl+\`（终端）在右边打开这个会话工作区的面板：左边文件树，右边编辑器，每个打开的文件在编辑器上方有自己的标签，终端在编辑器下方，也有自己的标签。面板顶部的按钮显示/隐藏文件树和终端；分隔线可以拖动（双击恢复）。面板窄（比如手机上）时，文件树按需盖在编辑器上，选了文件就收起。
-  - **文件树**：逐级展开，显示期间自动刷新（agent 新建的文件会出现）；顶部按文件名模糊查找。右键或顶部按钮新建文件/文件夹、重命名（F2）时，和 VS Code 一样直接在树里输入名字（可以写 `lib/a.js` 连目录一起建），Enter 或点别处确定，Esc 取消；右键还能复制路径、在终端中打开。删除（右键或按 Delete）先在页面里确认，再移到回收站（Windows 的回收站、macOS 的废纸篓、Linux 用 gio；都不行时移到 `~/.claude-pro/trash/files`），不会直接删掉；打开着的这个文件的标签随之关闭（有没保存的修改的除外）。单击文件只是打开，键盘留在文件树里（F2、Delete 直接用），双击或回车进入编辑器。编辑器标签右键可以关闭其他、在文件列表中显示、复制路径。
+  - **文件树**：逐级展开，显示期间自动刷新（agent 新建的文件会出现）；顶部按文件名模糊查找。右键或顶部按钮新建文件/文件夹、重命名（F2）时，和 VS Code 一样直接在树里输入名字（可以写 `lib/a.js` 连目录一起建），Enter 或点别处确定，Esc 取消；右键还能复制路径、在终端中打开。删除（右键或按 Delete）先在页面里确认，再移到回收站（Windows 的回收站、macOS 的废纸篓、Linux 用 gio；都不行时移到 `~/.sev/trash/files`），不会直接删掉；打开着的这个文件的标签随之关闭（有没保存的修改的除外）。单击文件只是打开，键盘留在文件树里（F2、Delete 直接用），双击或回车进入编辑器。编辑器标签右键可以关闭其他、在文件列表中显示、复制路径。
   - **源代码管理**（文件树下面，可以折叠、拖动高度，和 VS Code 一样）：当前分支和与上游的差距（↓拉取 ↑推送的数量），点分支名切换或新建分支；提交信息框（Ctrl+Enter 提交；没有暂存任何东西时按钮是「全部提交」，会先暂存全部更改）；「合并冲突」「暂存的更改」「更改」三组列表，每个文件和每组都能暂存、取消暂存、放弃更改（放弃前确认；新文件移到回收站）。点一个更改打开差异视图（在文件里标出删掉和加上的行，上一处/下一处跳转）。标题栏有刷新、拉取、推送，⋯ 里还有抓取、切换/新建分支。不是 Git 仓库时可以一键初始化。git 在后台查看状态时不加索引锁，不会和 agent 正在跑的 git 命令冲突；需要密码的推送会直接报错，不会卡住。
   - **编辑器**：点文件在内置编辑器（CodeMirror，按文件名高亮）里打开，Ctrl+S 保存，保持原来的编码（UTF-8、UTF-8 BOM、UTF-16、GBK）和换行（CRLF/LF）。agent 在磁盘上改了文件：没有未保存的修改就自动重新读取，有就提示，不会覆盖。图片直接显示；二进制文件和超过 5 MB 的文件不打开。
-  - **终端**：真正的终端（Windows 是 ConPTY），在工作区目录里打开；终端栏的 + 新建，旁边的 ⌄ 选 shell：Windows 上可选 PowerShell、cmd、Git Bash，macOS/Linux 是 zsh、bash 等。Ctrl+\` 显示终端（没有就新建一个），光标已经在终端里时再按一次就隐藏，Ctrl+Shift+\` 新建。选中文字后 Ctrl+C 复制，Ctrl+V 粘贴。终端在单独的后台进程里运行（`~/.claude-pro/web-pty.json`，日志在 `web-pty.log`），控制台更新、重启都不会中断，刷新或换一台设备打开网页，画面还在；关掉标签页才结束它。没有终端 3 分钟后这个进程自动退出。
+  - **终端**：真正的终端（Windows 是 ConPTY），在工作区目录里打开；终端栏的 + 新建，旁边的 ⌄ 选 shell：Windows 上可选 PowerShell、cmd、Git Bash，macOS/Linux 是 zsh、bash 等。Ctrl+\` 显示终端（没有就新建一个），光标已经在终端里时再按一次就隐藏，Ctrl+Shift+\` 新建。选中文字后 Ctrl+C 复制，Ctrl+V 粘贴。终端在单独的后台进程里运行（`~/.sev/web-pty.json`，日志在 `web-pty.log`），控制台更新、重启都不会中断，刷新或换一台设备打开网页，画面还在；关掉标签页才结束它。没有终端 3 分钟后这个进程自动退出。
   - 每个工作区有自己的一套（打开的文件、终端、文件树和终端是否显示），换个对话、下次打开都还在。侧栏项目行的 ⋯ 里也有「浏览文件」「新建终端」。远程访问时一样能用。
 - **概览**：版本和更新、安装位置、默认模型、7bit.fun 余额、运行中的会话数、会话记录占用的空间。
 - **全部会话**（在左下角「设置」菜单里）：所有项目的对话记录表格，可以搜索（会话名、第一句话、ID、目录）、按项目筛选、按时间/大小/花费排序；点开会话可看完整对话。
-- **添加工作区**：工作区标题栏的文件夹图标打开同一个目录选择器，选一个目录，它会一直显示在侧栏里，还没有会话也在，点它右边的 + 就在里面新建会话。项目行的 ⋯ 里可以「从工作区移除」，只取消固定，目录和会话都不动。「删除工作区」会先在页面里确认一次（列出几个会话会进回收站、几个正在运行的会先停止），确认后把工作区从侧栏去掉、它的会话（包括已归档的）移到回收站，7 天内可以恢复；目录和里面的文件默认不动，在终端窗口里运行的会话不删。确认框里勾上「同时删除整个目录和里面的所有文件」，目录也一起删：移到系统回收站（能还原；太大放不进回收站的目录 Windows 会直接删掉），面板里开在这个目录的终端先关掉；磁盘根目录、主目录和桌面/文档/下载、系统目录、claude-pro 自己的目录（以及包含它们的目录）不能这样删。
+- **添加工作区**：工作区标题栏的文件夹图标打开同一个目录选择器，选一个目录，它会一直显示在侧栏里，还没有会话也在，点它右边的 + 就在里面新建会话。项目行的 ⋯ 里可以「从工作区移除」，只取消固定，目录和会话都不动。「删除工作区」会先在页面里确认一次（列出几个会话会进回收站、几个正在运行的会先停止），确认后把工作区从侧栏去掉、它的会话（包括已归档的）移到回收站，7 天内可以恢复；目录和里面的文件默认不动，在终端窗口里运行的会话不删。确认框里勾上「同时删除整个目录和里面的所有文件」，目录也一起删：移到系统回收站（能还原；太大放不进回收站的目录 Windows 会直接删掉），面板里开在这个目录的终端先关掉；磁盘根目录、主目录和桌面/文档/下载、系统目录、Sev 自己的目录（以及包含它们的目录）不能这样删。
 - **搜索**：工作区标题栏的放大镜按会话名、目录查找，也查对话里说过的内容（比如一个域名、一段报错）：按内容找到的会话在名字下面显示那段话，搜的词高亮；点它打开会话并直接跳到这个词所在的地方（对话里的查找框打开着，可以接着找下一处）。只查消息本身（你说的、模型说的、工具调用和结果），不查系统提示词、图片数据；归档的会话不在里面。先用 ripgrep 找出含有这个词的会话文件，再从新到旧读出那一段，几百 MB 的会话记录也是零点几秒。
-- **工作区菜单**：会话行右侧的 ⋯ 可以归档、复制 Session ID 或删除对话（先移到回收站，保留 7 天，可恢复）。项目行的 ⋯ 可以批量归档非运行中的会话；Windows 上还可以在资源管理器或已安装的 VS Code 中打开目录。远程访问时，窗口开在运行 claude-pro 的电脑上。
-- **归档**：归档的会话从工作区收起，内容完整保留，**不会被按天数自动清理**，`/resume` 照样能找到；在「全部会话 → 已归档」里查看或取消归档。归档标记记在 `~/.claude-pro/archived.json`，对话文件原地不动。
+- **工作区菜单**：会话行右侧的 ⋯ 可以归档、复制 Session ID 或删除对话（先移到回收站，保留 7 天，可恢复）。项目行的 ⋯ 可以批量归档非运行中的会话；Windows 上还可以在资源管理器或已安装的 VS Code 中打开目录。远程访问时，窗口开在运行 Sev 的电脑上。
+- **归档**：归档的会话从工作区收起，内容完整保留，**不会被按天数自动清理**，`/resume` 照样能找到；在「全部会话 → 已归档」里查看或取消归档。归档标记记在 `~/.sev/archived.json`，对话文件原地不动。
 - 在网页上也能回答会话弹出的问题、展开完整工具输出。终端里启动的会话要在对应终端结束。
 - **手动更新**：通过 npm 全局安装的版本会在网页打开时检查新版；发现更新时，点左上角版本号旁的 ↑，确认后才安装。已有任务运行时请等它们空闲；新版安装完成后控制台会在空闲时接续会话。终端仍可运行 `/update`，源码版用 Git 更新。
 - **模型与供应商**：「添加供应商」连接 7bit.fun、各家供应商或自定义的 OpenAI/Anthropic 兼容接口（粘贴 Key → 列出模型 → 测试 → 保存，和 /connect 一样）。每个连接有自己的「名称」，默认是供应商的名字，可以改，显示在 tab 和模型菜单里。同一家可以连好几个账号：第二个 DeepSeek 的模型写成 `deepseek-2/模型`，7bit.fun 的第二个账号是 `7bit-2/模型`。每家一个 tab，tab 里能改名称、换 Key、断开，勾选会话菜单里要用的模型；上面设置默认模型和思考强度。Key 只显示开头和结尾。第一次打开控制台、还没有任何供应商时，会先提示去添加。
 - **设置**：所有普通和高级设置，中文说明、当前生效的值和它来自哪一层，可以写到用户、项目或项目本地的设置文件，或恢复默认。
-- **记忆与指令**：全局和各项目的 CLAUDE.md、自动记忆，查看、编辑、删除（删除的文件移到 `~/.claude-pro/trash/files`）。
+- **记忆与指令**：全局和各项目的 CLAUDE.md、自动记忆，查看、编辑、删除（删除的文件移到 `~/.sev/trash/files`）。
 - **扩展**：最上面是「内置工具」清单（每次请求发给模型的工具，写在程序里，不是 MCP；鼠标悬停看发给模型的原文）。下面是技能、子 agent、MCP 和 hooks，可以查看和编辑。MCP 一栏先列内置的能力（浏览器、联网搜索、抓取网页、文件系统、代码执行、进程管理、多会话协作：别的工具要装 MCP 才有，这里不用安装），再列你接入的外部 MCP 服务器（环境变量和请求头的值不显示）。「让 AI 新建」会打开新会话并预填要求（文件位置和格式），写上用途就交给模型去做；选了项目时放在那个项目里。
 - **用量**：近 7/30/90 天按天、模型、项目统计的请求数、tokens 和按价格估算的花费（来自运行 Trace），以及花费最多的会话。
 
-服务是整台电脑共用的一个进程，运行多久看它怎么启动的（见上面的表：前台、`-d` 后台，或 `/web` 启动的空闲 30 分钟后退出）；claude-pro 更新（或源码改动）后会自动换成新版本。只监听 127.0.0.1，只接受以 127.0.0.1/localhost 访问的请求，修改类请求必须来自控制台自己的页面；第一次用 `/web` 打开时地址里带一个令牌，之后换成 cookie（令牌在 `~/.claude-pro/web.json`，只有你能读）。「记忆与指令」「扩展」里的编辑器只能打开指令、记忆、设置和扩展文件，打不开 `gateway.json`、`providers.json` 这类存 Key 的文件；右侧面板的文件和终端则和 agent 一样，能读写这台电脑上的任何文件、运行任何命令，所以控制台的登录（本机令牌、远程访问的密码）就是它的门槛。
+服务是整台电脑共用的一个进程，运行多久看它怎么启动的（见上面的表：前台、`-d` 后台，或 `/web` 启动的空闲 30 分钟后退出）；Sev 更新（或源码改动）后会自动换成新版本。只监听 127.0.0.1，只接受以 127.0.0.1/localhost 访问的请求，修改类请求必须来自控制台自己的页面；第一次用 `/web` 打开时地址里带一个令牌，之后换成 cookie（令牌在 `~/.sev/web.json`，只有你能读）。「记忆与指令」「扩展」里的编辑器只能打开指令、记忆、设置和扩展文件，打不开 `gateway.json`、`providers.json` 这类存 Key 的文件；右侧面板的文件和终端则和 agent 一样，能读写这台电脑上的任何文件、运行任何命令，所以控制台的登录（本机令牌、远程访问的密码）就是它的门槛。
 
 ## 远程访问：在手机上用这台电脑的控制台
 
 远程访问使用**独立的控制台中继**，不需要连接模型供应商，也不用 7bit.fun 的 API Key。在本机控制台「远程访问」页填入中继管理员交付的服务地址和专用凭据，设置至少 10 位的网页密码，再开启。手机打开页面显示的 `https://<前缀>.<中继域名>`（例如 `https://yanzc.market3.fun`；电脑使用的中继控制地址是 `https://remote.market3.fun`），输入这台电脑的密码就能看会话、发任务、回答问题和改设置。若管理员开放改名，可以在同一页修改前缀。已有旧版地址？请先让管理员保留你的前缀、发放新凭据并切换域名路由；仅更新客户端不会迁移公网服务。[自建服务与迁移步骤](deploy/console-relay/README.md)。
 
-开启后控制台服务常驻后台。想让电脑一开机手机就能连上，在「远程访问」页打开「开机自动启动」：登录系统后自动在后台运行 `claude-pro web -d --no-open`（Windows 是「启动」文件夹里的快捷方式，macOS 是 LaunchAgent，Linux 桌面是自启动项；没有桌面的服务器页面上会给出一行 `crontab @reboot`）。
+开启后控制台服务常驻后台。想让电脑一开机手机就能连上，在「远程访问」页打开「开机自动启动」：登录系统后自动在后台运行 `sev web -d --no-open`（Windows 是「启动」文件夹里的快捷方式，macOS 是 LaunchAgent，Linux 桌面是自启动项；没有桌面的服务器页面上会给出一行 `crontab @reboot`）。
 
 - **怎么连的**：本机控制台主动向所配置的中继建立 WebSocket。中继按域名找到相应电脑，把浏览器请求转回它的本机控制台。无需开放电脑上的公网端口。中继能接触转发的登录和会话内容，请只配置你信任的服务。
-- **网页密码只在本机校验**：`~/.claude-pro/web-remote.json` 中保存密码的 scrypt 哈希，不保存明文密码。中继凭据不是网页登录密码。登录页可以选「记住这台设备 30 天」，不勾就只保持 1 天。同一个 IP 连续输错 5 次锁 15 分钟，一小时内总共错 20 次就锁到这个小时结束。每次登录（成功或失败）都有记录。
+- **网页密码只在本机校验**：`~/.sev/web-remote.json` 中保存密码的 scrypt 哈希，不保存明文密码。中继凭据不是网页登录密码。登录页可以选「记住这台设备 30 天」，不勾就只保持 1 天。同一个 IP 连续输错 5 次锁 15 分钟，一小时内总共错 20 次就锁到这个小时结束。每次登录（成功或失败）都有记录。
 - **管理**：也可以在本机终端用 `/web remote setup` 输入中继地址和令牌（令牌不回显），再用 `/web remote on` 开启。`/web remote` 看状态和地址，`/web remote rename` 改前缀（须运营方开放），`/web remote password` 改密码并让所有设备退出，`/web remote logout` 单独退出所有设备，`/web remote off` 关闭。「远程访问」页还能查看最近的登录。
-- **保持在线**：开启后控制台服务不再空闲退出；电脑休眠、关机时打不开，claude-pro 的任何会话启动时会把它重新接上。
+- **保持在线**：开启后控制台服务不再空闲退出；电脑休眠、关机时打不开，Sev 的任何会话启动时会把它重新接上。
 - **多台电脑**：由同一主人管理的电脑可以配置同一份中继凭据。多台同时在线时，打开地址先让你选电脑（记在 cookie 里），控制台「设置」菜单里也可以切换。
 - **安全**：能登录就等于能在这台电脑上执行命令，密码要够强；从外网打开时控制台不接受 `/web` 的本机令牌，修改类请求必须来自这个域名的页面。
 
@@ -258,7 +260,7 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 每个交互会话都有一个名字（默认是目录名，`/rename` 不带参数时显示），别的会话可以给它发任务，它做完后回答自动发回来。
 
 - **本机**：同一台电脑上开着的会话直接互通（经 127.0.0.1，不经过网络）。
-- **其他电脑**：先把两台电脑**配对**一次（见下面），之后两边的会话就能互通。例如公司电脑上开着 claude-pro，在家里输入 `@公司 跑一下测试`，任务送到公司那台的会话，回答自动显示在家里这边。电脑名默认是主机名，用 `CLAUDE_PRO_MACHINE_NAME=公司` 改成好记的名字（支持中文）。
+- **其他电脑**：先把两台电脑**配对**一次（见下面），之后两边的会话就能互通。例如公司电脑上开着 Sev，在家里输入 `@公司 跑一下测试`，任务送到公司那台的会话，回答自动显示在家里这边。电脑名默认是主机名，用 `SEV_MACHINE_NAME=公司` 改成好记的名字（支持中文）。
 - **输入 `@` 后按 Tab** 列出文件和会话的混合补全（本机的和其他电脑在线的会话都会列出），选文件可引用它，选会话再写任务回车即可：
   - `@文件路径`：引用文件；带空格的路径使用 `@"文件路径"`；
   - `@名字 任务`：向本机或远程会话发送任务；
@@ -275,7 +277,7 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
   - 每台配对的电脑可以设成「直接执行」（默认）或「每次询问」：每次询问时，终端弹窗、网页控制台顶部（不论在看哪个页面）同时提醒，可以「允许这一次」或「拒绝」，发起方会先收到“已送达，等待对方授权”，10 分钟没人回答按拒绝处理；
   - 取消配对：网页「我的电脑」里点「取消配对」，或终端 `/devices remove 名字`。对方那边也会删掉本机（它不在线就等它上线后再通知）。
 
-  **安全**：每台电脑有自己的设备身份（Ed25519 签名密钥 + X25519 加密密钥，保存在 `~/.claude-pro/device.json`），配对记录在 `~/.claude-pro/paired-devices.json`。配对码的后 6 位只在两台电脑之间用于 CPace 口令认证密钥交换（PAKE），中转服务器拿不到，也没法离线猜；配对时双方互相证明身份、交换公钥。之后的消息都用只有这两台电脑能算出的密钥端到端加密（AES-256-GCM），中转（7bit.fun 的网关，无需注册）只能看到谁和谁在通信、何时、多大，看不到内容，也伪造不了消息；它只把消息转给把发送方列为已配对的电脑，没配对的电脑什么也送不进来。别的电脑发来的“回答”只在本会话确实给那个会话发过消息、且还没收到回答时才接受；同一条消息只接受一次，重启后也记得。
+  **安全**：每台电脑有自己的设备身份（Ed25519 签名密钥 + X25519 加密密钥，保存在 `~/.sev/device.json`），配对记录在 `~/.sev/paired-devices.json`。配对码的后 6 位只在两台电脑之间用于 CPace 口令认证密钥交换（PAKE），中转服务器拿不到，也没法离线猜；配对时双方互相证明身份、交换公钥。之后的消息都用只有这两台电脑能算出的密钥端到端加密（AES-256-GCM），中转（7bit.fun 的网关，无需注册）只能看到谁和谁在通信、何时、多大，看不到内容，也伪造不了消息；它只把消息转给把发送方列为已配对的电脑，没配对的电脑什么也送不进来。别的电脑发来的“回答”只在本会话确实给那个会话发过消息、且还没收到回答时才接受；同一条消息只接受一次，重启后也记得。
 
 ## 完全访问与安全网
 
@@ -309,31 +311,31 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 - 流式 Markdown 渲染（代码高亮、表格、中文宽度对齐），所有模型返回的思考过程始终展开显示，恢复会话时也会显示已保存的思考；`/verbose` 只切换工具输出详细度和压缩摘要，不影响思考显示
 - `Esc` 中断；忙碌时输入的消息会排队并插入当前任务
 - `!` Bash 模式、`#` 写入记忆（CLAUDE.md）、`\`+回车 或 `ctrl+j` 换行、粘贴大段文本折叠为 `[Pasted text #1 +42 lines]`
-- **简洁的终端界面**：输入行就是一个 `> `（Bash 模式 `!`、记忆模式 `#`），没有边框、浮窗和常驻页脚；输出直接写进终端自己的滚动记录，用终端自己的滚动、选中、复制和查找（Windows Terminal 的 `Ctrl+Shift+F`）。输入行固定在窗口最底下。对话框（选模型、/rewind、提问）是不带边框的编号列表，`↑`/`↓` 或数字选择，`Enter` 确认，`Esc` 取消。**补全按 Tab**（像 shell）：只有一个匹配时直接补上，多个时先补上共同前缀并列出候选，再按 `Tab`/`↓` 在候选里移动，`Enter` 选中，`Esc` 关闭；列表打开时继续输入会跟着过滤。`Ctrl+V` 粘贴剪贴板文字（剪贴板里只有图片时作为图片附加），`Alt+V` 优先附加剪贴板图片。项目管理、看会话、改配置用网页控制台（`claude-pro web`）
+- **简洁的终端界面**：输入行就是一个 `> `（Bash 模式 `!`、记忆模式 `#`），没有边框、浮窗和常驻页脚；输出直接写进终端自己的滚动记录，用终端自己的滚动、选中、复制和查找（Windows Terminal 的 `Ctrl+Shift+F`）。输入行固定在窗口最底下。对话框（选模型、/rewind、提问）是不带边框的编号列表，`↑`/`↓` 或数字选择，`Enter` 确认，`Esc` 取消。**补全按 Tab**（像 shell）：只有一个匹配时直接补上，多个时先补上共同前缀并列出候选，再按 `Tab`/`↓` 在候选里移动，`Enter` 选中，`Esc` 关闭；列表打开时继续输入会跟着过滤。`Ctrl+V` 粘贴剪贴板文字（剪贴板里只有图片时作为图片附加），`Alt+V` 优先附加剪贴板图片。项目管理、看会话、改配置用网页控制台（`sev web`）
 - `ctrl+c` 或连按两次 `Esc` 清掉的草稿不会丢：在空输入框按 `↑` 找回（连同粘贴的文本和图片），中间发过别的消息也可以
 - `@` 同时补全文件和本机/远程会话：文件引用走 `Read` 工具，等于模型自己读了这个文件。最多带前 2000 行（被截断时会明确告诉模型，并把该文件记为"只读了一部分"，之后 `Write` 不会去覆盖没给它看过的行）；图片作为图片附加；二进制文件和超过 512KB 的文本会被跳过并提示原因；`@目录` 列出目录内容；行首 `@会话 任务` 把任务发给另一会话
 - 上下文用满上游输入上限时自动压缩（留出写摘要要用的余量：窗口的 5%，最多 4 万 token，这样摘要请求能读缓存而不是因超长被拒），不再读取 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`；子 agent 定义的 `autoCompactWindow` 仍有效，也可手动 `/compact`
-- 会话自动保存到 `~/.claude-pro/projects/`，`claude-pro -c` 继续上次，`claude-pro -r` 选择历史会话
+- 会话自动保存到 `~/.sev/projects/`，`sev -c` 继续上次，`sev -r` 选择历史会话
 
 **`/cd <目录>`**：换工作目录，对话接着进行。目录可以是绝对路径、`~`、相对当前目录的路径；不存在或不是目录时报错（不会创建）。会话在新目录里重启一次（约一秒），新目录的项目设置、CLAUDE.md、记忆、git 状态、`@` 文件/会话补全、输入历史都换成新目录的；对话、模型、effort、待办不变。会话记录跟着搬到新目录下，在新目录里 `/resume` 能找到。用 `/rename` 或 `--name` 起过的名字保留，默认按目录取的名字换成新目录名。任务进行中不能切换。
 
 **斜杠命令**：`/help` `/cd` `/rename` `/peers` `/pair` `/devices` `/web`（`/web remote …`）`/clear` `/compact` `/config` `/model` `/effort` `/status` `/cost` `/trace` `/context` `/init` `/review` `/memory` `/tasks` `/rewind` `/skills` `/resume` `/todos` `/agents` `/mcp` `/bashes` `/verbose` `/export` `/doctor` `/exit`。技能也可以直接用 `/技能名 参数` 运行。
 
-**记忆**：自动读取 `~/.claude-pro/CLAUDE.md`、项目各级目录的 `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md`；某一级目录没有 `CLAUDE.md` 时读它的 `AGENTS.md` 代替（两者都有时通常是同一份说明，不重复发送）。
+**记忆**：自动读取 `~/.sev/CLAUDE.md`、项目各级目录的 `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md`；某一级目录没有 `CLAUDE.md` 时读它的 `AGENTS.md` 代替（两者都有时通常是同一份说明，不重复发送）。
 
-**自动记忆（跨会话）**：每个项目有一个由 agent 自己维护的记忆目录 `~/.claude-pro/projects/<项目>/memory/`。它会把你的偏好、纠正过的做法、项目约束等写成一条条小文件，并在 `MEMORY.md` 里建索引；每次新会话开始时索引自动载入。直接说"记住……"或"忘掉……"即可；`/memory` 查看；`CLAUDE_PRO_DISABLE_AUTO_MEMORY=1` 关闭。
+**自动记忆（跨会话）**：每个项目有一个由 agent 自己维护的记忆目录 `~/.sev/projects/<项目>/memory/`。它会把你的偏好、纠正过的做法、项目约束等写成一条条小文件，并在 `MEMORY.md` 里建索引；每次新会话开始时索引自动载入。直接说"记住……"或"忘掉……"即可；`/memory` 查看；`SEV_DISABLE_AUTO_MEMORY=1` 关闭。
 
-**Skills**：`<目录>/skills/<名字>/SKILL.md`，frontmatter 写 `name` 和 `description`，正文是指令。搜索 `~/.claude-pro/skills/`、`<项目>/.claude/skills/`、`<项目>/.claude-pro/skills/`（项目级覆盖用户级）。模型发现任务匹配某个 skill 的描述时会通过 `Skill` 工具自动加载它；你也可以直接用 `/<skill 名> [参数]` 调用，`/skills` 列出全部。
+**Skills**：`<目录>/skills/<名字>/SKILL.md`，frontmatter 写 `name` 和 `description`，正文是指令。搜索 `~/.sev/skills/`、`<项目>/.claude/skills/`、`<项目>/.sev/skills/`（项目级覆盖用户级）。模型发现任务匹配某个 skill 的描述时会通过 `Skill` 工具自动加载它；你也可以直接用 `/<skill 名> [参数]` 调用，`/skills` 列出全部。
 
-**子 agent**：内置 `general-purpose`、`Explore`、`Plan`；自定义 agent 放在 `.claude/agents/*.md` 或 `~/.claude-pro/agents/*.md`（frontmatter：`name`、`description`、`tools`、`effort`（low/medium/high/xhigh/max）、`autoCompactWindow`（这个 agent 自己的自动压缩窗口，token 数）、`model: decision`（见下））。模型调用 `Task` 时可以给单个子 agent 指定 `effort`，优先于 agent 定义里的，定义里的又优先于会话的。子 agent 都用会话当前的模型，决策模型的那几个除外。
+**子 agent**：内置 `general-purpose`、`Explore`、`Plan`；自定义 agent 放在 `.claude/agents/*.md` 或 `~/.sev/agents/*.md`（frontmatter：`name`、`description`、`tools`、`effort`（low/medium/high/xhigh/max）、`autoCompactWindow`（这个 agent 自己的自动压缩窗口，token 数）、`model: decision`（见下））。模型调用 `Task` 时可以给单个子 agent 指定 `effort`，优先于 agent 定义里的，定义里的又优先于会话的。子 agent 都用会话当前的模型，决策模型的那几个除外。
 
 **决策模型**：设置 `decisionModel`（如 `/config set decisionModel 7bit/claude-fable-5-2`，留空或 `off` 关闭）后，会话照常用自己的模型干活，三个子 agent 改用这个更强的模型：`Plan`（实现方案）、`architect`（难以撤销的架构/设计决策：数据格式、协议、接口、依赖、并发模型、涉及安全/钱/数据的选择，或同一个问题试了两次没解决）、`reviewer`（重要改动或一个里程碑做完后，从全新上下文读 diff 审查）。后两个只在设了决策模型时才有。它们不带主对话的上下文，自己读代码，所以花费不随对话变长而上涨；`Task` 那一行会显示所用模型和这次的花费（如 `Done (fable-5-2 · 14 tool uses · 61.2k tokens · 95.3s · $1.42)`）。自定义 agent 在 frontmatter 里写 `model: decision` 也用它；其他 `model` 值不起作用。
 
 **后台子 agent**：模型可以用 `Task` 的 `run_in_background: true` 把子 agent 放到后台，自己继续干别的。子 agent 完成后，结果会作为 `<task-notification>` 自动送回；如果当时主 agent 空闲，会自动开启新的一轮来处理结果。`TaskOutput` 用于提前等待结果，`TaskStop` 用于取消；`/tasks` 列出所有后台 agent，`/tasks kill agent_1` 停止其中一个。`-p` 模式会等所有后台 agent 结束后再退出。
 
-**大输出落盘**：工具结果超过 10 万字符时，全文会保存到 `~/.claude-pro/projects/<项目>/tool-results/`，只把预览和文件路径发给模型，模型可以再用 `Read`/`Grep` 按需查看。Bash 输出被截断时同样会保存全文。超过 7 天的旧文件在启动时自动清理。
+**大输出落盘**：工具结果超过 10 万字符时，全文会保存到 `~/.sev/projects/<项目>/tool-results/`，只把预览和文件路径发给模型，模型可以再用 `Read`/`Grep` 按需查看。Bash 输出被截断时同样会保存全文。超过 7 天的旧文件在启动时自动清理。
 
-**Hooks**：`settings.json` 里的 `hooks`：`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、`Stop`。事件内容以 JSON 从 **stdin** 传给脚本（同时放在环境变量 `CLAUDE_PRO_HOOK_INPUT`，另有 `CLAUDE_PROJECT_DIR`）；退出码 0 = 通过（stdout 作为附加上下文），2 = 拦截（stderr 反馈给模型；`Stop` 则让模型继续干活），其他 = 仅警告。当护栏用的 hook 加上 `"onFailure": "block"`：启动不了、超时或以其他退出码结束时按拦截处理，而不是放行。hook 输出里的 `<system-reminder>` 标签会被转义，冒充不了系统提示。
+**Hooks**：`settings.json` 里的 `hooks`：`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、`Stop`。事件内容以 JSON 从 **stdin** 传给脚本（同时放在环境变量 `SEV_HOOK_INPUT`，另有 `CLAUDE_PROJECT_DIR`）；退出码 0 = 通过（stdout 作为附加上下文），2 = 拦截（stderr 反馈给模型；`Stop` 则让模型继续干活），其他 = 仅警告。当护栏用的 hook 加上 `"onFailure": "block"`：启动不了、超时或以其他退出码结束时按拦截处理，而不是放行。hook 输出里的 `<system-reminder>` 标签会被转义，冒充不了系统提示。
 
 ```json
 { "hooks": {
@@ -353,19 +355,19 @@ claude-pro config set CLAUDE_PRO_MACHINE_NAME 公司
 
 ## 浏览器
 
-`Browser` 工具操作你自己的 Edge/Chrome，带着你的登录状态，网站不用再登录一次。先在 Edge 的 `edge://inspect/#remote-debugging`（Chrome 是 `chrome://inspect/#remote-debugging`）里打开允许远程调试。浏览器对每个新连接都会弹窗问“是否允许远程调试”（没有“始终允许”），所以连接由一个后台小进程（`src/browser/broker.js`）替所有 claude-pro 会话保持：每个浏览器实例只需点一次“允许”，claude-pro 重启、新开会话都沿用这个连接，不再弹窗。最后一个用它的会话退出 10 分钟后，后台进程才断开连接并退出；之后再用浏览器会重新问一次。
+`Browser` 工具操作你自己的 Edge/Chrome，带着你的登录状态，网站不用再登录一次。先在 Edge 的 `edge://inspect/#remote-debugging`（Chrome 是 `chrome://inspect/#remote-debugging`）里打开允许远程调试。浏览器对每个新连接都会弹窗问“是否允许远程调试”（没有“始终允许”），所以连接由一个后台小进程（`src/browser/broker.js`）替所有 Sev 会话保持：每个浏览器实例只需点一次“允许”，Sev 重启、新开会话都沿用这个连接，不再弹窗。最后一个用它的会话退出 10 分钟后，后台进程才断开连接并退出；之后再用浏览器会重新问一次。
 
-**指定标签页**：在消息里写网址或标题里的字（例如“操作 YouTube 那个标签页”），模型在当前连着的浏览器里按标题和网址找到它。标签页 ID 是 `t` 加浏览器内部 ID 的前几位，只要标签页没关就不变：重新连接或 claude-pro 重启后，同一个 ID 还是同一个标签页，所以也可以直接在消息里写“用 t3f9a”。标签页关了，ID 就失效并报错，不会落到别的标签页上。
+**指定标签页**：在消息里写网址或标题里的字（例如“操作 YouTube 那个标签页”），模型在当前连着的浏览器里按标题和网址找到它。标签页 ID 是 `t` 加浏览器内部 ID 的前几位，只要标签页没关就不变：重新连接或 Sev 重启后，同一个 ID 还是同一个标签页，所以也可以直接在消息里写“用 t3f9a”。标签页关了，ID 就失效并报错，不会落到别的标签页上。
 
-用过的浏览器实例会记住：claude-pro 重启后，模型下一次用浏览器时自动连回这个实例，对话里的标签页 ID 仍然有效。没用过时，自动选第一个开了远程调试的浏览器（按 Edge、Chrome、Brave、Chromium 的常用数据目录，再到用独立数据目录运行的实例）；想用某一个，在消息里说（例如“用 Edge”）。
+用过的浏览器实例会记住：Sev 重启后，模型下一次用浏览器时自动连回这个实例，对话里的标签页 ID 仍然有效。没用过时，自动选第一个开了远程调试的浏览器（按 Edge、Chrome、Brave、Chromium 的常用数据目录，再到用独立数据目录运行的实例）；想用某一个，在消息里说（例如“用 Edge”）。
 
 ## 非交互模式
 
 ```bash
-claude-pro -p "解释一下 src/core/agent.js"                  # 只输出最终回答
-cat error.log | claude-pro -p "这个报错是什么原因"
-claude-pro -p --output-format json "..."              # JSON 结果（含 token 用量）
-claude-pro -p "只调研，给出重构方案，不要改文件"     # 只出方案：在消息里说就行
+sev -p "解释一下 src/core/agent.js"                  # 只输出最终回答
+cat error.log | sev -p "这个报错是什么原因"
+sev -p --output-format json "..."              # JSON 结果（含 token 用量）
+sev -p "只调研，给出重构方案，不要改文件"     # 只出方案：在消息里说就行
 ```
 
 ## 快捷键
@@ -392,7 +394,7 @@ npm run check                 # 启动自检，不连接真实账户
 ```
 
 ```
-bin/claude-pro.js        入口；交互式会话在这里交给监督进程
+bin/sev.js        入口；交互式会话在这里交给监督进程
 src/main.js              参数解析、config 子命令、模式分流
 src/config.js            配置加载（settings.json / 环境变量）与模型解析
 src/supervisor.js        监督进程：子进程以退出码 75 请求重启时重新启动它，只用 Node 内置模块
@@ -425,8 +427,8 @@ src/remote/              会话之间与跨电脑：
 src/tools/*              各工具实现（含 Skill、NotebookEdit、Restart）
 src/ui/*                 终端 UI：屏幕、输入框、对话框、Markdown 渲染、斜杠命令（commands.js）、-p 输出（print.js）
 src/ui/repl.js           App：终端里的会话，持有一个 SessionKernel，画它的事件、读按键；app-reload.js 源码监视与 /update
-src/web/*                本机 Web 控制台（claude-pro web / /web）：服务端、API、页面，远程访问的密码和隧道；页面脚本是 src/web/js/ 下的原生 ES 模块（不需要构建）
-src/console-relay/*      独立远程控制台中继（bin/claude-pro-remote.js）；不依赖模型网关
+src/web/*                本机 Web 控制台（sev web / /web）：服务端、API、页面，远程访问的密码和隧道；页面脚本是 src/web/js/ 下的原生 ES 模块（不需要构建）
+src/console-relay/*      独立远程控制台中继（bin/sev-remote.js）；不依赖模型网关
 src/browser/* src/utils/*  Browser 工具的 DevTools 连接；通用工具函数
 ```
 

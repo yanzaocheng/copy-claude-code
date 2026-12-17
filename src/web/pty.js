@@ -48,13 +48,13 @@ export function shells() {
   return (shellList = list);
 }
 
-// What a terminal starts with: the console's environment, without what makes a process part of claude-pro (the
+// What a terminal starts with: the console's environment, without what makes a process part of Sev (the
 // console's own colour setting for the page, the marks of a session's child when a session started the console).
 function terminalEnv() {
   const env = { ...process.env };
   for (const k of ['FORCE_COLOR', 'CLAUDE_PRO_SUPERVISED', 'CLAUDE_PRO_RESTART_FILE', 'CLAUDE_PRO_RESTARTED']) delete env[k];
-  if (env.CLAUDE_PRO === '1') for (const k of ['CLAUDE_PRO', 'NO_COLOR', 'GIT_EDITOR', 'GIT_PAGER', 'PAGER']) delete env[k];
-  return Object.assign(env, { TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'claude-pro' });
+  if (env.SEV === '1' || env.CLAUDE_PRO === '1') for (const k of ['SEV', 'CLAUDE_PRO', 'NO_COLOR', 'GIT_EDITOR', 'GIT_PAGER', 'PAGER']) delete env[k];
+  return Object.assign(env, { TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'sev' });
 }
 
 // ---------------------------------------------------------------- the host process

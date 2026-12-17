@@ -5,10 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-session-index-'));
-process.env.CLAUDE_PRO_CONFIG_DIR = root;
-process.env.CLAUDE_PRO_ONLINE = '0';
-process.env.CLAUDE_PRO_GATEWAY_URL = 'http://127.0.0.1:1';
-fs.writeFileSync(path.join(root, 'gateway.json'), JSON.stringify({ url: process.env.CLAUDE_PRO_GATEWAY_URL, apiKey: 'test' }));
+process.env.SEV_CONFIG_DIR = root;
+process.env.SEV_ONLINE = '0';
+process.env.SEV_GATEWAY_URL = 'http://127.0.0.1:1';
+fs.writeFileSync(path.join(root, 'gateway.json'), JSON.stringify({ url: process.env.SEV_GATEWAY_URL, apiKey: 'test' }));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const { SessionStore, compactSession, setArchived } = await import('../src/core/session.js');

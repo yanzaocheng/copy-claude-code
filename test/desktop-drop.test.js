@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-desktop-drop-'));
 const cfg = path.join(tmp, 'config'); fs.mkdirSync(cfg);
-process.env.CLAUDE_PRO_CONFIG_DIR = cfg;
-process.env.CLAUDE_PRO_ONLINE = '0';
-process.env.CLAUDE_PRO_GATEWAY_URL = 'http://127.0.0.1:1';
-fs.writeFileSync(path.join(cfg, 'gateway.json'), JSON.stringify({ url: process.env.CLAUDE_PRO_GATEWAY_URL, apiKey: 'test' }));
+process.env.SEV_CONFIG_DIR = cfg;
+process.env.SEV_ONLINE = '0';
+process.env.SEV_GATEWAY_URL = 'http://127.0.0.1:1';
+fs.writeFileSync(path.join(cfg, 'gateway.json'), JSON.stringify({ url: process.env.SEV_GATEWAY_URL, apiKey: 'test' }));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const { resolveDesktopDrop } = await import('../src/web/desktop-drop.js');
 const win = process.platform === 'win32';

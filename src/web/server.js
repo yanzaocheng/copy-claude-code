@@ -1,4 +1,4 @@
-// The local web console (claude-pro web, /web): a page on http://127.0.0.1:7878 that shows and edits what the
+// The local web console (sev web, /web): a page on http://127.0.0.1:7878 that shows and edits what the
 // terminal does (settings, providers, memory, extensions), every project's conversations, the usage, and the sessions
 // running now, live, with a box to send them messages.
 //
@@ -7,8 +7,8 @@
 // page with the secret once, and the page keeps it as a cookie. It answers only on 127.0.0.1, only requests that name
 // it as their host (no DNS rebinding), and changes only from its own page (Origin). It also runs the 后台会话, the
 // sessions started from the page, in its own process (see host.js). How long it lives depends on how it was started
-// (its mode): `claude-pro web` in a terminal, as long as that terminal holds it (Ctrl+C, closing the window end it);
-// `claude-pro web -d`, until `claude-pro web stop`; started by a session's /web, a shortcut or autostart before -d,
+// (its mode): `sev web` in a terminal, as long as that terminal holds it (Ctrl+C, closing the window end it);
+// `sev web -d`, until `sev web stop`; started by a session's /web, a shortcut or autostart before -d,
 // until 30 minutes after the last page went away when it runs no session. It gives way to a newer one (another
 // version, or its code changed in a source checkout) once its sessions are idle, handing them over.
 
@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from '../utils/proc.js';
 import { fileURLToPath } from 'node:url';
-import { CONFIG_DIR, VERSION } from '../config.js';
+import { CONFIG_DIR, VERSION, envSetting } from '../config.js';
 import { writeJson } from '../utils/jsonfile.js';
 import { machineName } from '../remote/peers.js';
 import { autostartStatus, setAutostart, renewAutostart } from './autostart.js';
@@ -35,7 +35,7 @@ const REPO = (() => {
 })();
 const IDLE_MS = 30 * 60_000;
 // a console in the foreground ends this long after its terminal let go (a restart on new code reattaches before)
-const DETACH_MS = Number(process.env.CLAUDE_PRO_WEB_DETACH_MS) || 15_000;
+const DETACH_MS = Number(envSetting(process.env, 'SEV_WEB_DETACH_MS')) || 15_000;
 const MODES = ['foreground', 'background', 'auto'];
 const BODY_LIMIT = 48 * 1024 * 1024; // (a message with six pictures of 5 MB, in base64)
 const COOKIE = 'cpweb';
@@ -284,7 +284,7 @@ async function serve() {
           return send(res, 200, { ok: true }, { 'set-cookie': `${remoteCookieName(remoteOrigin)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${remoteOrigin.startsWith('https:') ? '; Secure' : ''}` });
         }
       }
-      // Whether this is the console that holds the secret, asked before claude-pro sends it here (someone else may be
+      // Whether this is the console that holds the secret, asked before Sev sends it here (someone else may be
       // listening on the port of a console that has ended): the answer proves it without giving it away.
       if (!remote && url.pathname === '/api/hello' && req.method === 'GET') {
         const n = url.searchParams.get('n') || '';
@@ -296,13 +296,13 @@ async function serve() {
       if (!remote && req.method === 'GET' && url.pathname === '/' && url.searchParams.has('c')) {
         const until = linkCodes.get(url.searchParams.get('c'));
         linkCodes.delete(url.searchParams.get('c'));
-        if (!until || until < Date.now()) return send(res, 403, { error: '链接已失效：请在 claude-pro 里重新运行 /web' });
+        if (!until || until < Date.now()) return send(res, 403, { error: '链接已失效：请在 Sev 里重新运行 /web' });
         res.writeHead(302, { location: '/', 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}`, 'cache-control': 'no-store' });
         return res.end();
       }
-      // (the secret in the address: the links of claude-pro 0.18 and before)
+      // (the secret in the address: the links of Sev 0.18 and before)
       if (!remote && req.method === 'GET' && url.pathname === '/' && url.searchParams.has('t')) {
-        if (!equal(url.searchParams.get('t'), token)) return send(res, 403, { error: '链接已失效：请在 claude-pro 里重新运行 /web' });
+        if (!equal(url.searchParams.get('t'), token)) return send(res, 403, { error: '链接已失效：请在 Sev 里重新运行 /web' });
         res.writeHead(302, { location: '/', 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}`, 'cache-control': 'no-store' });
         return res.end();
       }
@@ -319,10 +319,10 @@ async function serve() {
       if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
       const bearer = !remote && equal(String(req.headers.authorization || '').replace(/^Bearer /, ''), token);
       const authed = remote || bearer || equal(cookieOf(req, COOKIE), token);
-      if (!authed) return send(res, 401, { error: '需要从 claude-pro 打开：在会话里输入 /web，或运行 claude-pro web' });
+      if (!authed) return send(res, 401, { error: '需要从 Sev 打开：在会话里输入 /web，或运行 sev web' });
       // the cookie lives on while the page is used (an installed app opens at / and has no ?t= to renew it)
       if (!remote && !bearer && url.pathname === '/api/ping') res.setHeader('set-cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}`);
-      // (a request with the secret in its header is claude-pro's, not a page's: no cross-site question)
+      // (a request with the secret in its header is Sev's, not a page's: no cross-site question)
       if (!remote && !bearer && req.method !== 'GET' && req.method !== 'HEAD') {
         // a change only from the console's own page
         if (!origins().has(String(req.headers.origin || '').toLowerCase())) return send(res, 403, { error: 'cross-site request refused' });
@@ -335,9 +335,9 @@ async function serve() {
         const { resolveDesktopDrop } = await import('./desktop-drop.js');
         return send(res, 200, { paths: await resolveDesktopDrop(body) });
       }
-      // a log-in link (see /?c=), for claude-pro on this computer
+      // a log-in link (see /?c=), for Sev on this computer
       if (url.pathname === '/api/link' && req.method === 'POST') {
-        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        if (!bearer) return send(res, 403, { error: 'Sev only' });
         for (const [c, until] of linkCodes) if (until < Date.now()) linkCodes.delete(c);
         if (linkCodes.size > 100) linkCodes.clear();
         const c = crypto.randomBytes(18).toString('base64url');
@@ -346,9 +346,9 @@ async function serve() {
       }
       // (`hosted` counts the sessions being taken up too: a console starting with new code must not take it for idle)
       if (url.pathname === '/api/ping') return send(res, 200, { ok: true, version: VERSION, code, pid: process.pid, machine: machineName(), repo: REPO, remote, mode, attached: terminals.size, hosted: host ? host.size + host.launching + (host.recovering ? 1 : 0) : 0, pending: host?.pendingUpdate() || null });
-      // `claude-pro web` in the foreground holds this open: when its terminal lets go, the console ends with it
+      // `sev web` in the foreground holds this open: when its terminal lets go, the console ends with it
       if (url.pathname === '/api/attach' && req.method === 'GET') {
-        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        if (!bearer) return send(res, 403, { error: 'Sev only' });
         terminals.add(res);
         clearTimeout(detachTimer);
         res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -362,17 +362,17 @@ async function serve() {
         });
         return;
       }
-      // `claude-pro web -d` while it runs: it stays in the background from now on
+      // `sev web -d` while it runs: it stays in the background from now on
       if (url.pathname === '/api/mode' && req.method === 'POST') {
-        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        if (!bearer) return send(res, 403, { error: 'Sev only' });
         const body = (await readBody(req, { limit: 1024 })) || {};
         if (body.mode !== 'background') return send(res, 400, { error: 'unknown mode' });
         setMode('background');
         return send(res, 200, { mode });
       }
-      // `claude-pro web stop`, Ctrl+C in its terminal
+      // `sev web stop`, Ctrl+C in its terminal
       if (url.pathname === '/api/quit' && req.method === 'POST') {
-        if (!bearer) return send(res, 403, { error: 'claude-pro only' });
+        if (!bearer) return send(res, 403, { error: 'Sev only' });
         const busy = host ? [...host.sessions].filter((a) => a.isTurnRunning?.()).length : 0;
         send(res, 200, { ok: true, busy });
         setTimeout(quit, 50);
@@ -444,7 +444,7 @@ async function serve() {
         upstream = http.get({ host: '127.0.0.1', port: peer.port, path: '/events', headers: { authorization: `Bearer ${peer.token}` } }, (up) => {
           upstreamResponse = up;
           if (res.destroyed || res.writableEnded) { up.destroy(); return; }
-          if (up.statusCode !== 200) { up.resume(); return send(res, up.statusCode === 404 ? 409 : 502, { error: up.statusCode === 404 ? '这个会话的 claude-pro 版本较旧，不支持实时查看' : '会话没有回应' }); }
+          if (up.statusCode !== 200) { up.resume(); return send(res, up.statusCode === 404 ? 409 : 502, { error: up.statusCode === 404 ? '这个会话的 Sev 版本较旧，不支持实时查看' : '会话没有回应' }); }
           streams++;
           counted = true;
           res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -554,11 +554,12 @@ function readState() {
   try { return JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { return null; }
 }
 
+// Protocol label shared with consoles that were already running before the rename.
 const consoleProof = (token, n) => crypto.createHmac('sha256', token).update(`claude-pro console ${n}`).digest('base64url');
 const linkCodes = new Map(); // one-time log-in codes -> until when
 
 // Whether the console of web.json is listening on its port: the one that holds its secret (see /api/hello), or, for a
-// console of claude-pro 0.18 and before, which does not answer that, one whose process is this user's. Nothing is sent
+// console of Sev 0.18 and before, which does not answer that, one whose process is this user's. Nothing is sent
 // to the port before (another user of the computer may listen there once the console has ended).
 export async function consoleIsOurs(state) {
   if (!Number.isInteger(state?.port) || state.port < 1 || state.port > 65535 || !state.token) return false;
@@ -681,7 +682,7 @@ async function quitConsole(state, alive) {
   return busy;
 }
 
-// `claude-pro web stop`
+// `sev web stop`
 async function stopConsole(out) {
   const state = readState();
   const alive = state ? await ping(state) : null;
@@ -691,8 +692,8 @@ async function stopConsole(out) {
   return 0;
 }
 
-// `claude-pro web` in the foreground: this process holds the console (/api/attach) until Ctrl+C, which stops it, or
-// until the console ends or is moved to the background (`claude-pro web -d`). A restart on new code is followed; a
+// `sev web` in the foreground: this process holds the console (/api/attach) until Ctrl+C, which stops it, or
+// until the console ends or is moved to the background (`sev web -d`). A restart on new code is followed; a
 // terminal that is closed lets go of the console, which then ends by itself (see DETACH_MS).
 async function stayAttached(out) {
   let stopping = false;
@@ -742,7 +743,7 @@ async function stayAttached(out) {
       } catch { /* it ended, restarts, or went to the background */ }
     }
     if (stopping) return new Promise(() => {}); // stop() ends the process
-    if (mode !== 'foreground') { out('The web console runs in the background now (claude-pro web stop ends it).'); return 0; }
+    if (mode !== 'foreground') { out('The web console runs in the background now (sev web stop ends it).'); return 0; }
     // gone: a restart on new code answers again within seconds
     let back = null;
     for (const until = Date.now() + 30_000; !back && Date.now() < until && !stopping;) {
@@ -752,13 +753,13 @@ async function stayAttached(out) {
     }
     if (stopping) return new Promise(() => {});
     if (!back) { out('The web console has stopped.'); return 0; }
-    if (back.mode !== 'foreground') { out('The web console runs in the background now (claude-pro web stop ends it).'); return 0; }
+    if (back.mode !== 'foreground') { out('The web console runs in the background now (sev web stop ends it).'); return 0; }
   }
 }
 
-// claude-pro web [-d] [--no-open | --app] | claude-pro web stop
+// sev web [-d] [--no-open | --app] | sev web stop
 //   (none)  in the foreground: this terminal holds it, Ctrl+C stops it
-//   -d      in the background, until `claude-pro web stop` (autostart uses it)
+//   -d      in the background, until `sev web stop` (autostart uses it)
 //   --app   in a window of its own (the desktop shortcut of the install scripts): started as /web does, not held
 // Without a terminal (a script, a shortcut, an older autostart entry) nothing holds it either: started as /web does.
 export async function webCommand(argv = [], { interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY), out = (s) => process.stdout.write(`${s}\n`) } = {}) {
@@ -778,16 +779,16 @@ export async function webCommand(argv = [], { interactive = Boolean(process.stdi
     const address = `http://127.0.0.1:${port}`;
     const link = `${open ? 'Opened it in your browser. ' : ''}Log-in link (keep it to yourself): ${url}`;
     if (foreground && started) {
-      out(`claude-pro web console started in the foreground at ${address}`);
+      out(`Sev web console started in the foreground at ${address}`);
       out(link);
-      out('Press Ctrl+C to stop it. To run it in the background instead: claude-pro web -d');
+      out('Press Ctrl+C to stop it. To run it in the background instead: sev web -d');
       return await stayAttached(out);
     }
-    if (foreground) out(`claude-pro web console is already running${now === 'foreground' ? ' (held by another terminal)' : ' in the background'} at ${address}`);
-    else if (now === 'background') out(`claude-pro web console ${started ? 'started' : 'is running'} in the background at ${address}`);
-    else out(`claude-pro web console ${started ? 'started' : 'is running'} at ${address}`);
+    if (foreground) out(`Sev web console is already running${now === 'foreground' ? ' (held by another terminal)' : ' in the background'} at ${address}`);
+    else if (now === 'background') out(`Sev web console ${started ? 'started' : 'is running'} in the background at ${address}`);
+    else out(`Sev web console ${started ? 'started' : 'is running'} at ${address}`);
     out(link);
-    if (foreground || now === 'background') out('Stop it with: claude-pro web stop');
+    if (foreground || now === 'background') out('Stop it with: sev web stop');
     return 0;
   } catch (e) {
     process.stderr.write(`Could not start the web console: ${e.message}\n`);

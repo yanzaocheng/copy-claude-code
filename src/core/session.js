@@ -1,4 +1,4 @@
-// Transcript persistence: ~/.claude-pro/projects/<project>/<session-id>.jsonl
+// Transcript persistence: ~/.sev/projects/<project>/<session-id>.jsonl
 // Each line is {type:'message', message} or {type:'reset', messages} (after /clear or compaction)
 // or {type:'meta', ...}.
 
@@ -125,7 +125,7 @@ export function setArchived(ids, archived = true) {
   return data;
 }
 
-// Ownership is independent of peer servers: even --print and CLAUDE_PRO_PEERS=0 can own a transcript.
+// Ownership is independent of peer servers: even --print and SEV_PEERS=0 can own a transcript.
 // Both sides publish their intent before checking the other's marks. If a sweep got there first, the resume
 // must not read the transcript until it can claim it; if the owner got there first, the sweep leaves it alone.
 function markSession(id, kind) {

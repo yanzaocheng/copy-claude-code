@@ -6,8 +6,8 @@ import path from 'node:path';
 
 const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-test-api-cfg-'));
 const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-test-api-proj-'));
-process.env.CLAUDE_PRO_CONFIG_DIR = cfgDir;
-process.env.CLAUDE_PRO_ONLINE = '0';
+process.env.SEV_CONFIG_DIR = cfgDir;
+process.env.SEV_ONLINE = '0';
 
 const { routes, useHost, subscribeWorkspace, notifyWorkspace } = await import('../src/web/api.js');
 const { SessionStore } = await import('../src/core/session.js');

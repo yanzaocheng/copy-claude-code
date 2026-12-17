@@ -38,7 +38,7 @@ export async function extensions() {
   $("#body", el).addEventListener("click", async (e) => {
     const ed = e.target.closest("[data-edit]"), ai = e.target.closest("[data-ai]"), mc = e.target.closest("[data-mcp]");
     if (ed) openEditor(ed.dataset.edit, { title: "编辑", deletable: !/\.json$/i.test(ed.dataset.edit), onSaved: extensions });
-    if (ai) askModelToCreate(ai.dataset.ai, { project, settingsFile: x.settingsFiles?.user || "" });
+    if (ai) askModelToCreate(ai.dataset.ai, { project, settingsFile: (project ? x.settingsFiles.project : x.settingsFiles.user) || "" });
     if (mc) mcpDialog(x, x.mcp[Number(mc.dataset.mcp)], project);
   });
 }
@@ -68,12 +68,12 @@ const TOOL_ZH = {
   TodoWrite: "维护当前任务的待办清单（就是对话下方的「待办」）",
   AskUserQuestion: "向你提问、让你在几个选项里选",
   Effort: "遇到难题时调高自己本次的思考强度",
-  ListPeers: "列出其他 claude-pro 会话（本机、你的其他电脑、联系人）",
+  ListPeers: "列出其他 Sev 会话（本机、你的其他电脑、联系人）",
   MessagePeer: "给其他会话发任务或问题，答复自动发回",
-  Restart: "改了 claude-pro 自身代码后重启加载（只有源码版有）",
+  Restart: "改了 Sev 自身代码后重启加载（只有源码版有）",
 };
 
-// What other agents get from MCP servers and claude-pro has built in (扩展's MCP section): shown while its tool is
+// What other agents get from MCP servers and Sev has built in (扩展's MCP section): shown while its tool is
 // there (Browser can be turned off).
 const BUILTIN_MCP = [
   { tool: "Browser", tools: "Browser", name: "浏览器", desc: "打开网页、点击、输入、截图，可以用你已登录的浏览器", like: "Playwright / Chrome DevTools MCP" },
@@ -82,15 +82,14 @@ const BUILTIN_MCP = [
   { tool: "Read", tools: "Read · Write · Edit · MultiEdit · ApplyPatch · Glob · Grep", name: "文件系统", desc: "读写、修改、搜索本机文件", like: "Filesystem MCP" },
   { tool: "REPL", tools: "REPL", name: "代码执行", desc: "常驻的 Python / Node.js 进程，处理数据、跑脚本", like: "代码执行类 MCP" },
   { tool: "Processes", tools: "Processes", name: "进程管理", desc: "查看进程和占用的端口，结束进程", like: "系统 / 进程类 MCP" },
-  { tool: "MessagePeer", tools: "ListPeers · MessagePeer", name: "多会话协作", desc: "和本机、你配对过的其他电脑上的 claude-pro 会话互发任务", like: "" },
+  { tool: "MessagePeer", tools: "ListPeers · MessagePeer", name: "多会话协作", desc: "和本机、你配对过的其他电脑上的 Sev 会话互发任务", like: "" },
 ];
 
 // 让 AI 新建: the new conversation's box with the request (where the file goes, its format), the project's directory
 // chosen when the page shows one; what the thing should do is left for the user to write at the end.
 function askModelToCreate(kind, { project, settingsFile }) {
   const sep = settingsFile.includes("\\") ? "\\" : "/";
-  const userDir = settingsFile ? settingsFile.slice(0, settingsFile.lastIndexOf(sep)) : "~/.claude-pro";
-  const dir = project ? `${project}${sep}.claude-pro` : userDir;
+  const dir = settingsFile ? settingsFile.slice(0, settingsFile.lastIndexOf(sep)) : `${project || "~"}${sep}.sev`;
   const where = project ? `项目 ${project}` : "用户级（所有项目都能用）";
   const text = {
     skill: `帮我新建一个技能，放在${where}：${dir}${sep}skills${sep}<名字>${sep}SKILL.md。frontmatter 写 name 和 description（description 说清楚什么时候该用它），正文写步骤和说明。信息不够就先问我。\n\n这个技能用来：`,

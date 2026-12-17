@@ -201,7 +201,7 @@ async function handshake(transport) {
   const init = await transport.request('initialize', {
     protocolVersion: PROTOCOL_VERSION,
     capabilities: {},
-    clientInfo: { name: 'claude-pro', version: VERSION },
+    clientInfo: { name: 'sev', version: VERSION },
   }, { timeout });
   await transport.notify('notifications/initialized', {});
   return init;

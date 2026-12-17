@@ -1,13 +1,13 @@
 import fs from 'node:fs';
-import { VERSION, loadConfig, settingsFiles, configKey, configEntries, writeConfigSetting, unsetConfigSetting, applyRememberedChoices } from './config.js';
+import { VERSION, APP_NAME, loadConfig, settingsFiles, configKey, configEntries, writeConfigSetting, unsetConfigSetting, applyRememberedChoices } from './config.js';
 import { loadGatewayModels } from './providers/gateway.js';
 import { resolvePath } from './utils/paths.js';
 import { SessionStore, openElsewhere } from './core/session.js';
 import { takeRestartState } from './restart.js';
 
-const HELP = `Usage: claude-pro [options] [prompt]
+const HELP = `Usage: sev [options] [prompt]
 
-A command line coding agent for many model providers: /connect connects them (Anthropic, OpenAI, DeepSeek,
+${APP_NAME} is a command line coding agent for many model providers: /connect connects them (Anthropic, OpenAI, DeepSeek,
 Kimi, GLM, Qwen, OpenRouter, the 7bit.fun gateway, your own endpoint...), several at once.
 Starts an interactive session by default; use -p for non-interactive output.
 
@@ -31,16 +31,16 @@ There are no permission prompts: every tool runs immediately (full access). File
 checkpointed per prompt, and /rewind in a session undoes them. The old flags
 --dangerously-skip-permissions, --permission-mode, --allowedTools and --disallowedTools
 are accepted and ignored, and so are --plan (there is no plan mode: ask for a plan in the message) and --rc
-(the gateway's remote control page is gone: claude-pro web is the console).
+(the gateway's remote control page is gone: sev web is the console).
 
 Commands:
-  claude-pro web [--no-open]              Run the web console in the foreground (settings, providers, every conversation,
-                                          live sessions); Ctrl+C or closing the terminal stops it
-  claude-pro web -d [--no-open]           Run the web console in the background, until claude-pro web stop
-  claude-pro web stop                     Stop the web console
-  claude-pro config list [--advanced]     Show ordinary settings (add --advanced for optional controls)
-  claude-pro config set <KEY> <VALUE> [--project|--local]   Save a setting (default: ~/.claude-pro/settings.json)
-  claude-pro config unset <KEY> [--project|--local]
+  sev web [--no-open]              Run the web console in the foreground (settings, providers, every conversation,
+                                   live sessions); Ctrl+C or closing the terminal stops it
+  sev web -d [--no-open]           Run the web console in the background, until sev web stop
+  sev web stop                     Stop the web console
+  sev config list [--advanced]     Show ordinary settings (add --advanced for optional controls)
+  sev config set <KEY> <VALUE> [--project|--local]   Save a setting (default: ${settingsFiles(process.cwd()).user})
+  sev config unset <KEY> [--project|--local]
 
 In a session, /connect connects a model provider with its API key, /model picks a model of any connected one,
 /disconnect forgets one.
@@ -117,19 +117,19 @@ async function configCommand(args, cwd) {
           console.log(`chosen with /model, /effort: ${what} (kept in ${files.user}; wins over the settings above, --model/--effort win over it)`);
         }
         console.log(`auto-compact at ${cfg.compactWindow().toLocaleString()} tokens (the window, less room for the summary)`);
-        if (!advanced) console.log('More controls: claude-pro config list --advanced');
+        if (!advanced) console.log('More controls: sev config list --advanced');
       }
       return 0;
     }
     if (sub === 'set') {
       const value = rest.join(' ');
-      if (!key || !value) { console.error('Usage: claude-pro config set <KEY> <VALUE> [--project|--local]'); return 2; }
+      if (!key || !value) { console.error('Usage: sev config set <KEY> <VALUE> [--project|--local]'); return 2; }
       const name = writeConfigSetting(file, key, value);
       console.log(`Set ${name} in ${file}`);
       return 0;
     }
     if (sub === 'unset') {
-      if (!key) { console.error('Usage: claude-pro config unset <KEY> [--project|--local]'); return 2; }
+      if (!key) { console.error('Usage: sev config unset <KEY> [--project|--local]'); return 2; }
       const name = unsetConfigSetting(file, key);
       console.log(`Removed ${name} from ${file}`);
       return 0;
@@ -161,7 +161,7 @@ function readStdin({ optional }) {
 }
 
 // Commands that are gone. Said so instead of taking them as a prompt: an autostart entry or a script that still
-// runs `claude-pro host start` must not turn into an agent run with full access.
+// runs `sev host start` must not turn into an agent run with full access.
 const REMOVED_COMMANDS = new Set(['host', 'attach', 'connect']);
 
 export async function main(argv) {
@@ -169,12 +169,12 @@ export async function main(argv) {
   if (argv[0] === 'config') return configCommand(argv.slice(1), cwd);
   if (argv[0] === 'web') return (await import('./web/server.js')).webCommand(argv.slice(1));
   if (REMOVED_COMMANDS.has(argv[0])) {
-    process.stderr.write(`claude-pro ${argv[0]} was removed (the computer service, attach and connect are no longer part of claude-pro). To send this as a prompt, quote it: claude-pro "${argv.join(' ')}"\n`);
+    process.stderr.write(`sev ${argv[0]} was removed (the computer service, attach and connect are no longer part of Sev). To send this as a prompt, quote it: sev "${argv.join(' ')}"\n`);
     return 2;
   }
   if (argv[0] === '--self-check') return (await import('./selfcheck.js')).selfCheck(); // see restart.js
   const { flags, positional } = parseArgs(argv);
-  if (flags.version) { console.log(`${VERSION} (claude-pro)`); return 0; }
+  if (flags.version) { console.log(`${VERSION} (${APP_NAME})`); return 0; }
   if (flags.help) { process.stdout.write(HELP); return 0; }
 
   if (flags.systemPromptFile !== undefined) {
@@ -235,13 +235,13 @@ export async function main(argv) {
     return 2;
   }
   if (!flags.print && !process.stdin.isTTY && process.env.TERM_PROGRAM === 'mintty') {
-    process.stderr.write('Interactive mode needs a real console. In mintty/Git Bash run `winpty claude-pro` (or `winpty node bin/claude-pro.js`), or use Windows Terminal. For scripts use `claude-pro -p`.\n');
+    process.stderr.write('Interactive mode needs a real console. In mintty/Git Bash run `winpty sev` (or `winpty node bin/sev.js`), or use Windows Terminal. For scripts use `sev -p`.\n');
     return 1;
   }
   if (flags.print || !process.stdout.isTTY || !process.stdin.isTTY) {
     const stdin = await readStdin({ optional: !!prompt.trim() });
     if (stdin.trim()) prompt = prompt ? `${stdin.trimEnd()}\n\n${prompt}` : stdin;
-    if (!prompt.trim()) { process.stderr.write('Error: no prompt given. Usage: claude-pro -p "your prompt"\n'); return 2; }
+    if (!prompt.trim()) { process.stderr.write('Error: no prompt given. Usage: sev -p "your prompt"\n'); return 2; }
     const { runPrint } = await import('./ui/print.js');
     return await runPrint({ prompt, flags, cwd });
   }

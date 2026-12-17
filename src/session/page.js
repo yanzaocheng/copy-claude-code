@@ -18,7 +18,7 @@ import { machineName } from '../remote/peers.js';
 import { RelayClient, onlineEnabled, newSessionId } from '../remote/relay.js';
 import { pairedIds, pairedDevice, unseal, takeMessage, removePaired, notePairedSeen } from '../remote/devices.js';
 
-// What the page may not send (see App.remoteSend): ending or restarting the session, or updating claude-pro (which
+// What the page may not send (see App.remoteSend): ending or restarting the session, or updating Sev (which
 // restarts it), with or without arguments. The gateway uses the same pattern.
 const TERMINAL_ONLY = /^\s*\/(exit|quit|restart|reload|update)(?:\s|$)/i;
 
@@ -64,12 +64,12 @@ export const remoteMethods = {
   },
 
   // Whether this session connects to the relay (relay.js): when this computer is paired with another (/pair), so that
-  // the sessions there reach it. CLAUDE_PRO_ONLINE=0 keeps it off (the self-check sets it); the tests, which drive the
-  // App themselves, connect only with CLAUDE_PRO_ONLINE=1.
+  // the sessions there reach it. SEV_ONLINE=0 keeps it off (the self-check sets it); the tests, which drive the
+  // App themselves, connect only with SEV_ONLINE=1.
   onlineWanted() {
     const env = this.config.env;
     if (!onlineEnabled(env)) return false;
-    if (this.driven && !/^(1|true|yes|on)$/i.test(env.CLAUDE_PRO_ONLINE || '')) return false;
+    if (this.driven && !/^(1|true|yes|on)$/i.test(env.SEV_ONLINE || '')) return false;
     return pairedIds().length > 0;
   },
 
@@ -167,7 +167,7 @@ export const remoteMethods = {
   remoteState() {
     const n = pairedIds().length;
     if (!n) return { text: c.dim('not paired with another computer (/pair pairs one)') };
-    if (!onlineEnabled(this.config.env)) return { text: c.dim('off (CLAUDE_PRO_ONLINE=0)') };
+    if (!onlineEnabled(this.config.env)) return { text: c.dim('off (SEV_ONLINE=0)') };
     const r = this.remote;
     if (r?.online) return { text: `${c.green('connected')}${c.dim(` · ${n} paired computer${n === 1 ? '' : 's'} can send it tasks (/devices)`)}` };
     if (r || this.remoteStarting) return { text: c.yellow(`connecting to the relay ${r?.base || ''}…`) };
@@ -313,10 +313,10 @@ export const remoteMethods = {
     let value = String(text ?? '').replace(/\r\n/g, '\n');
     if (!value.trim() && pictures.length) value = pictures.map((_, i) => `[Image #${i + 1}]`).join(' ');
     if (!value.trim()) throw new Error('The message is empty.');
-    // The user's rule: the page does not end or restart the session, nor update claude-pro; only the terminal does
+    // The user's rule: the page does not end or restart the session, nor update Sev; only the terminal does
     // (the automatic update goes on as before: it is not a command of the page). The gateway refuses these too, with
     // the same pattern and message; this holds when it does not (another gateway, or one that misses them).
-    if (TERMINAL_ONLY.test(value)) throw new Error('结束、重启会话和更新 claude-pro 只能在终端里操作');
+    if (TERMINAL_ONLY.test(value)) throw new Error('结束、重启会话和更新 Sev 只能在终端里操作');
     if (this.exiting) throw new Error('The session is ending.');
     if (this.isTurnRunning() && value.trim().startsWith('/') && !this.modelSwitchAtPause(value.trim())) throw new Error('Commands wait until the current task is done (or stopped).');
     if (this.dialogs.length && !this.isTurnRunning()) throw new Error('A question is open: answer it first.');

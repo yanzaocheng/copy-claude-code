@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-trace-'));
 const url = 'http://127.0.0.1:1';
-Object.assign(process.env, { CLAUDE_PRO_CONFIG_DIR: root, CLAUDE_PRO_GATEWAY_URL: url, CLAUDE_PRO_ONLINE: '0' });
+Object.assign(process.env, { SEV_CONFIG_DIR: root, SEV_GATEWAY_URL: url, SEV_ONLINE: '0' });
 fs.writeFileSync(path.join(root, 'gateway.json'), JSON.stringify({ url, apiKey: 'test' }));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const moduleUrl = new URL('../src/core/trace.js', import.meta.url).href;

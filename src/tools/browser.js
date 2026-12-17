@@ -24,8 +24,8 @@ const READING = new Set(['find', 'text', 'eval', 'screenshot']);
 
 const cut = cutText; // (never between the halves of an emoji: see utils/text.js)
 
-// The browser tool is left out when CLAUDE_PRO_BROWSER=off.
-export const browserToolEnabled = (config) => String(config?.env?.CLAUDE_PRO_BROWSER ?? '').trim().toLowerCase() !== 'off';
+// The browser tool is left out when SEV_BROWSER=off.
+export const browserToolEnabled = (config) => String(config?.env?.SEV_BROWSER ?? '').trim().toLowerCase() !== 'off';
 
 const DESCRIPTION = `Drives a real browser (Edge, Chrome or another Chromium) through its DevTools protocol: the user's own browser, logged in as them. Use it for pages that need clicks, typing, a login or JavaScript; to read a public page, WebFetch is cheaper.
 

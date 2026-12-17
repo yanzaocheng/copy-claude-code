@@ -1,7 +1,7 @@
 {
-  "name": "claude-pro 控制台",
-  "short_name": "claude-pro",
-  "description": "claude-pro 的网页控制台：会话、模型与供应商、远程访问",
+  "name": "Sev 控制台",
+  "short_name": "Sev",
+  "description": "Sev 的网页控制台：会话、模型与供应商、远程访问",
   "id": "/",
   "start_url": "/",
   "scope": "/",

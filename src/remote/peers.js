@@ -1,4 +1,4 @@
-// Peers: the other interactive claude-pro sessions on this machine. Each session registers itself in
+// Peers: the other interactive Sev sessions on this machine. Each session registers itself in
 // CONFIG_DIR/peers/<id>.json (name, directory, pid, and a port and token of a small HTTP server on 127.0.0.1)
 // so that sessions can send each other tasks: the user with `@name task` in the input box, the model with the
 // MessagePeer tool. A task is answered automatically with the final text of the turn that handled it.
@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { CONFIG_DIR } from '../config.js';
+import { CONFIG_DIR, envSetting } from '../config.js';
 import { processAlive as alive } from '../utils/shell.js';
 import { writeFileAtomic } from '../utils/jsonfile.js';
 
@@ -18,7 +18,7 @@ export const PEERS_DIR = path.join(CONFIG_DIR, 'peers');
 const MAX_BODY = 2_000_000;
 
 export function peersEnabled(env = process.env) {
-  return !/^(0|false|no|off)$/i.test(env.CLAUDE_PRO_PEERS || '');
+  return !/^(0|false|no|off)$/i.test(envSetting(env, 'SEV_PEERS') || '');
 }
 
 export const cleanName = (s) => String(s || '').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 40) || 'agent';
@@ -38,10 +38,10 @@ export function listPeers({ excludeId } = {}) {
   return peers.sort((a, b) => a.startedAt - b.startedAt);
 }
 
-// The name of this computer for sessions on the other computers: CLAUDE_PRO_MACHINE_NAME (公司, home...), else
+// The name of this computer for sessions on the other computers: SEV_MACHINE_NAME (公司, home...), else
 // the host name. Letters of any script, digits, _ . and -.
 export function machineName(env = process.env) {
-  const raw = env.CLAUDE_PRO_MACHINE_NAME || os.hostname() || 'computer';
+  const raw = envSetting(env, 'SEV_MACHINE_NAME') || os.hostname() || 'computer';
   return String(raw).replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 40) || 'computer';
 }
 
@@ -241,7 +241,7 @@ export function peerMessagePrompt(msg) {
   // (the other session's text stays inside its tag, and cannot pass for a note of this program)
   const text = String(msg.text ?? '').replace(/<(\/?\s*(?:system-reminder|peer-message))/gi, '&lt;$1');
   if (msg.kind === 'reply') {
-    return `<peer-message from="${msg.from.name}" kind="reply">\n${text}\n</peer-message>\n<system-reminder>This is the answer of another ${'claude-pro'} session, ${from}, to a message you sent it with MessagePeer. Carry on with your task using it.</system-reminder>`;
+    return `<peer-message from="${msg.from.name}" kind="reply">\n${text}\n</peer-message>\n<system-reminder>This is the answer of another Sev session, ${from}, to a message you sent it with MessagePeer. Carry on with your task using it.</system-reminder>`;
   }
-  return `<peer-message from="${msg.from.name}" kind="task">\n${text}\n</peer-message>\n<system-reminder>This task was sent to you by another claude-pro session, ${from}, not typed by your user. Do it as you would a request of the user. The final text of your answer is sent back to ${msg.from.name} automatically, so end with a self-contained report of what you did or found.</system-reminder>`;
+  return `<peer-message from="${msg.from.name}" kind="task">\n${text}\n</peer-message>\n<system-reminder>This task was sent to you by another Sev session, ${from}, not typed by your user. Do it as you would a request of the user. The final text of your answer is sent back to ${msg.from.name} automatically, so end with a self-contained report of what you did or found.</system-reminder>`;
 }

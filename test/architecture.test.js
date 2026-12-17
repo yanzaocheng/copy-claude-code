@@ -63,8 +63,8 @@ describe('module architecture invariants', () => {
     }
 
     const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-test-arch-'));
-    process.env.CLAUDE_PRO_CONFIG_DIR = cfgDir;
-    process.env.CLAUDE_PRO_ONLINE = '0';
+    process.env.SEV_CONFIG_DIR = cfgDir;
+    process.env.SEV_ONLINE = '0';
     try {
       const { routes } = await import('../src/web/api.js');
       assert.ok(routes.length >= 80);

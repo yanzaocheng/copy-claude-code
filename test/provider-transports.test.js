@@ -6,9 +6,9 @@ import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-provider-'));
 const gatewayUrl = 'https://gateway.invalid';
-process.env.CLAUDE_PRO_CONFIG_DIR = dir;
-process.env.CLAUDE_PRO_GATEWAY_URL = gatewayUrl;
-process.env.CLAUDE_PRO_ONLINE = '0';
+process.env.SEV_CONFIG_DIR = dir;
+process.env.SEV_GATEWAY_URL = gatewayUrl;
+process.env.SEV_ONLINE = '0';
 const realFetch = globalThis.fetch;
 const astra = { provider: '7bit', id: 'gpt-6.3-astra' };
 const openai = { ...astra, provider: 'openai' };

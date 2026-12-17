@@ -165,7 +165,7 @@ export const handoverMethods = {
   // page's id and a name given with /rename stay. Returns {ok, message}.
   changeDirectory(dir) {
     if (this.isTurnRunning()) return { ok: false, message: 'Wait for the current task to finish (or press Esc) before changing the directory.' };
-    if (!this.canRestart()) return { ok: false, message: 'This session cannot change its directory: that restarts it, and it was not started by the claude-pro launcher. Start claude-pro in that directory instead.' };
+    if (!this.canRestart()) return { ok: false, message: 'This session cannot change its directory: that restarts it, and it was not started by the Sev launcher. Start Sev in that directory instead.' };
     return this.requestRestart({ reason: `working directory ${dir}`, cwd: dir });
   },
 

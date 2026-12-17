@@ -123,7 +123,7 @@ Write-Output "IMG $format"
 // can scale images. `jpeg`: as JPEG; else as PNG, or as JPEG when the PNG is over PNG_AS_JPEG_BYTES and the JPEG
 // is smaller.
 async function scaleFile(input, { max, jpeg }) {
-  const out = path.join(os.tmpdir(), `claude-pro-img-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const out = path.join(os.tmpdir(), `sev-img-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   try {
     if (process.platform === 'win32') {
       const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(PS_SCALE, 'utf16le').toString('base64')], {
@@ -173,7 +173,7 @@ export async function fitImage({ data, media_type }) {
   const heavyPng = media_type === 'image/png' && buf.length > PNG_AS_JPEG_BYTES;
   if (target >= edge && buf.length <= MAX_IMAGE_BYTES && !heavyPng) return keep;
   const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' }[media_type] || '.img';
-  const input = path.join(os.tmpdir(), `claude-pro-img-in-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
+  const input = path.join(os.tmpdir(), `sev-img-in-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
   let scaled = null;
   try {
     fs.writeFileSync(input, buf);

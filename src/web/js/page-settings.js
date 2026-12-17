@@ -13,8 +13,8 @@ const ZH = {
   subagentPromptCacheTtl: "子 agent、压缩和辅助请求的提示词缓存时长：5m 或 1h",
   persistentBudgetUsd: "只用于 persistent 模式：单轮估算费用达到多少美元后，在下一步前暂停。已发出的请求仍可超出预算，不是账单硬上限。",
   cleanupPeriodDays: "会话最后一次使用后保留多少天（之后连同运行记录一起删除，和 Claude Code 一样；至少 1 天，想长期保留可以填 3650）",
-  CLAUDE_PRO_MACHINE_NAME: "这台电脑在其他电脑的会话里显示的名字（如 公司、家里；默认是主机名）",
-  CLAUDE_PRO_PYTHON: "REPL 工具用的 Python（默认：Windows 上 python，其他系统 python3）",
+  SEV_MACHINE_NAME: "这台电脑在其他电脑的会话里显示的名字（如 公司、家里；默认是主机名）",
+  SEV_PYTHON: "REPL 工具用的 Python（默认：Windows 上 python，其他系统 python3）",
 };
 const SCOPE_NAMES = { user: "用户（所有项目）", project: "项目（随仓库提交）", local: "项目本地（不提交）" };
 
@@ -26,7 +26,7 @@ export async function projectsSelect(id, selected, { allLabel = "只看用户级
 
 export async function settings() {
   const project = sessionStorage.getItem("settingsProject") || "";
-  const el = page(`<h1>设置</h1><p class="sub">和 /config、claude-pro config 是同一份设置。改动对新会话生效；已经开着的会话大多要重启才会读到</p>
+  const el = page(`<h1>设置</h1><p class="sub">和 /config、sev config 是同一份设置。改动对新会话生效；已经开着的会话大多要重启才会读到</p>
       <div class="toolbar"><span class="muted" style="font-size:13px">项目：</span>${await projectsSelect("proj", project)}<input type="search" id="q" placeholder="筛选设置…"></div><div id="body"><div class="empty">正在加载…</div></div>`);
   $("#proj", el).addEventListener("change", (e) => { sessionStorage.setItem("settingsProject", e.target.value); settings(); });
   let s;

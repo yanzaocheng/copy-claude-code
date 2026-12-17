@@ -8,19 +8,19 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BIN = path.join(ROOT, 'bin', 'claude-pro.js');
+const BIN = path.join(ROOT, 'bin', 'sev.js');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// `claude-pro web` in the foreground, `-d` in the background, `web stop`: real console processes on a free port,
+// `sev web` in the foreground, `-d` in the background, `web stop`: real console processes on a free port,
 // with a configuration (and autostart folders) of their own.
-test('claude-pro web runs in the foreground, -d in the background, stop ends it', { timeout: 90_000 }, async (t) => {
+test('sev web runs in the foreground, -d in the background, stop ends it', { timeout: 90_000 }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-web-cli-'));
   const config = path.join(root, 'config');
   fs.mkdirSync(config);
   const port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   fs.writeFileSync(path.join(config, 'web.json'), JSON.stringify({ port }));
-  const env = { ...process.env, CLAUDE_PRO_CONFIG_DIR: config, CLAUDE_PRO_GATEWAY_URL: 'http://127.0.0.1:1', CLAUDE_PRO_ONLINE: '0',
-    CLAUDE_PRO_WEB_DETACH_MS: '1500', APPDATA: root, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root };
+  const env = { ...process.env, SEV_CONFIG_DIR: config, SEV_GATEWAY_URL: 'http://127.0.0.1:1', SEV_ONLINE: '0',
+    SEV_WEB_DETACH_MS: '1500', APPDATA: root, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root };
   delete env.CLAUDE_PRO_WEB_MODE; // (this test may itself run inside a console session)
   const children = [];
   t.after(async () => {
@@ -69,6 +69,9 @@ test('claude-pro web runs in the foreground, -d in the background, stop ends it'
   let r = await run(['web', '--no-open']);
   assert.equal(r.code, 0, r.out);
   assert.equal((await ping())?.mode, 'auto');
+  assert.match(r.out, /Sev web console/);
+  const manifest = await (await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`)).json();
+  assert.equal(manifest.short_name, 'Sev');
   // -d: the running console stays in the background from now on
   r = await run(['web', '-d', '--no-open']);
   assert.equal(r.code, 0, r.out);

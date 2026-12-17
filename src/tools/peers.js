@@ -1,11 +1,11 @@
-// ListPeers and MessagePeer: talk to the other claude-pro sessions, on this machine and, through the relay, on the
+// ListPeers and MessagePeer: talk to the other Sev sessions, on this machine and, through the relay, on the
 // computers paired with it (see peers.js, relay.js and devices.js).
 
 const unavailable = { isError: true, content: 'Talking to other sessions is only available in an interactive session.' };
 
 export const ListPeersTool = {
   name: 'ListPeers',
-  description: 'List the other claude-pro sessions (each is an agent with its own conversation, working in its own directory): those running on this machine, and those on the user\'s other computers paired with it, with the name to send them a message with MessagePeer.',
+  description: 'List the other Sev sessions (each is an agent with its own conversation, working in its own directory): those running on this machine, and those on the user\'s other computers paired with it, with the name to send them a message with MessagePeer.',
   input_schema: { type: 'object', properties: {} },
   summarize() { return ''; },
   async call(input, ctx) {
@@ -23,7 +23,7 @@ export const ListPeersTool = {
 
 export const MessagePeerTool = {
   name: 'MessagePeer',
-  description: `Send a task or a question to another claude-pro session, on this machine or on one of the user's other computers paired with this one (ListPeers lists them). A computer set to ask first runs it once its user allowed it there (you are told when it waits for that). The other session's agent works on it in its own conversation and directory, and the final text of its answer comes back to you later as a <peer-message kind="reply"> message: you do not wait for it here. Use it to delegate work that belongs to another session's project or context, or to ask it something only it knows. Write the message so that it stands on its own: the other agent has not seen your conversation.
+  description: `Send a task or a question to another Sev session, on this machine or on one of the user's other computers paired with this one (ListPeers lists them). A computer set to ask first runs it once its user allowed it there (you are told when it waits for that). The other session's agent works on it in its own conversation and directory, and the final text of its answer comes back to you later as a <peer-message kind="reply"> message: you do not wait for it here. Use it to delegate work that belongs to another session's project or context, or to ask it something only it knows. Write the message so that it stands on its own: the other agent has not seen your conversation.
 
 Send it once and wait for the answer: do not send reminders or "please report" follow-ups while the other session works. Messages that arrive while it is busy are handled together after what it is doing, so they only add to its work; the answer comes by itself when it is done.`,
   input_schema: {

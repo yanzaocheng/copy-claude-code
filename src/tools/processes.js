@@ -101,7 +101,7 @@ const portOf = (address) => Number(/:(\d+)$/.exec(address || '')?.[1] || NaN);
 const CRITICAL = new Set(['system', 'system idle process', 'registry', 'memory compression', 'secure system', 'smss.exe', 'csrss.exe', 'wininit.exe', 'winlogon.exe', 'services.exe', 'lsass.exe', 'lsaiso.exe', 'svchost.exe', 'dwm.exe', 'fontdrvhost.exe', 'init', 'systemd', 'launchd', 'kernel_task', 'loginwindow', 'windowserver']);
 const NEEDS_FORCE = new Set(['explorer.exe', 'finder']);
 
-// claude-pro and everything it runs under (its supervisor, the shell, the terminal): never killed from here.
+// Sev and everything it runs under (its supervisor, the shell, the terminal): never killed from here.
 function ownLine(byPid) {
   const out = new Set();
   for (let pid = process.pid, guard = 0; pid && byPid.has(pid) && guard < 64; pid = byPid.get(pid).ppid, guard++) out.add(pid);
@@ -207,7 +207,7 @@ function table(rows, socketsByPid, { mine, portFilter } = {}) {
       .slice(0, 6).map((s) => portFilter ? `${s.proto} ${s.local}${s.remote && !/^(\*:\*|0\.0\.0\.0:0|\[::\]:0)$/.test(s.remote) ? ` → ${s.remote}` : ''}${s.state ? ` ${s.state}` : ''}` : `${s.proto === 'UDP' ? 'udp ' : ''}${s.local}`);
     const extra = socks.length > 6 && !portFilter ? ' …' : '';
     const indent = p.depth ? `${'  '.repeat(p.depth)}└ ` : '';
-    const tag = mine?.has(p.pid) ? ' [claude-pro]' : '';
+    const tag = mine?.has(p.pid) ? ' [Sev]' : '';
     lines.push(`${pad(p.pid, 7)} ${pad(p.ppid, 7)} ${pad(when(p.started), 14)} ${pad(mb(p.memory), 6)} ${indent}${p.name}${tag}${shown.length ? ` — ${shown.join(', ')}${extra}` : ''}${p.command ? ` — ${cut(p.command.replace(/\s+/g, ' '), processLimits.commandChars)}` : ''}`);
   }
   return lines.join('\n');
@@ -234,7 +234,7 @@ export const ProcessesTool = {
   description: `Lists the processes on this machine, or kills some. Each row: PID, parent PID, start time, memory, name, the ports it listens on, command line.
 
 - action "list" (default), filtered by name (part of the program name), command (part of the command line), pid, port (what listens on or is connected to that port, with the connections), and tree: true with pid for the process and all its descendants. Filters combine. Without one, the most recently started processes. limit: rows (default ${processLimits.rows}).
-- action "kill": pids, with their child processes (tree: false for only the process itself). claude-pro and what it runs under (its terminal, shell, supervisor) and system-critical processes are refused; explorer.exe needs force: true.
+- action "kill": pids, with their child processes (tree: false for only the process itself). Sev and what it runs under (its terminal, shell, supervisor) and system-critical processes are refused; explorer.exe needs force: true.
 - Use it instead of ps, tasklist, netstat, taskkill or PowerShell through Bash. Before killing what the user did not start for this task, check what it is.`,
   input_schema: {
     type: 'object',
@@ -289,7 +289,7 @@ export const ProcessesTool = {
         const own = victims.find((v) => mine.has(v.pid));
         const critical = victims.find((v) => CRITICAL.has(v.name.toLowerCase()) || v.pid <= 4);
         const guarded = victims.find((v) => NEEDS_FORCE.has(v.name.toLowerCase()));
-        if (own) { lines.push(`${label}: refused, ${own.pid === pid ? 'it is' : `its tree holds ${own.pid} ${own.name}, which is`} claude-pro or what it runs under`); failed = true; continue; }
+        if (own) { lines.push(`${label}: refused, ${own.pid === pid ? 'it is' : `its tree holds ${own.pid} ${own.name}, which is`} Sev or what it runs under`); failed = true; continue; }
         if (critical) { lines.push(`${label}: refused, ${critical.pid === pid ? 'it is' : `its tree holds ${critical.pid} ${critical.name},`} a system process`); failed = true; continue; }
         if (guarded && !input.force) { lines.push(`${label}: refused without force: true (${guarded.name} is the desktop shell)`); failed = true; continue; }
         let err = await killPid(pid, tree);

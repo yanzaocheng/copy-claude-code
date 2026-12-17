@@ -4,7 +4,7 @@
 // CONFIG_DIR/web-pty.json {pid, port, token, code, v}, and a page that comes back gets each terminal's screen as it is
 // now (a headless xterm keeps it, with its scrollback) and then what follows.
 //
-// It knows nothing of claude-pro: what to run, where and with which environment comes with each request (see pty.js),
+// It knows nothing of Sev: what to run, where and with which environment comes with each request (see pty.js),
 // so that one started by older code still serves a newer console. It answers only on 127.0.0.1 and only requests
 // with its token, and exits once it has had no terminal for a few minutes.
 //

@@ -244,7 +244,7 @@ export async function sessionMarkdown(dir, id) {
   const out = [`# ${d.title}`, '', `- 会话 id：${d.id}`, `- 目录：${d.cwd || '未知'}`, `- 消息：${d.count} 条${d.cost ? ` · 花费 $${d.cost.toFixed(4)}` : ''}`, ''];
   for (const it of d.items) {
     if (it.k === 'user') out.push('## 用户', '', it.text, '');
-    else if (it.k === 'text') out.push('## claude-pro', '', it.text, '');
+    else if (it.k === 'text') out.push('## Sev', '', it.text, '');
     else if (it.k === 'tool') out.push(`> 🔧 ${stripAnsi(it.head || '')}${it.status === 'error' ? '（失败）' : ''}`, '');
     else if (it.k === 'summary') out.push('## 压缩后的摘要', '', it.text, '');
     else if (it.k === 'image') out.push('*[图片]*', '');

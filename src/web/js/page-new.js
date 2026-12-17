@@ -8,7 +8,7 @@ import { draftImages, draftText, saveDraft, composer, popMenu, wireModelPickers,
 import { setDockWorkspace, dockButton } from "./dock.js";
 
 // The folder browser (添加工作区, 其他目录…): in the page, so on top and at once, and the same from a phone (the
-// folders are those of the computer claude-pro runs on). The places on the side, the path in pieces, the folder's
+// folders are those of the computer Sev runs on). The places on the side, the path in pieces, the folder's
 // subfolders (filtered as typed); the folder shown is the one chosen.
 let dirPlaces = null; // (asked once a page load)
 const samePath = (a, b) => Boolean(a && b) && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
@@ -26,7 +26,7 @@ function pathCrumbs(p) {
 export function browseProjectDirectories(initial, onSelect, { title = "选择项目目录", action = "选择这个目录" } = {}) {
   const up = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
   const m = modal({
-    title, sub: "运行 claude-pro 的电脑上的目录",
+    title, sub: "运行 Sev 的电脑上的目录",
     body: `<div class="dirp"><nav class="dirp-side" data-places><div class="muted">正在读取…</div></nav><section class="dirp-main">
         <div class="dirp-bar"><button type="button" class="icon-btn" data-up title="上一级" aria-label="上一级" disabled>${up}</button><div class="dirp-crumbs" data-crumbs></div></div>
         <input type="search" class="dirp-filter" data-filter placeholder="筛选当前目录里的文件夹…" autocomplete="off">
@@ -235,7 +235,7 @@ export async function startSession(dir, text, images, choices = {}) {
     await new Promise((res) => setTimeout(res, 1000));
     try { found = (await api("/api/live")).sessions.find((x) => !before.has(x.peerId) && projectKey(x.status?.cwd || x.cwd) === projectKey(r.cwd)); } catch { /* again */ }
   }
-  if (!found) throw new Error("会话 30 秒内没有上线：可能是启动出错了，在终端里运行 claude-pro 看看");
+  if (!found) throw new Error("会话 30 秒内没有上线：可能是启动出错了，在终端里运行 sev 看看");
   if (text || images?.length) queueFirstMessage(found.peerId, text, images);
   loadWorkspace({ afterPending: true });
   if (location.hash === here) location.hash = `#/live/${found.peerId}`;

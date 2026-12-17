@@ -10,8 +10,8 @@ test('print mode saves the prompt, executes a tool batch, then resumes the same 
   const cwd = path.join(root, 'project');
   fs.mkdirSync(cwd);
   const base = 'http://127.0.0.1:1', id = 'gpt-6.3-astra';
-  Object.assign(process.env, { CLAUDE_PRO_CONFIG_DIR: path.join(root, 'config'), CLAUDE_PRO_GATEWAY_URL: base,
-    CLAUDE_PRO_ONLINE: '0', CLAUDE_PRO_MAX_RETRIES: '0' });
+  Object.assign(process.env, { SEV_CONFIG_DIR: path.join(root, 'config'), SEV_GATEWAY_URL: base,
+    SEV_ONLINE: '0', SEV_MAX_RETRIES: '0' });
   const { saveGatewayLogin } = await import('../src/providers/gateway.js');
   const { runPrint } = await import('../src/ui/print.js');
   const { SessionStore } = await import('../src/core/session.js');

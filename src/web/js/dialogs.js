@@ -73,7 +73,7 @@ export async function openEditor(path, { title = "编辑文件", deletable = fal
   }
   $("[data-save]", m.el).addEventListener("click", save);
   $("[data-delete]", m.el)?.addEventListener("click", async () => {
-    if (!confirm(`删除 ${file.path}？（会移到 ~/.claude-pro/trash/files）`)) return;
+    if (!confirm(`删除 ${file.path}？（会移到配置目录下的 trash/files）`)) return;
     try { await api(`/api/file?path=${encodeURIComponent(file.path)}`, { method: "DELETE" }); toast("已删除"); m.close(); onSaved(); } catch (e) { fail(e); }
   });
 }

@@ -12,8 +12,8 @@
 // gateway.json. (No import of config.js, which reads this module: the config directory is found here as there.)
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { CONFIG_DIR } from '../utils/config-dir.js';
 import { writeJson } from '../utils/jsonfile.js';
 
 export const GATEWAY_PROVIDER = '7bit';
@@ -21,7 +21,7 @@ export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'
 
 // What a provider's model metadata says about reasoning effort: {levels, defaultLevel, supported, map}. The levels are
 // supported_reasoning_levels (the gateway's), else those capabilities.effort marks supported (Anthropic's model list),
-// else `efforts` (claude-pro's own, see KNOWN_EFFORTS). `supported` is false only when the upstream says so
+// else `efforts` (Sev's own, see KNOWN_EFFORTS). `supported` is false only when the upstream says so
 // (capabilities.effort.supported: false): an empty list may only mean the upstream has no data, and then the generic
 // levels are offered and sent as before. `map`: the level the provider uses for each one asked (effortMap), or null.
 export function parseEffortInfo(m) {
@@ -71,8 +71,7 @@ export const PRESETS = [
 ];
 const PRESET_IDS = new Set(PRESETS.map((p) => p.id));
 
-const configDir = () => process.env.CLAUDE_PRO_CONFIG_DIR || path.join(os.homedir(), '.claude-pro');
-export const providersFile = () => path.join(configDir(), 'providers.json');
+export const providersFile = () => path.join(CONFIG_DIR, 'providers.json');
 
 // The address requests are sent to: what users paste often ends in a path the client adds itself.
 export function normalizeBaseUrl(url, protocol) {
@@ -347,7 +346,7 @@ let modelsDevMemo = null;
 
 export async function modelsDevCatalogue({ fetchImpl = globalThis.fetch, signal, timeoutMs = 20_000 } = {}) {
   if (modelsDevMemo) return modelsDevMemo;
-  const file = path.join(configDir(), 'cache', 'models-dev.json');
+  const file = path.join(CONFIG_DIR, 'cache', 'models-dev.json');
   try {
     if (Date.now() - fs.statSync(file).mtimeMs < MODELS_DEV_MAX_AGE_MS) return (modelsDevMemo = JSON.parse(fs.readFileSync(file, 'utf8')));
   } catch { /* not kept yet */ }

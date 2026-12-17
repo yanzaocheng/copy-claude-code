@@ -7,8 +7,8 @@ import { Worker } from 'node:worker_threads';
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-diff-'));
 after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-const config = process.env.CLAUDE_PRO_CONFIG_DIR = path.join(cwd, 'config');
-const url = process.env.CLAUDE_PRO_GATEWAY_URL = 'http://127.0.0.1:1';
+const config = process.env.SEV_CONFIG_DIR = path.join(cwd, 'config');
+const url = process.env.SEV_GATEWAY_URL = 'http://127.0.0.1:1';
 fs.mkdirSync(config);
 fs.writeFileSync(path.join(config, 'gateway.json'), JSON.stringify({ url, apiKey: 'test' }));
 

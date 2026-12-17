@@ -55,8 +55,8 @@ test('closed enrollment, durable reservations, no recycled hostname and no stale
 
 test('operator commands issue to a private NEW file only; failed rotation leaves original credential valid', (t) => {
   const dir = temp(t);
-  const cli = fileURLToPath(new URL('../bin/claude-pro-remote.js', import.meta.url));
-  const run = (...args) => spawnSync(process.execPath, [cli, ...args, '--state', dir], { encoding: 'utf8', env: { ...process.env, CLAUDE_PRO_CONFIG_DIR: dir } });
+  const cli = fileURLToPath(new URL('../bin/sev-remote.js', import.meta.url));
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args, '--state', dir], { encoding: 'utf8', env: { ...process.env, SEV_CONFIG_DIR: dir } });
   const target = path.join(dir, 'delivery.json');
   assert.equal(run('init', '--domain', 'example.test').status, 0);
   const issued = run('issue', 'one-pc', '--out', target);

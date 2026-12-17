@@ -1,4 +1,4 @@
-// Manual update support for `npm i -g claude-pro`: the interactive session checks npm and installs a release only
+// Manual update support for `npm i -g @yanzc/sev`: the interactive session checks npm and installs a release only
 // when `/update` or the web console's update button asks for it. Installation is serialized by a lock file and the session loads
 // the new package with a restart (the conversation carries over). A git checkout (the development copy) is never
 // touched.
@@ -11,7 +11,7 @@ import { CONFIG_DIR, INSTALL_DIR, VERSION } from './config.js';
 import { killTree, processAlive as alive, npmInvocation } from './utils/shell.js';
 import { readJson, writeJson } from './utils/jsonfile.js';
 
-// The name on npm (scoped: npm refused plain `claude-pro` as too close to another package's name).
+// Use the scoped package name from this install, never the unrelated `sev` package.
 const PACKAGE_NAME = JSON.parse(fs.readFileSync(path.join(INSTALL_DIR, 'package.json'), 'utf8')).name;
 const LOCK_FILE = path.join(CONFIG_DIR, 'update.lock');
 const LOCK_STALE_MS = 15 * 60_000;
@@ -145,7 +145,7 @@ export async function installUpdate(version, { onProgress = null } = {}) {
 }
 
 // The package an npm request line is for: `npm http fetch GET 200 https://registry.npmjs.org/@xterm%2fheadless 12ms`
-// (its metadata) or `…/@yanzc/claude-pro/-/claude-pro-0.24.0.tgz` (its files). Null for another line.
+// (its metadata) or `…/@yanzc/sev/-/sev-0.24.0.tgz` (its files). Null for another line.
 export function fetchedPackage(line) {
   const url = /\bhttp fetch \w+ \d+ (\S+)/.exec(line)?.[1];
   if (!url) return null;

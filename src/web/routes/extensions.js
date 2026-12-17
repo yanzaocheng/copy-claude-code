@@ -132,7 +132,7 @@ async function memoryView() {
     const memDir = path.join(projectsRoot(), p.dir, 'memory');
     let files = [];
     try { files = fs.readdirSync(memDir).filter((f) => f.endsWith('.md')).map((f) => ({ name: f, path: path.join(memDir, f), size: fs.statSync(path.join(memDir, f)).size })); } catch { /* none */ }
-    // (the home directory's own CLAUDE.md is not read: there the user's ~/.claude-pro/CLAUDE.md stands for it)
+    // (the home directory's own CLAUDE.md is not read: there the user's ~/.sev/CLAUDE.md stands for it)
     const instructions = same(p.cwd, home) ? [] : ['CLAUDE.md', path.join('.claude', 'CLAUDE.md'), 'AGENTS.md', 'CLAUDE.local.md'].map((n) => path.join(p.cwd, n))
       .map((f) => ({ path: f, name: path.relative(p.cwd, f), exists: fs.existsSync(f) }));
     return { ...p, exists: fs.existsSync(p.cwd), memoryDir: memDir, memory: files.sort((a, b) => (a.name === 'MEMORY.md' ? -1 : b.name === 'MEMORY.md' ? 1 : a.name.localeCompare(b.name))), instructions };

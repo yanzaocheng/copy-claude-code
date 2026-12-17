@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeJson } from '../../utils/jsonfile.js';
-import { CONFIG_DIR, settingsFiles } from '../../config.js';
+import { CONFIG_DIR, configRoot, settingsFiles } from '../../config.js';
 import { projectDir } from '../../core/session.js';
 import { listAllSessions, invalidateSessionsCache, runningSessions, projectsRoot, httpError } from '../data.js';
 
@@ -161,9 +161,11 @@ export async function editable(file) {
   for (const p of await knownProjects()) {
     const cwd = p.cwd;
     if (!inside(f, cwd)) continue;
-    const names = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', path.join('.claude', 'CLAUDE.md'), path.join('.claude-pro', 'settings.json'), path.join('.claude-pro', 'settings.local.json'), path.join('.claude-pro', 'system-prompt.md'), path.join('.claude-pro', 'system-prompt.local.md')];
+    const names = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', path.join('.claude', 'CLAUDE.md')];
     if (names.some((n) => same(f, path.join(cwd, n)))) return true;
-    if (extDirs(path.join(cwd, '.claude')) || extDirs(path.join(cwd, '.claude-pro'))) return true;
+    const root = configRoot(cwd);
+    if (['settings.json', 'settings.local.json', 'system-prompt.md', 'system-prompt.local.md'].some((n) => same(f, path.join(root, n)))) return true;
+    if (extDirs(path.join(cwd, '.claude')) || extDirs(root)) return true;
   }
   return false;
 }

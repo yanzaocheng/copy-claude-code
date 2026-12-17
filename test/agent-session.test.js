@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-test-agent-cfg-'));
-process.env.CLAUDE_PRO_CONFIG_DIR = cfgDir;
-process.env.CLAUDE_PRO_ONLINE = '0';
+process.env.SEV_CONFIG_DIR = cfgDir;
+process.env.SEV_ONLINE = '0';
 
 const { SessionControl } = await import('../src/core/session-control.js');
 const { repairToolResults, INTERRUPT_MESSAGE, Agent } = await import('../src/core/agent.js');

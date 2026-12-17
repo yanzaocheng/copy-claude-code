@@ -1,4 +1,4 @@
-// Updates of claude-pro from npm, which the user starts from the version in the sidebar. While one runs, a card under
+// Updates of Sev from npm, which the user starts from the version in the sidebar. While one runs, a card under
 // the version shows how far it is: the step the console reports (see updateTaskView in api.js), a bar, and how long it
 // has taken. npm says nothing of how much is left, so within a step the bar moves on its own, after how long the last
 // install took and how many requests npm made for it; it never goes back, and stops short of the step's end until the
@@ -62,7 +62,7 @@ function stepText() {
   const i = Math.max(0, steps.findIndex((s) => s.id === id));
   const head = `${i + 1}/${steps.length} ${steps[i].label}`;
   if (prog.stage === "wait") return `${i + 1}/${steps.length} 等待会话空闲：${prog.waitingFor.map((n) => `「${n}」`).join("、") || "…"}`;
-  if (prog.stage === "restart" && prog.lostAt && performance.now() - prog.lostAt > LOST_MS) return `${head}：控制台还没有回来。可以在终端运行 claude-pro web 重新启动它`;
+  if (prog.stage === "restart" && prog.lostAt && performance.now() - prog.lostAt > LOST_MS) return `${head}：控制台还没有回来。可以在终端运行 sev web 重新启动它`;
   return head;
 }
 
@@ -168,7 +168,7 @@ async function startUpdate(version) {
 updateButton.addEventListener("click", () => {
   if (!updateInfo || updateButton.disabled) return;
   const { status, version } = updateInfo;
-  const promptText = status === "installed" ? `加载已安装的 v${version}？控制台会在会话空闲后重启。` : `在运行 claude-pro 的电脑上安装 v${version}？只会在会话空闲时开始。`;
+  const promptText = status === "installed" ? `加载已安装的 v${version}？控制台会在会话空闲后重启。` : `在运行 Sev 的电脑上安装 v${version}？只会在会话空闲时开始。`;
   if (!confirm(promptText)) return;
   startUpdate(version);
 });

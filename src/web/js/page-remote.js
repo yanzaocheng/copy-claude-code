@@ -147,7 +147,7 @@ function renameDialog(h, done) {
 function showAutostart(el) {
   const box = $("#rAuto", el);
   const draw = (a) => {
-    const head = '<div class="auto-head"><div class="muted">登录系统后在后台启动控制台（和运行 <span class="mono">claude-pro web -d</span> 一样），一直运行到关机或执行 <span class="mono">claude-pro web stop</span>。</div>';
+    const head = '<div class="auto-head"><div class="muted">登录系统后在后台启动控制台（和运行 <span class="mono">sev web -d</span> 一样），一直运行到关机或执行 <span class="mono">sev web stop</span>。</div>';
     if (!a.supported) {
       box.innerHTML = `${head}</div><p class="muted">这台电脑没有图形桌面。要开机启动，把下面这行加进 <code>crontab -e</code>：</p><pre class="auto-cmd">${esc(a.hint)}</pre>`;
       return;

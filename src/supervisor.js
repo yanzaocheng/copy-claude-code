@@ -1,14 +1,14 @@
 // A thin supervisor for interactive sessions, so that the program can restart itself and pick up changes
 // to its own source code without the user quitting and starting it again.
 //
-// bin/claude-pro.js runs an interactive session as a child process of the supervisor, on the same terminal.
+// bin/sev.js runs an interactive session as a child process of the supervisor, on the same terminal.
 // A session that wants fresh code writes what has to survive into the file named by CLAUDE_PRO_RESTART_FILE
 // (see restart.js) and exits with RESTART_EXIT_CODE; the supervisor starts the program again, which reads
 // that file and carries on with the same conversation. Any other exit ends the session as it would have
 // without a supervisor.
 //
 // This file uses nothing but Node's built-in modules and stays loaded for the whole session, so a broken
-// source file can never take it down. (A change to this file or to bin/claude-pro.js is only picked up by
+// source file can never take it down. (A change to this file or to bin/sev.js is only picked up by
 // the next real start, because the running supervisor is the old code.)
 
 import { spawn } from 'node:child_process';
@@ -40,7 +40,7 @@ export function sessionEntry(entry, platform = process.platform) {
 
 // Whether this invocation is an interactive session that should run under the supervisor.
 export function shouldSupervise(argv, env = process.env, isTty = (fd) => tty.isatty(fd)) {
-  if (env[ENV_SUPERVISED] || /^(1|true|yes)$/i.test(env.CLAUDE_PRO_NO_SUPERVISOR || '')) return false;
+  if (env[ENV_SUPERVISED] || /^(1|true|yes)$/i.test(env.SEV_NO_SUPERVISOR ?? env.CLAUDE_PRO_NO_SUPERVISOR ?? '')) return false;
   if (['config', 'web', 'host', 'attach', 'connect'].includes(argv[0])) return false; // a command, or a removed one (see main.js)
   if (!isTty(0) || !isTty(1)) return false;
   return !argv.some((a) => NOT_INTERACTIVE.has(a));
@@ -58,7 +58,7 @@ function putTerminalRight() {
 // Resolves with the exit code to end the process with.
 export function supervise(argv, { entry, env = process.env, execPath = process.execPath, err = process.stderr } = {}) {
   return new Promise((resolve) => {
-    const stateFile = path.join(os.tmpdir(), `claude-pro-restart-${process.pid}-${crypto.randomBytes(4).toString('hex')}.json`);
+    const stateFile = path.join(os.tmpdir(), `sev-restart-${process.pid}-${crypto.randomBytes(4).toString('hex')}.json`);
     let child = null;
     let stopping = false;
     let restarted = false;
@@ -97,7 +97,7 @@ export function supervise(argv, { entry, env = process.env, execPath = process.e
       child = spawn(execPath, [sessionEntry(entry), ...argv], { stdio: 'inherit', env: childEnv });
       child.on('error', (e) => {
         child = null;
-        err.write(`claude-pro: could not start (${e.message})\n`);
+        err.write(`Sev: could not start (${e.message})\n`);
         finish(1, { abnormal: true });
       });
       child.on('exit', (code, signal) => {
@@ -111,7 +111,7 @@ export function supervise(argv, { entry, env = process.env, execPath = process.e
         const exitCode = code ?? (signal ? 128 + (os.constants.signals[signal] || 0) : 1);
         const quick = restarted && exitCode !== 0 && Date.now() - startedAt < QUICK_CRASH_MS;
         if (quick) {
-          err.write(`\nclaude-pro stopped (exit code ${exitCode}) right after restarting. The code that was just loaded may be broken: fix it and start claude-pro again. The conversation is saved; \`claude-pro --continue\` resumes it.\n`);
+          err.write(`\nSev stopped (exit code ${exitCode}) right after restarting. The code that was just loaded may be broken: fix it and start sev again. The conversation is saved; \`sev --continue\` resumes it.\n`);
         }
         finish(exitCode, { abnormal: exitCode !== 0 });
       });

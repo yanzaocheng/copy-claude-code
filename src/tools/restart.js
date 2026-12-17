@@ -1,7 +1,7 @@
 // Restart: the model restarts this program after changing the program's own source code, so that the change
 // takes effect and the conversation goes on in the new process.
 
-import { APP_NAME, INSTALL_DIR } from '../config.js';
+import { APP_NAME, CLI_NAME, INSTALL_DIR } from '../config.js';
 import { canRestart, runSelfCheck, MAX_RESTARTS } from '../restart.js';
 
 export const RestartTool = {
@@ -29,7 +29,7 @@ How it works:
   async call(input, ctx) {
     const io = ctx.io;
     if (!(io?.canRestart ? io.canRestart() : canRestart()) || typeof io?.requestRestart !== 'function') {
-      return { isError: true, content: `Restart is not available here: it needs an interactive session started with \`${APP_NAME}\` (not -p, and not with CLAUDE_PRO_NO_SUPERVISOR set). Ask the user to restart the program themselves.` };
+      return { isError: true, content: `Restart is not available here: it needs an interactive session started with \`${CLI_NAME}\` (not -p, and not with SEV_NO_SUPERVISOR set). Ask the user to restart the program themselves.` };
     }
     const blockers = io.restartBlockers?.() || [];
     if (blockers.length && !input.force) {

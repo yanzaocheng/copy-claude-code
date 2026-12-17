@@ -1,6 +1,6 @@
 // Pages for WebFetch that a plain request does not get: a page that needs JavaScript to show its text, or a server
 // that refuses what is not a browser (Akamai's "Access Denied"). They are opened in a headless Chrome (or Edge), one
-// per claude-pro process, started with the first such page and closed after a minute without one. It talks over a
+// per Sev process, started with the first such page and closed after a minute without one. It talks over a
 // pipe (--remote-debugging-pipe), not a port: no other program can drive it, and it exits by itself when this
 // process ends, however that happens (two seconds after a hard kill, measured). Its profile is a fresh one in the
 // temp directory: no cookies or logins of the user's.
@@ -24,7 +24,7 @@ export const renderLimits = {
   idleMs: 60_000, // the browser closes after this long without a page
 };
 
-const PROFILE_PREFIX = 'claude-pro-render-';
+const PROFILE_PREFIX = 'sev-render-';
 // The title of a check page: one that goes on to the page by itself, or that wants a person.
 export const CHECK_TITLE = /^\s*(?:just a moment|attention required|checking (?:your|if the site connection is secure)|please wait|one more step|ddos-guard)/i;
 // What the page shows, and whether it is a check page (Cloudflare's, or one with the same title).

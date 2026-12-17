@@ -1,7 +1,7 @@
 // The 后台会话 of the web console: sessions that run inside the console's own process, each a SessionKernel (see
 // session/kernel.js) with no terminal: the console's live view is their only view, and this SessionHost is their
 // holder (the process is its, and so are restarts). One process for all of them, as DeepSeek Harness runs its
-// sessions: about 90 MB less per session than a claude-pro process (and a supervisor) each. What a session owns in
+// sessions: about 90 MB less per session than a Sev process (and a supervisor) each. What a session owns in
 // the process (background shells, REPL interpreters, browser tabs) is kept apart by its config.owner (see
 // tools/bash.js, code.js, browser.js).
 //
