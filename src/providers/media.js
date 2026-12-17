@@ -85,10 +85,17 @@ function localPath(file) {
 // Only the ordinary text notice is serializable. Normalization preserves individual blocks;
 // a restored conversation (or text copied from one) cannot reopen a file or recover the bytes.
 const live = new WeakMap();
-export async function readMedia({ kind, file }, cwd, model, capabilities, signal) {
+export async function readMedia({ kind, file, hosted = false }, cwd, model, capabilities, signal) {
   const video = kind === 'video';
   if ((!video && kind !== 'audio') || capabilities?.[`${kind}Input`] !== true) {
     throw new Error(`--${kind} requires a direct OpenAI GPT-6.3 Astra Responses connection; no media was read.`);
+  }
+  if (hosted) {
+    if (typeof file !== 'string' || !/^file-[a-zA-Z0-9_-]{1,128}$/.test(file)) throw new Error(`--${kind}-id requires an existing OpenAI file ID (file-…).`);
+    const block = { type: 'text', text: `[Hosted ${kind} reference not retained. Reattach with --${kind}-id to inspect it again.]` };
+    const reference = video ? { type: 'input_video_reference', execution: 'server', file_id: file } : { type: 'input_audio', file_id: file };
+    live.set(block, { model, parts: [reference], hostedVideo: video });
+    return block;
   }
   const resolved = localPath(resolvePath(localPath(file?.trim()), cwd));
   const formats = video ? VIDEO : AUDIO;
@@ -146,6 +153,7 @@ export function applyResponseMedia(payload, messages, ep) {
           ep.provider !== entry.model.provider || ep.baseURL.replace(/\/+$/, '') !== 'https://api.openai.com/v1' || payload.model !== entry.model.id) {
         throw rejected('Local media requires the original user message and a direct OpenAI Astra Responses connection.');
       }
+      if (entry.hostedVideo) payload.tools = [{ type: 'video_read', execution: 'server' }];
       item.content.splice(index, 1, ...entry.parts);
       entry.parts = null;
       return true;

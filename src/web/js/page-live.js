@@ -50,7 +50,7 @@ export function liveView(peerId) {
   const c = composer($("#lcomp", el), {
     placeholder: "发消息继续这个对话，/命令、!命令、@会话 都可以。Enter 发送，Shift+Enter 换行，忙时 Ctrl+Enter 立即发送",
     left: `<button type="button" class="chip" id="lprompt" title="切换当前会话的系统提示词" hidden><span>提示词：默认</span>${ICON.caret}</button>`,
-    right: `<button type="button" class="chip maker-chip" id="lmaker" title="切换厂家"><i class="chip-logo"></i><span></span>${ICON.caret}</button><button type="button" class="chip" id="lmodel" title="切换模型"><span></span>${ICON.caret}</button><button type="button" class="chip" id="leffort" title="切换推理强度"><span></span>${ICON.caret}</button>`,
+    right: `<button type="button" class="chip maker-chip" id="lmaker" title="切换厂家"><i class="chip-logo"></i><span></span>${ICON.caret}</button><button type="button" class="chip" id="lmodel" title="切换模型"><span></span>${ICON.caret}</button><button type="button" class="chip" id="leffort" title="推理强度、任务委派与加速"><span></span>${ICON.caret}</button>`,
     dropZone: el,
     draftKey: `live:${peerId}`,
     suggest: (text, cursor) => post("suggest", { text, cursor }),
@@ -85,8 +85,15 @@ export function liveView(peerId) {
     let o;
     try { o = await post("options"); } catch (err) { return fail(err); }
     if (!el.isConnected) return;
-    if (!o.efforts?.length) return toast("这个模型不能调推理强度");
-    popMenu(anchor, [{ key: "effort", title: "推理强度", items: o.efforts }], (k, value) => post("send", { text: `/effort ${value}` }).catch(fail));
+    const groups = o.efforts?.length ? [{ key: "effort", title: "推理强度", items: o.efforts }] : [];
+    if (o.delegation) groups.push({ key: "delegate", title: "任务委派 · 独立于推理强度", items: [
+      { label: "按需", value: "auto" }, { label: "优先并行", value: "parallel", description: "子任务会额外消耗用量" }, { label: "关闭", value: "off" },
+    ].map((item) => ({ ...item, current: item.value === o.delegation })) });
+    if (typeof o.fast === "boolean") groups.push({ key: "fast", title: "OpenAI 加速", items: [
+      { label: "自动", value: "off", current: !o.fast }, { label: "Fast", value: "on", current: o.fast, description: "按加速费率收费" },
+    ] });
+    if (!groups.length) return toast("这个模型不能调推理强度");
+    popMenu(anchor, groups, (key, value) => post("send", { text: `/${key} ${value}` }).catch(fail));
   });
   $("#lprompt", el).addEventListener("click", async (e) => {
     const anchor = e.currentTarget;
@@ -260,8 +267,7 @@ export function liveView(peerId) {
     if (sub !== subShown) { $("#lsub", el).innerHTML = sub; subShown = sub; }
     $("#lmodel span", el).textContent = status.model || "模型";
     if (status.model !== modelShown) { modelShown = status.model; paintMaker($("#lmaker", el), status.model); }
-    $("#leffort span", el).textContent = status.effort || "推理强度";
-    $("#leffort", el).hidden = !status.effort;
+    $("#leffort span", el).textContent = status.effort || "任务委派";
     const lp = $("#lprompt", el);
     if (status.prompt) {
       lp.hidden = false;

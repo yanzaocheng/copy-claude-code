@@ -140,6 +140,39 @@ test('print mode sends one mocked direct Responses request and keeps bytes out o
     assert.doesNotMatch(session + log, /base64|audio_url|test\.wav/);
   });
 
+test('existing file IDs use OpenAI hosted media without uploading files or saving video items', async (t) => {
+  const { runPrint } = await import('../src/ui/print.js');
+  const { SessionStore } = await import('../src/core/session.js');
+  const file = 'file-sevReferenceTest';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, ep.baseURL + '/responses');
+    assert.equal(init.redirect, 'error');
+    calls.push(JSON.parse(init.body));
+    return Response.json({ model: model.id, status: 'completed', output: [
+      { type: 'video_read_call', file_id: file, id: 'vr_test' },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK' }] },
+    ], usage: { input_tokens: 100, output_tokens: 1 } });
+  });
+  let log = '';
+  const sink = { write(s) { log += s; } };
+  for (const kind of ['audio', 'video']) {
+    const flags = { print: true, model: 'openai/' + model.id, media: { kind, hosted: true, file } };
+    assert.equal(await runPrint({ prompt: 'Describe', flags, cwd, stdout: sink, stderr: sink }), 0, log);
+    const body = calls.at(-1);
+    const part = body.input[0].content.find((p) => p.file_id === file);
+    assert.equal(part.type, kind === 'video' ? 'input_video_reference' : 'input_audio');
+    if (kind === 'video') {
+      assert.equal(part.execution, 'server');
+      assert.deepEqual(body.tools, [{ type: 'video_read', execution: 'server' }]);
+    } else assert.equal(body.tools, undefined);
+  }
+  assert.equal(calls.length, 2);
+  for (const row of await SessionStore.listAsync(cwd)) assert(!fs.readFileSync(row.file, 'utf8').includes(file));
+  assert(!log.includes(file));
+  await assert.rejects(readMedia({ hosted: true, kind: 'video', file: '../video.mp4' }, cwd, model, caps), /file ID/);
+});
+
 test('a video HTTP failure neither exposes quoted bytes nor falls back to a second request', needsDecoder, async (t) => {
   const { runPrint } = await import('../src/ui/print.js');
   generate('fail.mp4', ...picture, ...tone, '-c:v', 'mpeg4');

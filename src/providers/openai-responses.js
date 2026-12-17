@@ -304,7 +304,13 @@ async function openNative(ep, request, { signal, sessionId, timeout, onEvent, ga
     throw failure(message || text.slice(0, 500) || `HTTP ${res.status}`, res.status, res.headers);
   }
   const names = new Map((request.tools || []).map((t) => [upstreamToolName(t.name), t.name]));
-  return () => consume(res, { names, scope, persistent: request.effort === 'persistent', signal, onEvent });
+  return async () => {
+    const result = await consume(res, { names, scope, persistent: request.effort === 'persistent', signal, onEvent });
+    // A hosted video response can include file IDs and raw tool outputs. Never
+    // retain its replay envelope; only the answer is part of the transcript.
+    if (media) delete result.message.responses;
+    return result;
+  };
 }
 
 // Logical cache metadata for CacheStats and trace only. No breakpoints or thinking budget on this wire.

@@ -115,13 +115,14 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   let result;
   try {
     if (flags.media) {
-      if (flags.resumeFile || !prompt?.trim()) throw new Error('Local media needs a fresh prompt.');
+      if (flags.resumeFile || !prompt?.trim()) throw new Error('Media needs a fresh prompt.');
+      if (runtime.config.effort === 'persistent') throw new Error('Media is a single request. Select a fixed effort instead of persistent.');
       const model = runtime.agent.model;
       const capabilities = modelCapabilities(model, runtime.config);
       const attachment = await readMedia(flags.media, cwd, model, capabilities, ctrl.signal);
       runtime.agent.tools = [];
       runtime.config.env.SEV_MAX_RETRIES = '0';
-      if (flags.media.kind === 'video') err(c.yellow('Video is sampled locally, not sent as continuous video. Events between frames may be missed.'));
+      if (!flags.media.hosted && flags.media.kind === 'video') err(c.yellow('Video is sampled locally, not sent as continuous video. Events between frames may be missed.'));
       prompt = [{ type: 'text', text: prompt }, attachment];
     }
     result = await runtime.agent.run(prompt, { signal: ctrl.signal });

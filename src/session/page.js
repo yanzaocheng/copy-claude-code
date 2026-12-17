@@ -9,6 +9,7 @@ import { modelInfo } from '../ui/render.js';
 import { CONFIG_DIR } from '../config.js';
 import { messageTokens } from '../core/context-meter.js';
 import { webModelChoices, effortChoices, shownEffort } from '../providers/choices.js';
+import { modelCapabilities } from '../providers/model-routing.js';
 import { listDirectory, recentDirectories } from '../utils/dirs.js';
 import { formatClock } from '../providers/ratelimit.js';
 import { estimateTokens, INTERRUPT_MESSAGE } from '../core/agent.js';
@@ -365,11 +366,15 @@ export const remoteMethods = {
     const cfg = this.config;
     const [models, efforts] = await Promise.all([webModelChoices(cfg), effortChoices(cfg, { cached: true })]);
     const effort = shownEffort(cfg);
+    const caps = modelCapabilities(cfg.model, cfg);
     return {
       model: cfg.model.id,
       models,
       effort,
-      efforts: efforts.levels.map((e) => ({ value: e, label: e, ...(e === effort ? { current: true } : {}) })),
+      efforts: efforts.levels.map((e) => ({ value: e, label: e, ...(e === effort ? { current: true } : {}),
+        ...(e === 'persistent' ? { description: `${caps.persistentMode === 'hosted' ? 'OpenAI 托管' : 'Sev 本地限时，最高固定强度'} · 最长 24 小时 · 约 $${cfg.persistentBudgetUsd} 软预算` } : {}) })),
+      delegation: cfg.delegation,
+      fast: caps.fast && effort !== 'persistent' ? cfg.serviceTier === 'fast' : null,
       prompt: this.runtime?.promptInfo?.() || { id: 'default', name: '默认提示词', mode: 'default', scope: 'default' },
       prompts: promptOptionsList(this.cwd, { id: cfg.promptOverride }),
     };

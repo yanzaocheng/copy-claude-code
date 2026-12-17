@@ -16,12 +16,17 @@ Options:
   -c, --continue                   Continue the most recent conversation in this directory
   -r, --resume [sessionId]         Resume a conversation (picker if no id given)
   --model <model>                  Model for this session: provider/model (deepseek/deepseek-v4-pro), or opus, sonnet, haiku
-  --effort <level>                 Reasoning effort: none|minimal|low|medium|high|xhigh|max|ultra|persistent
+  --effort <level>                 Model-specific reasoning: none|minimal|low|medium|high|xhigh|max|persistent
+  --delegate <mode>                Sub-agents: auto|parallel|off (independent of effort)
+  --fast                           Premium Fast tier, supported direct OpenAI main requests only
   --output-format <format>         text | json | stream-json (with --print)
   --audio <file>                   Attach local WAV, MP3, M4A, WebM or Ogg audio
   --video <file>                   Sample local MP4, MOV or WebM (up to 12 frames + first audio track)
-                                   Media: one file, <=20 min, fresh -p with a prompt, FFmpeg + ffprobe on PATH.
-                                   Direct openai/gpt-6.3-astra only. One request, no tools or media in history.
+                                   Local files: <=20 min, FFmpeg + ffprobe on PATH.
+  --video-id <file-id>             Inspect an existing OpenAI video via hosted video_read (no new upload)
+  --audio-id <file-id>             Use an existing OpenAI audio file (no new upload)
+                                   Media: one attachment, fresh -p with prompt, direct OpenAI Astra 6.3.
+                                   One request, no local tools, attachment omitted from history.
   --append-system-prompt <text>    Append text to the system prompt
   --system-prompt <text>           Replace the system prompt
   --system-prompt-file <file>      Replace the system prompt with the contents of a file
@@ -70,16 +75,22 @@ function parseArgs(argv) {
         break;
       case '--model': flags.model = next(); break;
       case '--effort': flags.effort = next(); break;
+      case '--delegate':
+        flags.delegation = next();
+        if (!['auto', 'parallel', 'off'].includes(flags.delegation)) return { error: '--delegate requires auto, parallel or off.' };
+        break;
+      case '--fast': flags.fast = true; break;
       case '--plan': break; // no plan mode any more: asking for a plan in the message does it
       case '--permission-mode': next(); break;
       case '--dangerously-skip-permissions': break; // nothing to skip: there are no prompts
       case '--allowedTools': case '--allowed-tools': case '--disallowedTools': case '--disallowed-tools': skipRules(); break;
       case '--output-format': flags.outputFormat = next(); break;
-      case '--audio': case '--video': {
+      case '--audio': case '--video': case '--audio-id': case '--video-id': {
         if (flags.media) return { error: 'Only one --audio or --video attachment is allowed per request.' };
         const file = next();
-        if (!file?.trim() || file.startsWith('-')) return { error: `${a} requires a local file path.` };
-        flags.media = { kind: a.slice(2), file };
+        const hosted = a.endsWith('-id');
+        if (!file?.trim() || file.startsWith('-')) return { error: `${a} requires ${hosted ? 'an OpenAI file id' : 'a local file path'}.` };
+        flags.media = { kind: a.split('-')[2], file, hosted };
         break;
       }
       case '--append-system-prompt': flags.appendSystemPrompt = next(); break;

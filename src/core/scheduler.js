@@ -104,7 +104,9 @@ export function resources(tool, input, ctx) {
 }
 
 export function scheduleTool(tool, tu, ctx, work) {
-  if (coordinator.has(tu.name)) return work();
+  // Waiting on an existing shell consumes no worker; leave slots for uploads,
+  // reads and commands that may let that shell finish.
+  if (coordinator.has(tu.name) || (tu.name === 'BashOutput' && tu.input?.wait)) return work();
   return local.run({ group: ctx.config.owner || ctx.config, signal: ctx.signal, task: ctx.task,
     paths: resources(tool, tu.input, ctx), write: !!tool?.editsFiles }, work);
 }

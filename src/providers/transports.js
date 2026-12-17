@@ -7,6 +7,7 @@ import { messagesTransport } from './messages.js';
 import { responsesTransport } from './openai-responses.js';
 import { fitImagesIn } from '../utils/images.js';
 import { rejectLegacyMedia } from './media.js';
+import { APIError } from './api-error.js';
 
 // fitImagesIn edits blocks in place. Keep those edits local to the request, including images
 // nested in tool results. A parallel call (or a later switch back) may still need the original.
@@ -35,6 +36,10 @@ export async function createTransport(config, request, signal) {
   const route = resolveRoute(config, request.model);
   const capabilities = modelCapabilities(request.model, config, route);
   const prepare = (native) => {
+    if (config.sources?.serviceTier === '--fast flag' && config.serviceTier === 'fast' && request.cacheBucket !== 'other' &&
+        (!native || !capabilities.fast || (request.effort ?? config.effort) === 'persistent')) {
+      throw new APIError('--fast requires a supported direct OpenAI model and fixed reasoning mode.', { status: 400, retryable: false });
+    }
     const messages = ownImages(request.messages, native && capabilities.originalImages);
     if (native) return responsesTransport(config, { ...request, messages }, route, capabilities);
     rejectLegacyMedia(messages);
@@ -55,6 +60,7 @@ export async function createTransport(config, request, signal) {
     async recover(err, emitted) {
       const recovery = adapter.recover(err, emitted);
       if (recovery === 'legacy') {
+        rejectLegacyMedia(request.messages);
         refuseResponses(route.key);
         route.fallbackReason = 'responses_unavailable';
         adapter = prepare(false);

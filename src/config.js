@@ -356,6 +356,14 @@ export function loadConfig({ cwd = process.cwd(), flags = {} } = {}) {
     }
   }
 
+  if (flags.delegation) {
+    settings.delegation = basicValue('delegation', flags.delegation);
+    sources.delegation = '--delegate flag';
+  }
+  if (flags.fast) {
+    settings.serviceTier = 'fast';
+    sources.serviceTier = '--fast flag';
+  }
   return new Config(env, sources, settings, cwd);
 }
 
