@@ -55,10 +55,11 @@ export const handoverMethods = {
   // own now, with the same ids. One still held by the process handing it over is asked for again a little later.
   adoptShells(id, attempt = 0) {
     clearTimeout(this.adoptTimer);
-    if (this.exiting || !this.runtime || !id) return;
+    // A delayed retry must not import the former conversation's shells after /clear or /resume.
+    if (this.exiting || !this.owner || !id || this.store?.id !== id) return;
     let r;
     try { r = adoptBackgroundShells(this.owner, id); } catch (e) { this.logError?.(e); return; }
-    if (r.waiting && attempt < 8 && this.store?.id === id) {
+    if (r.waiting && attempt < 8) {
       this.adoptTimer = setTimeout(() => this.adoptShells(id, attempt + 1), Math.min(8000, 500 * 2 ** attempt));
       this.adoptTimer.unref?.();
     }

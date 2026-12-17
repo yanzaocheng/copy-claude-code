@@ -5,7 +5,7 @@
 // its output goes to a file and its exit code to another, and a record of it is kept on disk, CONFIG_DIR/shells:
 //
 //   <uid>.json  {uid, id, owner, ownerPid, sessionId, command, description, cwd, startedAt, status, exitCode,
-//                endedAt, released, seen, readPos, winpid, msysPid, msysWinpid, pid, startKey, kind}
+//                endedAt, released, seen, readPos, taskId, notified, winpid, msysPid, msysWinpid, pid, startKey, kind}
 //   <uid>.log   what it printed (stdout and stderr)
 //   <uid>.exit  its exit code, written by the shell when the command ends (bash only)
 //   <uid>.pid   on Windows, the MSYS process id of the shell (how its tree is found, see utils/shell.js)
@@ -31,7 +31,9 @@ export const shellTiming = {
   orphanMs: 10 * 60_000, // a shell nobody took up after its process went away: killed (sweep)
   keepEndedMs: 24 * 3600_000, // an ended one's files, left by a process that is gone
   heartbeatMs: 60_000,
+  adoptedCheckMs: 1000, // no ChildProcess after a handover: check the local exit file even with no page open
 };
+export const MAX_SHELL_WAIT_MS = 600_000;
 const MAX_ENDED = 50; // ended shells kept listed per session (their unread output with them)
 const READ_MAX = 5_000_000; // new output past this is read from its last READ_KEEP bytes
 const READ_KEEP = 2_000_000;
@@ -39,12 +41,14 @@ const READ_KEEP = 2_000_000;
 export const shellsDir = () => path.join(CONFIG_DIR, 'shells');
 const fileOf = (uid, ext) => path.join(shellsDir(), `${uid}.${ext}`);
 
-// uid -> {rec, child}: the shells this process owns (child: when it started them; null when it took them up)
+// uid -> {rec, child, timer?, waiters?}: child when we started it; null when we took it up
 const shells = new Map();
+const listeners = new Map(); // runtime owner -> wake its session (never an agent or a paid request)
 let counter = 0;
 let heartbeat = null;
 
-const ownedBy = (rec, owner) => !owner || !rec.owner || rec.owner === owner;
+const ownedBy = (rec, owner) => rec.owner === (owner ?? null);
+const owns = (rec) => shells.get(rec.uid)?.rec === rec;
 
 function save(rec) {
   try {
@@ -55,7 +59,9 @@ function save(rec) {
 function readRec(file) {
   try {
     const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return rec && typeof rec.uid === 'string' && typeof rec.id === 'string' ? rec : null;
+    return rec && typeof rec.uid === 'string' && `${rec.uid}.json` === path.basename(file)
+      && typeof rec.id === 'string' && /^bash_\d+$/.test(rec.id)
+      && ['running', 'completed', 'failed', 'killed'].includes(rec.status) ? rec : null;
   } catch { return null; }
 }
 
@@ -77,6 +83,53 @@ function startHeartbeat() {
     }
   }, shellTiming.heartbeatMs);
   heartbeat.unref?.();
+}
+
+// The terminal record itself is the pending event. Reading the final result, explicitly stopping a shell or
+// taking its notification consumes it, including across restarts. A notification never consumes the output.
+export function onShellDone(owner, wake) {
+  listeners.set(owner, wake);
+  return () => { if (listeners.get(owner) === wake) listeners.delete(owner); };
+}
+
+export function takeShellEvents(owner, sessionId, accept = () => true) {
+  const events = [];
+  for (const { rec } of shells.values()) {
+    if (!ownedBy(rec, owner) || rec.sessionId !== sessionId || rec.status === 'running' || rec.notified || !accept(rec.taskId)) continue;
+    rec.notified = true;
+    save(rec);
+    // Do not promote command lines, descriptions or log text (even a single line) into harness messages.
+    const { id, status, exitCode, startedAt, endedAt } = rec;
+    let unread = 0;
+    try { unread = Math.max(0, fs.statSync(fileOf(rec.uid, 'log')).size - rec.readPos); } catch { /* gone */ }
+    events.push({ id, status, exitCode: Number.isInteger(exitCode) ? exitCode : null, duration: Math.max(0, endedAt - startedAt), unread });
+  }
+  return events;
+}
+
+function ended(s) {
+  clearInterval(s.timer);
+  for (const wake of s.waiters || []) wake();
+  const { rec } = s;
+  // Let BashOutput (including a wait just woken, or a read which discovered the exit) acknowledge it first.
+  if (!rec.notified) setImmediate(() => {
+    if (owns(rec) && !rec.notified) listeners.get(rec.owner)?.();
+  }).unref();
+}
+
+function finish(rec, status, exitCode = null) {
+  if (rec.status !== 'running') return rec;
+  Object.assign(rec, { status, exitCode, endedAt: Date.now() });
+  save(rec);
+  if (owns(rec)) ended(shells.get(rec.uid));
+  return rec;
+}
+
+function detach(s) {
+  shells.delete(s.rec.uid);
+  clearInterval(s.timer);
+  for (const wake of s.waiters || []) wake();
+  if (!shells.size) { clearInterval(heartbeat); heartbeat = null; }
 }
 
 // ---------------------------------------------------------------- who a shell is (so as not to kill another process)
@@ -150,7 +203,7 @@ function learnMsysSoon(rec, tries = 5, delay = 700) {
   looking.add(rec);
   const again = () => { looking.delete(rec); learnMsysSoon(rec, tries - 1); };
   const timer = setTimeout(() => {
-    if (rec.msysWinpid || rec.msysGone || rec.status !== 'running') { looking.delete(rec); return; }
+    if (!owns(rec) || rec.msysWinpid || rec.msysGone || rec.status !== 'running') { looking.delete(rec); return; }
     const n = rec.msysPid || parseInt(String(readFile(fileOf(rec.uid, 'pid')) || ''), 10);
     const ps = findPs();
     if (!Number.isFinite(n) || !ps) { again(); return; }
@@ -163,6 +216,7 @@ function learnMsysSoon(rec, tries = 5, delay = 700) {
     child.on('error', () => looking.delete(rec));
     child.on('close', (code) => {
       looking.delete(rec);
+      if (!owns(rec) || rec.status !== 'running') return;
       const rows = code === 0 ? parsePsRows(out) : [];
       const row = rows.find((r) => r.pid === n);
       if (row) { rec.msysWinpid = row.winpid; save(rec); } else if (rows.length) rec.msysGone = true; else learnMsysSoon(rec, tries - 1);
@@ -206,16 +260,10 @@ function refresh(rec) {
   if (rec.status !== 'running') return rec;
   const code = readFile(fileOf(rec.uid, 'exit'));
   if (code !== null && code.trim() !== '') {
-    rec.status = 'completed';
-    rec.exitCode = parseInt(code, 10);
-    if (!Number.isFinite(rec.exitCode)) rec.exitCode = null;
-  } else if (!stillRunning(rec)) {
-    rec.status = 'killed';
-    rec.exitCode = null;
-  } else return rec;
-  rec.endedAt = Date.now();
-  save(rec);
-  return rec;
+    const exitCode = parseInt(code, 10);
+    return finish(rec, 'completed', Number.isFinite(exitCode) ? exitCode : null);
+  }
+  return stillRunning(rec) ? rec : finish(rec, 'killed');
 }
 
 // The processes of a recorded shell, killed: on Windows everything MSYS says is under it or in its group, with its
@@ -256,7 +304,7 @@ async function killRecorded(rec) {
 // ---------------------------------------------------------------- the shells of this process
 
 // A background command: started with its output into a file. Returns its id (bash_N).
-export function startShell({ shell, command, cwd, env, stdin, owner = null, sessionId = null, description = '' }) {
+export function startShell({ shell, command, cwd, env, stdin, owner = null, sessionId = null, taskId = null, description = '' }) {
   fs.mkdirSync(shellsDir(), { recursive: true });
   const uid = crypto.randomUUID();
   // (not 'a': on Windows that is append-only access, to which MSYS programs, bash's own echo included, cannot write;
@@ -273,7 +321,7 @@ export function startShell({ shell, command, cwd, env, stdin, owner = null, sess
     try { fs.closeSync(out); } catch { /* the child has its own */ }
   }
   const rec = {
-    uid, id: `bash_${++counter}`, owner, ownerPid: process.pid, sessionId, command, description: String(description || ''),
+    uid, id: `bash_${++counter}`, owner, ownerPid: process.pid, sessionId, taskId, notified: false, command, description: String(description || ''),
     cwd, startedAt: Date.now(), status: 'running', exitCode: null, endedAt: null, released: null, seen: Date.now(), readPos: 0,
     kind: shell.kind, winpid: isWin ? child.pid : null, pid: isWin ? null : child.pid, startKey: isWin ? null : startKey(child.pid),
     msysPid: null, msysWinpid: null,
@@ -282,23 +330,21 @@ export function startShell({ shell, command, cwd, env, stdin, owner = null, sess
   // not this process's to wait for: it would keep a process that is done (a restart) from exiting
   child.unref();
   child.stdin?.unref?.();
-  child.on('exit', (code) => {
-    rec.status = rec.status === 'killed' ? 'killed' : 'completed';
-    rec.exitCode = code;
-    rec.endedAt = Date.now();
-    save(rec);
+  child.on('exit', (code, signal) => {
+    // A released child can still fire in the old host. Never overwrite its new owner or resurrect deleted files.
+    if (owns(rec)) finish(rec, signal ? 'killed' : 'completed', code);
   });
   child.on('error', (e) => {
-    rec.status = 'failed';
-    rec.endedAt = Date.now();
+    if (!owns(rec) || rec.status !== 'running') return;
     try { fs.appendFileSync(fileOf(uid, 'log'), `\n${e.message}\n`); } catch { /* none */ }
-    save(rec);
+    finish(rec, 'failed');
   });
   save(rec);
   learnMsysSoon(rec);
-  // the shells that ended stay listed, with what was not read of their output: the oldest go past MAX_ENDED
-  const ended = [...shells.values()].filter((s) => s.rec.status !== 'running' && s.rec.owner === owner).sort((a, b) => a.rec.startedAt - b.rec.startedAt);
-  for (const s of ended.slice(0, Math.max(0, ended.length - MAX_ENDED))) { shells.delete(s.rec.uid); removeFiles(s.rec.uid); }
+  // Keep pending events through this batch, even for a long build that started before all the short ones.
+  const history = [...shells.values()].filter(({ rec: r }) => r.owner === owner && r.status !== 'running' && (r.notified || !listeners.has(owner)));
+  history.sort((a, b) => a.rec.endedAt - b.rec.endedAt);
+  for (const s of history.slice(0, -MAX_ENDED)) { detach(s); removeFiles(s.rec.uid); }
   startHeartbeat();
   return rec.id;
 }
@@ -317,12 +363,33 @@ export function listShells(owner) {
 
 export const hasShell = (id, owner) => Boolean(entryOf(id, owner));
 
+// Only an explicit wait keeps the event loop alive. Abort, release and close cancel the wait, not the shell.
+export async function waitShell(id, owner, ms, signal) {
+  signal?.throwIfAborted();
+  const s = entryOf(id, owner);
+  if (!s || current(s).status !== 'running' || !(ms > 0)) return;
+  await new Promise((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      s.waiters.delete(done);
+      signal?.removeEventListener('abort', done);
+      if (signal?.aborted || !owns(s.rec)) reject(Object.assign(new Error('Shell wait cancelled'), { name: 'AbortError' }));
+      else resolve();
+    };
+    const timer = setTimeout(done, Math.min(ms, MAX_SHELL_WAIT_MS));
+    (s.waiters ??= new Set()).add(done);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
 // The output a shell printed since it was last read: {status, exitCode, text, skipped (bytes not read: too much)}.
 export function readShell(id, owner) {
   const s = entryOf(id, owner);
   if (!s) return null;
   const rec = current(s);
   const final = rec.status !== 'running';
+  let changed = final && !rec.notified;
+  if (final) rec.notified = true;
   let text = '';
   let skipped = 0;
   try {
@@ -334,29 +401,33 @@ export function readShell(id, owner) {
     if (len > 0) {
       const buf = Buffer.alloc(len);
       const fd = fs.openSync(fileOf(rec.uid, 'log'), 'r');
-      try { fs.readSync(fd, buf, 0, len, start); } finally { fs.closeSync(fd); }
+      let n;
+      try { n = fs.readSync(fd, buf, 0, len, start); } finally { fs.closeSync(fd); }
       // whole lines (a line still being written may end inside a character): its end is read next time
       const decoder = new OutputDecoder();
-      text = decoder.write(buf);
-      let consumed = len - (decoder.pending?.length || 0);
-      if (final) { text += decoder.end(); consumed = len; }
+      text = decoder.write(buf.subarray(0, n));
+      let consumed = n - (decoder.pending?.length || 0);
+      if (final) { text += decoder.end(); consumed = n; }
       rec.readPos = start + consumed;
-      save(rec);
+      changed = true;
     }
   } catch { /* no output file (yet) */ }
-  return { status: rec.status, exitCode: rec.exitCode, text: stripAnsi(text), skipped };
+  if (changed) save(rec);
+  return { status: rec.status, exitCode: rec.exitCode, text: stripAnsi(text), skipped, log: fileOf(rec.uid, 'log') };
 }
 
 export async function killShell(id, owner) {
   const s = entryOf(id, owner);
   if (!s) return { found: false };
   const rec = current(s);
-  if (rec.status !== 'running') return { found: true, status: rec.status, command: rec.command };
-  rec.status = 'killed';
+  if (rec.status !== 'running') {
+    if (!rec.notified) { rec.notified = true; save(rec); }
+    return { found: true, status: rec.status, command: rec.command };
+  }
+  rec.notified = true; // KillShell itself reports the cancellation
+  finish(rec, 'killed');
   if (s.child) await killTree(s.child, { orphans: true }); // still running: the shell, or what it left running
   else await killRecorded(rec);
-  rec.endedAt = Date.now();
-  save(rec);
   return { found: true, killed: true, command: rec.command };
 }
 
@@ -365,8 +436,8 @@ export async function killShell(id, owner) {
 // goes on, with its other sessions), the files removed once the kill is done.
 export function endShells(owner, { sync = true } = {}) {
   for (const [uid, s] of shells) {
-    if (!ownedBy(s.rec, owner)) continue;
-    shells.delete(uid);
+    if (owner !== undefined && !ownedBy(s.rec, owner)) continue;
+    detach(s);
     if (s.rec.status !== 'running') { removeFiles(uid); continue; }
     if (sync) {
       if (s.child) killTreeSync(s.child, { orphans: true });
@@ -384,13 +455,13 @@ export function endShells(owner, { sync = true } = {}) {
 // left for it to take up. Ended ones go along (their output may not have been read).
 export function releaseShells(owner, sessionId) {
   const now = Date.now();
-  for (const [uid, s] of shells) {
-    if (!ownedBy(s.rec, owner)) continue;
+  for (const s of shells.values()) {
+    if (owner !== undefined && !ownedBy(s.rec, owner)) continue;
     const rec = current(s);
-    learnMsys(rec, isWin && rec.kind === 'bash' && !rec.msysWinpid ? msysRows() : null); // (the next process knows the shell by it)
-    Object.assign(rec, { released: now, seen: now, sessionId: sessionId || rec.sessionId, owner: null });
+    if (rec.status === 'running') learnMsys(rec, isWin && rec.kind === 'bash' && !rec.msysWinpid ? msysRows() : null);
+    Object.assign(rec, { released: now, seen: now, sessionId: rec.sessionId || sessionId, owner: null });
     save(rec);
-    shells.delete(uid);
+    detach(s);
   }
 }
 
@@ -406,14 +477,19 @@ export function adoptShells({ owner = null, sessionId }) {
   for (const name of names) {
     const rec = readRec(path.join(shellsDir(), name));
     if (!rec || rec.sessionId !== sessionId || shells.has(rec.uid)) continue;
+    const n = Number(rec.id.slice(5));
+    if (Number.isSafeInteger(n) && n > counter) counter = n; // reserve ids even during a slow handover
     const held = !rec.released && rec.ownerPid && rec.ownerPid !== process.pid && processAlive(rec.ownerPid);
     if (held) { waiting++; continue; }
     Object.assign(rec, { owner, ownerPid: process.pid, released: null, seen: Date.now() });
     refresh(rec);
     save(rec);
-    shells.set(rec.uid, { rec, child: null });
-    const n = parseInt(rec.id.replace(/^bash_/, ''), 10);
-    if (Number.isFinite(n) && n > counter) counter = n;
+    const s = { rec, child: null };
+    shells.set(rec.uid, s);
+    if (rec.status === 'running') {
+      s.timer = setInterval(() => refresh(rec), shellTiming.adoptedCheckMs);
+      s.timer.unref();
+    } else ended(s);
     adopted++;
   }
   if (adopted) startHeartbeat();

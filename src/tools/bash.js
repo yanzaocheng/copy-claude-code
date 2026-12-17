@@ -6,12 +6,13 @@ import path from 'node:path';
 import { childEnv, findShell, killTree, refreshPath, spawnShell, watchShell } from '../utils/shell.js';
 import { stripAnsi } from '../ui/ansi.js';
 import { toolResultsDir } from '../core/session.js';
-import { startShell, listShells, readShell, killShell, endShells, releaseShells, adoptShells } from '../core/shells.js';
+import { startShell, listShells, readShell, waitShell, MAX_SHELL_WAIT_MS, killShell, endShells, releaseShells, adoptShells } from '../core/shells.js';
 
 // Background shells live in shells.js: their output goes to a file and they outlive the process (a restart takes them
 // over). `owner`: the session's (config.owner): the web console runs several sessions in one process, and each sees
 // and stops only its own shells.
 const PROGRESS_CHARS = 8192; // the end of the output the live view gets while a command runs
+const staleTask = (ctx) => ctx.task?.sessionId && ctx.task.sessionId !== ctx.config?.sessionId;
 
 export function truncateOutput(text, max, failed = false) {
   if (text.length <= max) return text;
@@ -68,7 +69,7 @@ Usage notes:
 - You can specify an optional timeout in milliseconds (up to ${config.bashMaxTimeout}ms / ${config.bashMaxTimeout / 60000} minutes). Default is ${config.bashDefaultTimeout}ms.
 - Write a clear, concise description of what the command does in 5-10 words.
 - If the output exceeds ${config.bashMaxOutput} characters, the middle is cut from what is returned to you, and the full output is saved to a file whose path is included so you can read it with Read or Grep.
-- You can use the \`run_in_background\` parameter to run the command in the background (dev servers, watchers, long builds). Use BashOutput to read its output later and KillShell to stop it. Never use \`&\` at the end of the command for this. A background command keeps running when the program restarts (an update, Restart): the new process takes it over, with the same id.
+- Use \`run_in_background\` for dev servers, watchers and long builds; never put \`&\` at the end. Do not poll: completion is reported with the current task's next tool results, or to the user if the turn ends. It does not start another turn. For a result you need before answering, use BashOutput with wait: true. Use KillShell to stop it. Background commands survive restarts with the same id.
 - Commands run non-interactively: stdin is closed unless you pass the \`stdin\` parameter, whose text is fed to the command (answers to prompts, data for a script, a heredoc-free way to pipe input). Do not run commands that wait for keyboard interaction (use flags like --yes, and avoid interactive editors, \`git rebase -i\`, \`git add -i\`).
 - When issuing multiple commands: if they are independent, make multiple Bash tool calls in parallel in a single message; if they depend on each other, chain them with '&&'.
 - Try to maintain your current working directory by using absolute paths and avoiding \`cd\`.${os.platform() === 'win32' && !isCmd ? '\n- This is Git Bash on Windows: use Unix syntax (forward slashes, /dev/null, $VAR). Windows paths like C:/Users/... also work.' : ''}
@@ -81,7 +82,7 @@ When you commit (the system prompt says when): run git status, git diff and git 
         command: { type: 'string', description: 'The command to execute' },
         timeout: { type: 'number', description: `Optional timeout in milliseconds (max ${config.bashMaxTimeout})` },
         description: { type: 'string', description: 'Clear, concise description of what this command does in 5-10 words, in active voice.' },
-        run_in_background: { type: 'boolean', description: 'Set to true to run this command in the background. Use BashOutput to read the output later.' },
+        run_in_background: { type: 'boolean', description: 'Run in the background. No polling needed; use BashOutput to wait or read logs.' },
         stdin: { type: 'string', description: 'Optional text to feed to the command on standard input' },
       },
       required: ['command'],
@@ -96,13 +97,16 @@ When you commit (the system prompt says when): run git status, git diff and git 
       await refreshPath();
 
       if (input.run_in_background) {
+        ctx.signal?.throwIfAborted();
+        if (staleTask(ctx)) return { isError: true, content: 'The conversation changed before the shell could start.' };
         let id;
         try {
-          id = startShell({ shell, command, cwd, env: childEnv(), stdin: stdinText, owner: config.owner || null, sessionId: config.sessionId || null, description: input.description });
+          id = startShell({ shell, command, cwd, env: childEnv(), stdin: stdinText, owner: config.owner || null,
+            sessionId: config.sessionId || null, taskId: ctx.task?.id, description: input.description });
         } catch (e) {
           return { isError: true, content: `Failed to start shell: ${e.message}` };
         }
-        return { content: `Command running in background with ID: ${id}`, display: { summary: `Running in background (${id})` } };
+        return { content: `Command running in background with ID: ${id}\nDo not poll. Continue other work, or use BashOutput with wait: true if you need the result before answering.`, display: { summary: `Running in background (${id})` } };
       }
 
       const timeout = Math.min(Math.max(1000, input.timeout || config.bashDefaultTimeout), config.bashMaxTimeout);
@@ -165,41 +169,45 @@ When you commit (the system prompt says when): run git status, git diff and git 
 export const BashOutputTool = {
   name: 'BashOutput',
   readOnly: true,
-  description: `Retrieves output from a running or completed background bash shell.
-- Takes a bash_id parameter identifying the shell
-- Always returns only new output since the last check, along with the shell status
-- Supports optional regex filtering to show only lines matching a pattern`,
+  description: `Read the status and only new output of a background shell. Completion notices do not consume the output.
+- Do not poll. If blocked on a build or test, use wait: true to wait locally for completion or timeout in one call. Cancelling the wait does not stop the shell.
+- Without wait, return immediately (e.g. to check server startup). A filter returns only matching lines and advances past all new output.`,
   input_schema: {
     type: 'object',
     properties: {
       bash_id: { type: 'string', description: 'The ID of the background shell to retrieve output from' },
       filter: { type: 'string', description: 'Optional regular expression to filter the output lines' },
+      wait: { anyOf: [{ type: 'boolean' }, { type: 'number' }], description: 'Wait for exit (default false). Use true or a maximum number of milliseconds.' },
+      timeout: { type: 'number', description: `Maximum wait in milliseconds for wait: true (default 120000, max ${MAX_SHELL_WAIT_MS})` },
     },
     required: ['bash_id'],
   },
   summarize(input) { return input.bash_id; },
   async call(input, ctx = {}) {
-    const read = readShell(input.bash_id, ctx.config?.owner);
-    if (!read) return { isError: true, content: `No background shell with id ${input.bash_id}. Known: ${listBackgroundShells(ctx.config?.owner).map((s) => s.id).join(', ') || 'none'}` };
-    const bg = read; // {status, exitCode}
-    let fresh = read.text;
-    if (read.skipped) fresh = `[${Math.round(read.skipped / 1e6)} MB of earlier output skipped]\n${fresh}`;
-    if (input.filter) {
-      try {
-        const re = new RegExp(input.filter);
-        fresh = fresh.split('\n').filter((l) => re.test(l)).join('\n');
-      } catch (e) { return { isError: true, content: `Invalid filter regex: ${e.message}` }; }
-    }
-    fresh = fresh.replace(/\r\n/g, '\n');
+    let re;
+    try { if (input.filter) re = new RegExp(input.filter); }
+    catch (e) { return { isError: true, content: `Invalid filter regex: ${e.message}` }; }
+    const owner = ctx.config?.owner;
+    const ms = input.wait === true ? input.timeout ?? 120_000 : input.wait ?? false;
+    if (ms !== false && (!Number.isFinite(ms) || ms < 0)) return { isError: true, content: 'Use wait: true, false, or a non-negative number of milliseconds.' };
+    if (ms && !staleTask(ctx)) await waitShell(input.bash_id, owner, ms, ctx.signal);
+    ctx.signal?.throwIfAborted();
+    if (staleTask(ctx)) return { isError: true, content: 'The conversation changed.' };
+    const bg = readShell(input.bash_id, owner);
+    if (!bg) return { isError: true, content: `No background shell with id ${input.bash_id}. Known: ${listBackgroundShells(owner).map((s) => s.id).join(', ') || 'none'}` };
+    let fresh = bg.text.replace(/\r\n/g, '\n');
+    if (re) fresh = fresh.split('\n').filter((l) => re.test(l)).join('\n');
     if (fresh.length > 30_000) {
       // The read position has moved past all of it: the middle that is cut here would be gone for good.
       const saved = ctx.projectRoot ? saveFullOutput(ctx.projectRoot, fresh) : null;
       const size = fresh.length;
       fresh = truncateOutput(fresh, 30_000);
-      if (saved) fresh += `\n\n(The new output was ${size} characters and has been truncated. All of it is saved at ${saved}; use Read with offset/limit or Grep on that file to see the rest.)`;
+      fresh += `\n\n(The new output was ${size} characters and has been truncated. ${saved ? `Saved at ${saved}` : `Shell log: ${bg.log}`}; use Read with offset/limit or Grep on that file to see the rest.)`;
     }
+    if (bg.skipped) fresh = `[${bg.skipped} earlier bytes skipped. Shell log: ${bg.log}]\n${fresh}`;
+    const timeout = ms && bg.status === 'running' ? '\nWait timed out; shell still running. Do not poll.' : '';
     const status = `<status>${bg.status}</status>${bg.exitCode !== null ? `\n<exit_code>${bg.exitCode}</exit_code>` : ''}`;
-    return { content: `${status}\n<output>\n${fresh || '(no new output)'}\n</output>`, display: { summary: `${bg.status}${fresh ? `, ${fresh.split('\n').length} new lines` : ', no new output'}` } };
+    return { content: `${status}${timeout}\n<output>\n${fresh || '(no new output)'}\n</output>`, display: { summary: `${bg.status}${fresh ? `, ${fresh.split('\n').length} new lines` : ', no new output'}` } };
   },
 };
 
@@ -213,6 +221,7 @@ export const KillShellTool = {
   },
   summarize(input) { return input.shell_id; },
   async call(input, ctx = {}) {
+    if (staleTask(ctx)) return { isError: true, content: 'The conversation changed.' };
     const r = await killShell(input.shell_id, ctx.config?.owner);
     if (!r.found) return { isError: true, content: `No background shell with id ${input.shell_id}` };
     if (!r.killed) return { content: `Shell ${input.shell_id} is not running (status: ${r.status})` };

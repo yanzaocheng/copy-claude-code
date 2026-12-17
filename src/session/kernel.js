@@ -27,7 +27,7 @@ import { buildCommands, shortcutsHelp } from '../ui/commands.js';
 import { createRuntime } from '../core/runtime.js';
 import { SessionStore, firstUserText, sessionChoices } from '../core/session.js';
 import { SessionControl } from '../core/session-control.js';
-import { sweepShells } from '../core/shells.js';
+import { onShellDone, sweepShells, takeShellEvents } from '../core/shells.js';
 import { instructionFile } from '../core/context.js';
 import { estimateTokens, messageTokens } from '../core/context-meter.js';
 import { TOPIC_TITLE_SYSTEM, topicTitlePrompt } from '../core/prompts.js';
@@ -69,6 +69,11 @@ export function parseTopicTitle(answer, { required = false } = {}) {
 }
 
 const imageBlock = (img) => ({ type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data } });
+
+function shellSummary({ id, status, exitCode, duration, unread }) {
+  const exit = exitCode === null ? '' : ` (exit ${exitCode})`;
+  return `Background shell ${id} ${status}${exit} after ${formatDuration(duration)}. ${unread ? `${unread} bytes unread (BashOutput).` : 'No new output.'}`;
+}
 
 const VERBS = ['Thinking', 'Pondering', 'Crafting', 'Brewing', 'Computing', 'Conjuring', 'Cooking', 'Musing', 'Noodling', 'Percolating', 'Ruminating', 'Synthesizing', 'Working', 'Tinkering', 'Mulling', 'Deliberating', 'Churning', 'Forging', 'Hatching', 'Simmering'];
 
@@ -137,6 +142,11 @@ export class SessionKernel {
   }
 
   attachStore(store) {
+    // /clear and /resume reuse the runtime owner. Leave the old conversation's shells with that conversation.
+    if (this.owner && this.store && this.store.id !== store.id) {
+      clearTimeout(this.adoptTimer);
+      releaseBackgroundShells(this.owner, this.store.id);
+    }
     store.onError = this.storeError;
     store.choicesOf = () => sessionChoices(this.runtime?.config);
     this.store = store;
@@ -184,6 +194,7 @@ export class SessionKernel {
     this.runtime = runtime;
     // The conversation's id, sent to the gateway with each request (see streamMessage); it follows /clear and /resume.
     Object.defineProperty(this.runtime.config, 'sessionId', { get: () => this.store.id, configurable: true });
+    this.stopShellEvents = onShellDone(this.owner, () => this.showShellEvents());
     // Every request's cost (the conversation's, its sub-agents', side queries'), kept with the session.
     this.runtime.config.onCost = (usd) => {
       this.cost += usd;
@@ -357,13 +368,14 @@ export class SessionKernel {
   // `restart`: the session goes on in a next process (a restart, the web console taking up new code, a /cd, the move
   // into the console): its background shells keep running for it to take up (shells.js); else they end with it.
   closeRuntime(runtime, { restart = false } = {}) {
+    this.stopShellEvents?.();
     // In the console process, no owner means there is nothing to clean up, not every session. And there nothing
     // blocks: the process goes on with the other sessions (a supervised session kills before it exits).
     // (but when the console itself restarts, its process exits right after: killed before that, or left running)
     const shared = Boolean(this.holder.shared);
-    const owner = shared ? runtime?.config?.owner : undefined;
+    const owner = runtime?.config?.owner;
     const sync = !shared || Boolean(this.holder.restarting);
-    if (!shared || owner) {
+    if (owner) {
       if (restart && this.store?.id) releaseBackgroundShells(owner, this.store.id);
       else shutdownBackgroundShells(owner, { sync });
       shutdownInterpreters(owner, { sync });
@@ -681,6 +693,7 @@ export class SessionKernel {
     if (this.isTurnRunning() || this.exiting) return;
     // A restart that was asked for goes first; what waited is carried over and sent by the new process.
     if (this.restartRequest) { this.restartNow(); return; }
+    this.showShellEvents(); // no next tool step (including cancellation): tell the user, never start a report
     if (this.queue.length) {
       const next = this.queue.splice(0);
       this.startTurn(next.map((q) => q.text).join('\n\n'), {
@@ -698,6 +711,31 @@ export class SessionKernel {
   runReport() {
     const { content, task } = this.agent.nextReport();
     this.runAgent(content, { task });
+  }
+
+  // Unlike background agents, a server exit is never permission to resume a goal. Keep events for the current
+  // task until its next tool step; all others (including those left at the end of a turn) are view-only.
+  showShellEvents() {
+    if (this.exiting || this.restartRequest || this.turnStarting || !this.owner) return;
+    const task = this.agent?.task;
+    const pending = takeShellEvents(this.owner, this.store.id, (id) => !id || id !== task?.id);
+    for (const event of pending) {
+      const line = `${shellSummary(event)} No new model turn was started.`;
+      this.notice(line, event.exitCode === 0 ? 'info' : 'warn');
+      // A hosted session may have no viewer at the time. Keep recent notices for the page's next snapshot.
+      this.seedOutput = [...this.seedOutput, line].slice(-20);
+    }
+    if (pending.length) this.changed();
+  }
+
+  takeShellResults() {
+    const task = this.agent?.task;
+    // takeQueued is also called after a final answer (waiting_model), where even one block would buy
+    // another request. Only piggyback on an existing tool-result step, scoped to the original task id.
+    if (!this.owner || !task?.id || !['waiting_tools', 'waiting_agent', 'waiting_user'].includes(task.phase)
+      || this.exiting || this.controller?.signal.aborted || task.signal?.aborted) return [];
+    return takeShellEvents(this.owner, this.store.id, (id) => id === task.id)
+      .map((event) => ({ type: 'text', text: `<system-reminder>${shellSummary(event)}</system-reminder>` }));
   }
 
   // A background agent ended. If nothing is running, start a turn so the model sees its
@@ -788,10 +826,10 @@ export class SessionKernel {
     if (reset) this.agent.resetConversation();
     // (a restart brings back the choices the process before had in memory, newer than the file's: see handover)
     if (choices) this.restoreChoices(loaded.choices);
-    this.adoptShells(id);
     this.previousSession = null; // the conversation before a /clear: resuming another one ends the offer
     this.seedOutput = [];
     this.attachStore(new SessionStore(this.cwd, id));
+    this.adoptShells(id);
     this.store.choicesJson = loaded.choices ? JSON.stringify(loaded.choices) : null;
     this.runtime.trace?.setSessionId(id);
     this.topic = loaded.topic;
@@ -1023,13 +1061,14 @@ export class SessionKernel {
   }
 
   takeQueued() {
-    if (!this.queue.length) return [];
+    const events = this.takeShellResults();
+    if (!this.queue.length) return events;
     const items = this.queue.splice(0);
     for (const q of items) this.echoUser(q.display ?? q.text);
     this.turnPeers.push(...items.map((q) => q.peer).filter(Boolean));
     this.refreshTopic(items.map((q) => q.display ?? q.text).join('\n\n'));
     // Content blocks for the agent: each queued message's text followed by its images.
-    return items.flatMap((q) => [{ type: 'text', text: q.text }, ...q.images.map(imageBlock)]);
+    return [...items.flatMap((q) => [{ type: 'text', text: q.text }, ...q.images.map(imageBlock)]), ...events];
   }
 
   toolStep(index, id, result) { return this.store.toolStep(index, id, result, true); }
