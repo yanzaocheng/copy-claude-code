@@ -8,8 +8,8 @@
 //   3. the self-check (and with --node22 under Node 22, the lowest supported); what the package holds (no secrets,
 //      the files it needs); any failure puts the version back and stops
 //   4. "Release x.y.z" committed and pushed, npm publish
-//   5. 7bit.fun's copies of install.sh / install.ps1 (../codex-gateway/src/claude-pro-install.*): copied, committed,
-//      deployed and pushed when they differ (--no-gateway: not)
+//   5. sync the installers and logo for https://7bit.fun/sev to ../codex-gateway when they differ:
+//      commit, deploy and push only on a clean main matching origin/main (--no-gateway: skip)
 //   6. waits until npm serves the version (--no-wait: not)
 //
 // --dry-run: 1–3 only, and the version put back: nothing committed, published or deployed.
@@ -119,21 +119,28 @@ step('发布到 npm');
 const pub = run('npm', ['publish', '--access', 'public'], { allowFail: true });
 if (!pub.ok) fail(`npm publish 失败。版本已提交并推送（Release ${version}），修好后在仓库里运行 npm publish --access public`);
 
-// ---------------------------------------------------------------- 5. 7bit.fun's copies of the installers
-const copies = [['install.sh', 'claude-pro-install.sh'], ['install.ps1', 'claude-pro-install.ps1']];
+// ---------------------------------------------------------------- 5. 7bit.fun's copies of the installers and logo
+const copies = [
+  ['install.sh', 'src/sev-install.sh'],
+  ['install.ps1', 'src/sev-install.ps1'],
+  ['src/web/sev.svg', 'src/sev.svg'],
+];
 if (!flag('--no-gateway') && fs.existsSync(path.join(GATEWAY, 'deploy', 'deploy.sh'))) {
   const stale = copies.filter(([from, to]) => {
-    const target = path.join(GATEWAY, 'src', to);
+    const target = path.join(GATEWAY, to);
     return !fs.existsSync(target) || !fs.readFileSync(path.join(ROOT, from)).equals(fs.readFileSync(target));
   });
-  if (!stale.length) console.log('\n7bit.fun 上的安装脚本已是最新，不用部署');
+  if (!stale.length) console.log('\n网关仓库的 Sev 安装脚本和图标已是最新，不用部署');
   else {
-    step(`同步安装脚本到 7bit.fun（${stale.map(([f]) => f).join('、')}）`);
-    const gwDirty = git(['status', '--porcelain', '--untracked-files=no'], { cwd: GATEWAY, capture: true }).out;
-    if (gwDirty) console.log(`网关仓库有未提交的改动，跳过同步，请手动处理：\n${gwDirty}`);
+    step(`同步 Sev 安装脚本和图标到 7bit.fun（${stale.map(([f]) => f).join('、')}）`);
+    // deploy.sh archives all of HEAD and push sends the whole branch, not just the paths below.
+    const gwStatus = git(['status', '--porcelain=v1', '--branch', '--ahead-behind', '--untracked-files=normal'], { cwd: GATEWAY, capture: true }).out;
+    if (gwStatus !== '## main...origin/main') console.log(`网关需要干净且与 origin/main 一致的 main 分支，跳过同步、部署和推送，请手动处理：\n${gwStatus}`);
     else {
-      for (const [from, to] of stale) fs.copyFileSync(path.join(ROOT, from), path.join(GATEWAY, 'src', to));
-      git(['commit', '--quiet', '-m', `Sync installers for Sev ${version}`, '--', ...stale.map(([, to]) => `src/${to}`)], { cwd: GATEWAY });
+      const targets = stale.map(([, to]) => to);
+      for (const [from, to] of stale) fs.copyFileSync(path.join(ROOT, from), path.join(GATEWAY, to));
+      git(['add', '--', ...targets], { cwd: GATEWAY });
+      git(['commit', '--quiet', '-m', `Sync website assets for Sev ${version}`, '--', ...targets], { cwd: GATEWAY });
       const { findShell } = await import(new URL('../src/utils/shell.js', import.meta.url));
       run(isWin ? findShell(null).path : 'bash', ['deploy/deploy.sh'], { cwd: GATEWAY });
       git(['push', 'origin', 'main'], { cwd: GATEWAY });

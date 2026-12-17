@@ -21,16 +21,16 @@ Sev 是一个**自己实现**的终端 AI 编程助手，**支持多家模型厂
 
 ## 安装与运行
 
-一键安装（不需要先装 Node.js）：
+用 [Sev 官网](https://7bit.fun/sev) 提供的脚本一键安装（不需要先装 Node.js）：
 
 ```powershell
 # Windows（PowerShell）
-irm https://7bit.fun/claude-pro/install.ps1 | iex
+irm https://7bit.fun/sev/install.ps1 | iex
 ```
 
 ```bash
 # macOS / Linux
-curl -fsSL https://7bit.fun/claude-pro/install.sh | sh
+curl -fsSL https://7bit.fun/sev/install.sh | sh
 ```
 
 脚本（[install.ps1](install.ps1)、[install.sh](install.sh)）先看机器上有没有 Node.js 22 以上、npm 全局目录能不能写：有就直接用它 `npm i -g`；没有就下载一份便携的 Node.js 24 到 `~/.sev/runtime`（按官方 SHA256 校验），只把 `sev` 这一个命令加进 PATH，不覆盖你自己的 node。连不上 nodejs.org 时（国内）自动改用 npmmirror。Windows 上没装 Git for Windows 时会用 winget 装上（Bash 工具要用 Git Bash）。Windows 上还会在桌面和开始菜单建一个「Sev 控制台」，Linux 桌面上建在应用菜单里：双击运行 `sev web --app`，控制台没启动就先启动，在一个独立窗口里打开。再运行一次就是更新或修复；可以用环境变量 `SEV_MIRROR=npmmirror|official`、`SEV_USE_RUNTIME=1`、`SEV_NO_MODIFY_PATH=1`、`SEV_NO_SHORTCUT=1` 调整，说明在脚本开头。

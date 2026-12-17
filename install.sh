@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sev installer for Linux and macOS:
 #
-#   curl -fsSL https://7bit.fun/claude-pro/install.sh | sh
+#   curl -fsSL https://7bit.fun/sev/install.sh | sh
 #
 # With Node.js 22 or later already installed (and npm's global directory writable), it installs Sev with that
 # npm. Otherwise it puts a portable Node.js 24 in ~/.sev/runtime (checked against the official SHA256 list) for
@@ -49,7 +49,7 @@ fi
 case "$(uname -s)" in
   Linux) OS=linux ;;
   Darwin) OS=darwin ;;
-  *) die "不支持这个系统（$(uname -s)）。Windows 请在 PowerShell 里运行：irm https://7bit.fun/claude-pro/install.ps1 | iex" ;;
+  *) die "不支持这个系统（$(uname -s)）。Windows 请在 PowerShell 里运行：irm https://7bit.fun/sev/install.ps1 | iex" ;;
 esac
 case "$(uname -m)" in
   x86_64|amd64) ARCH=x64 ;;

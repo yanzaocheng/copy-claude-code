@@ -1,6 +1,6 @@
 # Sev installer for Windows (Windows PowerShell 5.1 or PowerShell 7):
 #
-#   irm https://7bit.fun/claude-pro/install.ps1 | iex
+#   irm https://7bit.fun/sev/install.ps1 | iex
 #
 # With Node.js 22 or later already installed (and npm's global directory writable), it installs Sev with that
 # npm. Otherwise it puts a portable Node.js 24 in %USERPROFILE%\.sev\runtime (checked against the official
