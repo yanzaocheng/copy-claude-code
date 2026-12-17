@@ -109,7 +109,7 @@ export function liveView(peerId) {
     const known = ws.sessions.find((s) => s.id === status.sessionId);
     popMenu(e.currentTarget, [{ key: "a", title: "", items: [
       { label: "导出 Markdown", value: "export" },
-      { label: "迁移到其他目录", description: "对话带过去，用那个目录的设置、CLAUDE.md 和记忆", value: "move" },
+      { label: "迁移到其他目录", description: "对话带过去，用那个目录的设置、SEV.md 和记忆", value: "move" },
       { label: "归档", description: "从工作区收起，内容保留", value: "archive" },
       { label: "删除", description: "先进回收站，7 天内可以恢复", value: "delete" },
     ] }], async (key, value) => {

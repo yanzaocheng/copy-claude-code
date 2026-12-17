@@ -363,4 +363,4 @@ export async function brokerStatus(dir = CONFIG_DIR) {
   });
 }
 
-if (process.argv.includes('--serve') && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve();
+if (process.argv.includes('--serve') && process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) serve();

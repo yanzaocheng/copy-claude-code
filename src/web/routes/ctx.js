@@ -155,13 +155,13 @@ export async function editable(file) {
   const f = path.resolve(file);
   const ext = path.extname(f).toLowerCase();
   const extDirs = (root) => ['skills', 'agents', 'prompts'].some((d) => inside(f, path.join(root, d))) && ext === '.md';
-  if (same(f, path.join(CONFIG_DIR, 'CLAUDE.md')) || same(f, path.join(CONFIG_DIR, 'settings.json')) || same(f, path.join(CONFIG_DIR, 'system-prompt.md'))) return true;
+  if (['SEV.md', 'CLAUDE.md', 'settings.json', 'system-prompt.md'].some((n) => same(f, path.join(CONFIG_DIR, n)))) return true;
   if (extDirs(CONFIG_DIR)) return true;
   if (inside(f, projectsRoot()) && ext === '.md' && path.basename(path.dirname(f)) === 'memory' && same(path.dirname(path.dirname(path.dirname(f))), projectsRoot())) return true;
   for (const p of await knownProjects()) {
     const cwd = p.cwd;
     if (!inside(f, cwd)) continue;
-    const names = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', path.join('.claude', 'CLAUDE.md')];
+    const names = ['SEV.md', 'SEV.local.md', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', path.join('.claude', 'CLAUDE.md')];
     if (names.some((n) => same(f, path.join(cwd, n)))) return true;
     const root = configRoot(cwd);
     if (['settings.json', 'settings.local.json', 'system-prompt.md', 'system-prompt.local.md'].some((n) => same(f, path.join(root, n)))) return true;

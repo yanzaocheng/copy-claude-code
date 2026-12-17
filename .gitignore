@@ -1,5 +1,6 @@
 node_modules/
 .env
+SEV.local.md
 .sev/settings.local.json
 .claude-pro/settings.local.json
 *.tgz

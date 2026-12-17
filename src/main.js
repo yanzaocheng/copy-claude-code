@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { VERSION, APP_NAME, loadConfig, settingsFiles, configKey, configEntries, writeConfigSetting, unsetConfigSetting, applyRememberedChoices } from './config.js';
+import { VERSION, APP_NAME, checkoutCwd, loadConfig, settingsFiles, configKey, configEntries, writeConfigSetting, unsetConfigSetting, applyRememberedChoices } from './config.js';
 import { loadGatewayModels } from './providers/gateway.js';
 import { resolvePath } from './utils/paths.js';
 import { SessionStore, openElsewhere } from './core/session.js';
@@ -165,7 +165,7 @@ function readStdin({ optional }) {
 const REMOVED_COMMANDS = new Set(['host', 'attach', 'connect']);
 
 export async function main(argv) {
-  let cwd = process.cwd();
+  let cwd = checkoutCwd(process.cwd());
   if (argv[0] === 'config') return configCommand(argv.slice(1), cwd);
   if (argv[0] === 'web') return (await import('./web/server.js')).webCommand(argv.slice(1));
   if (REMOVED_COMMANDS.has(argv[0])) {
@@ -207,7 +207,7 @@ export async function main(argv) {
     // first one started)
     if (typeof restart.cwd === 'string' && restart.cwd !== cwd) {
       try {
-        if (fs.statSync(restart.cwd).isDirectory()) { process.chdir(restart.cwd); cwd = process.cwd(); }
+        if (fs.statSync(restart.cwd).isDirectory()) { process.chdir(restart.cwd); cwd = checkoutCwd(process.cwd()); }
       } catch { /* gone meanwhile: where the first one started */ }
     }
   }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from '../../utils/proc.js';
 import { readJson } from '../../utils/jsonfile.js';
 import { CONFIG_DIR, SOURCE_CHECKOUT, loadConfig, settingsFiles, updateSettingsFile } from '../../config.js';
+import { instructionFile } from '../../core/context.js';
 import { loadAgents, loadSkills } from '../../core/agents.js';
 import { deviceIdentity, readPaired, pairedIds, removePaired, setPairedMode, MODES } from '../../remote/devices.js';
 import { RelayClient } from '../../remote/relay.js';
@@ -132,12 +133,11 @@ async function memoryView() {
     const memDir = path.join(projectsRoot(), p.dir, 'memory');
     let files = [];
     try { files = fs.readdirSync(memDir).filter((f) => f.endsWith('.md')).map((f) => ({ name: f, path: path.join(memDir, f), size: fs.statSync(path.join(memDir, f)).size })); } catch { /* none */ }
-    // (the home directory's own CLAUDE.md is not read: there the user's ~/.sev/CLAUDE.md stands for it)
-    const instructions = same(p.cwd, home) ? [] : ['CLAUDE.md', path.join('.claude', 'CLAUDE.md'), 'AGENTS.md', 'CLAUDE.local.md'].map((n) => path.join(p.cwd, n))
+    const instructions = same(p.cwd, home) ? [] : [instructionFile(p.cwd), path.join(p.cwd, '.claude', 'CLAUDE.md'), path.join(p.cwd, 'AGENTS.md'), instructionFile(p.cwd, true)]
       .map((f) => ({ path: f, name: path.relative(p.cwd, f), exists: fs.existsSync(f) }));
     return { ...p, exists: fs.existsSync(p.cwd), memoryDir: memDir, memory: files.sort((a, b) => (a.name === 'MEMORY.md' ? -1 : b.name === 'MEMORY.md' ? 1 : a.name.localeCompare(b.name))), instructions };
   });
-  const user = path.join(CONFIG_DIR, 'CLAUDE.md');
+  const user = instructionFile(CONFIG_DIR);
   return { user: { path: user, exists: fs.existsSync(user) }, projects };
 }
 

@@ -48,6 +48,15 @@ function gitFacts(statusOut, mainOut, log, user, branch) {
   return { branch: branch || '(detached)', main, status, log: log || '', user };
 }
 
+// New instructions use Sev's name. Keep reading and editing existing Claude files
+// in place, so saving a memory never hides an older set of instructions.
+export function instructionFile(dir, local = false) {
+  const suffix = local ? '.local.md' : '.md';
+  const current = path.join(dir, `SEV${suffix}`);
+  const legacy = path.join(dir, `CLAUDE${suffix}`);
+  return !fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current;
+}
+
 // Memory files, lowest priority first: user memory, then project files from the
 // filesystem root down to cwd, then local (untracked) files.
 export function memoryFiles(cwd) {
@@ -58,7 +67,7 @@ export function memoryFiles(cwd) {
       if (text) files.push({ file, scope, text });
     } catch { /* missing */ }
   };
-  add(path.join(CONFIG_DIR, 'CLAUDE.md'), 'user');
+  add(instructionFile(CONFIG_DIR), 'user');
   const dirs = [];
   let dir = path.resolve(cwd);
   for (;;) {
@@ -70,12 +79,12 @@ export function memoryFiles(cwd) {
   for (const d of dirs) {
     if (d === os.homedir()) continue; // home is covered by the user memory
     const before = files.length;
-    add(path.join(d, 'CLAUDE.md'), 'project');
+    add(instructionFile(d), 'project');
     add(path.join(d, '.claude', 'CLAUDE.md'), 'project');
-    // As in Claude Code, AGENTS.md stands in for a missing CLAUDE.md: where both exist they are usually copies of
+    // AGENTS.md stands in for missing product-specific instructions: where both exist they are usually copies of
     // each other (one for Claude, one for Codex), and loading both would send the instructions twice.
     if (files.length === before) add(path.join(d, 'AGENTS.md'), 'project');
-    add(path.join(d, 'CLAUDE.local.md'), 'local');
+    add(instructionFile(d, true), 'local');
   }
   return files;
 }

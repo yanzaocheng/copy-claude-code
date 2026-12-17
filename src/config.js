@@ -25,6 +25,16 @@ export const INSTALL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.u
 // edits its own code only in a checkout, since the next update replaces an installed copy.
 export const SOURCE_CHECKOUT = fs.existsSync(path.join(INSTALL_DIR, '.git'));
 export { CONFIG_DIR, configRoot };
+
+// A running source checkout may have been moved with a junction left at its old
+// address. Don't split its sessions across two project names after a restart.
+// Other projects keep their original path, even when opened through a link.
+export function checkoutCwd(cwd) {
+  if (SOURCE_CHECKOUT && cwd !== INSTALL_DIR) {
+    try { if (fs.realpathSync.native(cwd) === INSTALL_DIR) return INSTALL_DIR; } catch { /* missing */ }
+  }
+  return cwd;
+}
 // The config directory holds keys, conversations, the tokens with which sessions take tasks: on a computer with other
 // users (Linux, macOS; a home directory others may enter), only its owner may enter it. (Windows keeps a user's
 // profile to that user.)

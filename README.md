@@ -236,7 +236,7 @@ sev config set SEV_MACHINE_NAME 公司
 - **手动更新**：通过 npm 全局安装的版本会在网页打开时检查新版；发现更新时，点左上角版本号旁的 ↑，确认后才安装。已有任务运行时请等它们空闲；新版安装完成后控制台会在空闲时接续会话。终端仍可运行 `/update`，源码版用 Git 更新。
 - **模型与供应商**：「添加供应商」连接 7bit.fun、各家供应商或自定义的 OpenAI/Anthropic 兼容接口（粘贴 Key → 列出模型 → 测试 → 保存，和 /connect 一样）。每个连接有自己的「名称」，默认是供应商的名字，可以改，显示在 tab 和模型菜单里。同一家可以连好几个账号：第二个 DeepSeek 的模型写成 `deepseek-2/模型`，7bit.fun 的第二个账号是 `7bit-2/模型`。每家一个 tab，tab 里能改名称、换 Key、断开，勾选会话菜单里要用的模型；上面设置默认模型和思考强度。Key 只显示开头和结尾。第一次打开控制台、还没有任何供应商时，会先提示去添加。
 - **设置**：所有普通和高级设置，中文说明、当前生效的值和它来自哪一层，可以写到用户、项目或项目本地的设置文件，或恢复默认。
-- **记忆与指令**：全局和各项目的 CLAUDE.md、自动记忆，查看、编辑、删除（删除的文件移到 `~/.sev/trash/files`）。
+- **记忆与指令**：全局和各项目的 SEV.md（兼容 CLAUDE.md）、自动记忆，查看、编辑、删除（删除的文件移到 `~/.sev/trash/files`）。
 - **扩展**：最上面是「内置工具」清单（每次请求发给模型的工具，写在程序里，不是 MCP；鼠标悬停看发给模型的原文）。下面是技能、子 agent、MCP 和 hooks，可以查看和编辑。MCP 一栏先列内置的能力（浏览器、联网搜索、抓取网页、文件系统、代码执行、进程管理、多会话协作：别的工具要装 MCP 才有，这里不用安装），再列你接入的外部 MCP 服务器（环境变量和请求头的值不显示）。「让 AI 新建」会打开新会话并预填要求（文件位置和格式），写上用途就交给模型去做；选了项目时放在那个项目里。
 - **用量**：近 7/30/90 天按天、模型、项目统计的请求数、tokens 和按价格估算的花费（来自运行 Trace），以及花费最多的会话。
 
@@ -321,7 +321,7 @@ sev config set SEV_MACHINE_NAME 公司
 
 **斜杠命令**：`/help` `/cd` `/rename` `/peers` `/pair` `/devices` `/web`（`/web remote …`）`/clear` `/compact` `/config` `/model` `/effort` `/status` `/cost` `/trace` `/context` `/init` `/review` `/memory` `/tasks` `/rewind` `/skills` `/resume` `/todos` `/agents` `/mcp` `/bashes` `/verbose` `/export` `/doctor` `/exit`。技能也可以直接用 `/技能名 参数` 运行。
 
-**记忆**：自动读取 `~/.sev/CLAUDE.md`、项目各级目录的 `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md`；某一级目录没有 `CLAUDE.md` 时读它的 `AGENTS.md` 代替（两者都有时通常是同一份说明，不重复发送）。
+**记忆**：自动读取用户目录 `~/.sev/SEV.md`，以及项目各级目录的 `SEV.md`、`.claude/CLAUDE.md` 和 `SEV.local.md`。没有 `SEV.md` 或 `SEV.local.md` 时分别沿用原来的 `CLAUDE.md` 和 `CLAUDE.local.md`；某一级没有项目指令时才读 `AGENTS.md`，避免重复。
 
 **自动记忆（跨会话）**：每个项目有一个由 agent 自己维护的记忆目录 `~/.sev/projects/<项目>/memory/`。它会把你的偏好、纠正过的做法、项目约束等写成一条条小文件，并在 `MEMORY.md` 里建索引；每次新会话开始时索引自动载入。直接说"记住……"或"忘掉……"即可；`/memory` 查看；`SEV_DISABLE_AUTO_MEMORY=1` 关闭。
 

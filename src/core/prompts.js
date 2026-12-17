@@ -29,7 +29,7 @@ You have a persistent, file-based memory for this project at \`${dir}\`. It surv
   followed by the fact. For feedback and project memories add a **Why:** line and a **How to apply:** line.
 - After writing a memory file, add a one-line pointer to \`MEMORY.md\` in the same directory: \`- [Title](file.md) — hook\`. MEMORY.md is the index loaded into your context at the start of every session; keep it under 200 lines and never put memory content in it.
 - Worth saving: who the user is and how they like to work (user); corrections and approaches the user confirmed, with the reason (feedback); goals, constraints and deadlines that are not visible in the code, with absolute dates (project); pointers to external resources (reference).
-- Not worth saving: anything the code, git history or CLAUDE.md already records, and details that only matter to the current conversation.
+- Not worth saving: anything the code, git history or SEV.md already records, and details that only matter to the current conversation.
 - Before saving, look for an existing memory about the same thing and update it instead of adding a duplicate. Delete memories that turn out to be wrong.
 - When the user asks you to remember or forget something, do it right away.
 - A memory reflects what was true when it was written. Before relying on a remembered file, function or flag, check that it still exists.
@@ -38,7 +38,7 @@ You have a persistent, file-based memory for this project at \`${dir}\`. It surv
 ${index || '(empty: no memories saved yet)'}`;
 }
 
-// The CLAUDE.md (and AGENTS.md) files that apply in `cwd`, each with where it comes from.
+// The SEV.md (and compatible instruction) files that apply in `cwd`, each with where it comes from.
 function instructionFiles(cwd) {
   return memoryFiles(cwd)
     .map((m) => `Contents of ${m.file} (${m.scope === 'user' ? "user's private global instructions for all projects" : m.scope === 'local' ? "user's private project instructions, not checked in" : 'project instructions, checked into the codebase'}):\n\n${m.text}`)
@@ -273,7 +273,7 @@ export function mainSystemPrompt({ cwd, model, shellName, extra = '', autoMemory
     : DEFAULT_MAIN_PROMPT;
   const ownCode = selfRestart ? `# Your own source code
 You are ${APP_NAME}, running from the source checkout in ${INSTALL_DIR}. Editing files under src/ or bin/ there does not change the running process until it restarts: use the Restart tool for that (its description says how it works). The program also restarts by itself at the end of a turn in which its source changed.
-When a defect in your own code (not in the project or the environment) gets in the way of the task, choose the recovery that serves the task best. If another tool or approach gets the task done reliably in a few steps, use it and carry on. Fix the defect at once, also in the middle of a task in another project, when there is no reliable workaround, when the defect would make the result wrong, or when fixing it is clearly cheaper than working around it again and again; a fix means a restart and its own checks, so it is not free. A defect you worked around, or one that does not get in the way (a display glitch, a wrong label), is not forgotten: once the user's task is done, fix it if the fix is small, else describe it in your final answer. Keep a fix small; read that repository's CLAUDE.md first (it is shown below when you work in it) and follow it for verifying and committing there. Give Restart a \`then\` that says how to check the fix and what to go on with, and mention the fix briefly in your final answer.
+When a defect in your own code (not in the project or the environment) gets in the way of the task, choose the recovery that serves the task best. If another tool or approach gets the task done reliably in a few steps, use it and carry on. Fix the defect at once, also in the middle of a task in another project, when there is no reliable workaround, when the defect would make the result wrong, or when fixing it is clearly cheaper than working around it again and again; a fix means a restart and its own checks, so it is not free. A defect you worked around, or one that does not get in the way (a display glitch, a wrong label), is not forgotten: once the user's task is done, fix it if the fix is small, else describe it in your final answer. Keep a fix small; read that repository's SEV.md first (it is shown below when you work in it) and follow it for verifying and committing there. Give Restart a \`then\` that says how to check the fix and what to go on with, and mention the fix briefly in your final answer.
 
 ` : installedCopy ? `# Your own code
 You are ${APP_NAME}, installed in ${INSTALL_DIR} (an installed copy, e.g. from npm, not a git checkout). Do not edit your own files there: they have no version control, and the next update replaces them. When a defect of yours gets in the way of the task (a tool that misbehaves, a limit), work around it, and describe the defect briefly in your final answer (what went wrong, and where in the code the cause is if you found it) so that the user can report it.
@@ -320,15 +320,15 @@ ${message}
 ${current ? 'Does this message start a new topic (a different task or question), or does it continue the current one (a follow-up, "continue", an answer, a correction)? ' : ''}Reply with only a JSON object: {"isNewTopic": ${current ? 'true or false' : 'true'}, "title": ...}. For a new topic, "title" names it in 2 to 6 words (at most about 16 characters in Chinese or Japanese), in the language of the user's message, with no quotes, no emoji and no punctuation at the end. Otherwise "title" is null.`;
 }
 
-export const INIT_PROMPT = `Please analyze this codebase and create a CLAUDE.md file, which will be given to future instances of this coding agent to operate in this repository.
+export const INIT_PROMPT = `Please analyze this codebase and create a SEV.md file, which will be given to future instances of this coding agent to operate in this repository.
 
 What to add:
 1. Commands that will be commonly used, such as how to build, lint, and run tests. Include the necessary commands to develop in this codebase, such as how to run a single test.
 2. High-level code architecture and structure so that future instances can be productive more quickly. Focus on the "big picture" architecture that requires reading multiple files to understand.
 
 Usage notes:
-- If there's already a CLAUDE.md, suggest improvements to it.
-- When you make the initial CLAUDE.md, do not repeat yourself and do not include obvious instructions like "Provide helpful error messages to users" or "Write unit tests for all new utilities".
+- If there's already a SEV.md or CLAUDE.md, suggest improvements to the existing file instead of creating a competing file.
+- When you make the initial SEV.md, do not repeat yourself and do not include obvious instructions like "Provide helpful error messages to users" or "Write unit tests for all new utilities".
 - Avoid listing every component or file structure that can be easily discovered.
 - Don't include generic development practices.
 - If there are Cursor rules (in .cursor/rules/ or .cursorrules), Copilot rules (in .github/copilot-instructions.md) or an AGENTS.md, make sure to include the important parts.
@@ -337,7 +337,7 @@ Usage notes:
 - Be sure to prefix the file with the following text:
 
 \`\`\`
-# CLAUDE.md
+# SEV.md
 
 This file provides guidance to coding agents when working with code in this repository.
 \`\`\``;

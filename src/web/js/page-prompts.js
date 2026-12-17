@@ -50,7 +50,7 @@ export async function promptsPage() {
   };
 
   $("#body", el).innerHTML = `
-      <div class="section-head"><div><h2>内置默认</h2><p>Sev 自带的系统提示词；所有自定义「替换」模式仍会自动保留环境信息、CLAUDE.md、自动记忆和 MCP 说明</p></div></div>
+      <div class="section-head"><div><h2>内置默认</h2><p>Sev 自带的系统提示词；所有自定义「替换」模式仍会自动保留环境信息、SEV.md、自动记忆和 MCP 说明</p></div></div>
       <div class="panel">
         <div class="prompt-card${defaultActive ? " active" : ""}" data-id="default" data-search="内置默认 default 默认提示词">
           <div class="prompt-card-head">
@@ -150,7 +150,7 @@ export function openPromptEditor(data, project, { item = null, initial = null, o
   const area = $("#pText", m.el);
   const HINTS = {
     append: "保留内置默认提示词（继续随版本更新），把你写的指令追加到后面。",
-    replace: "用下面的内容替换内置主提示词；环境信息、CLAUDE.md、自动记忆和 MCP 说明仍会自动保留。",
+    replace: "用下面的内容替换内置主提示词；环境信息、SEV.md、自动记忆和 MCP 说明仍会自动保留。",
   };
   const updateMeta = () => {
     const t = area.value;
@@ -214,7 +214,7 @@ export function openPromptEditor(data, project, { item = null, initial = null, o
 export function viewDefaultModal(data, project, onSaved = () => {}) {
   const m = modal({
     title: "内置默认系统提示词",
-    sub: "主 Agent 默认使用的核心提示词（环境信息、CLAUDE.md、自动记忆和 MCP 说明会在运行时自动附带）",
+    sub: "主 Agent 默认使用的核心提示词（环境信息、SEV.md、自动记忆和 MCP 说明会在运行时自动附带）",
     big: true,
     body: `<textarea class="editor" readonly spellcheck="false">${esc(data.defaultText)}</textarea>`,
     foot: `<button type="button" class="button secondary" id="pCopyDefault">复制</button><button type="button" class="button" id="pCloneDefault">以此为模板新建</button><button type="button" class="button secondary" data-close>关闭</button>`,

@@ -28,6 +28,7 @@ import { createRuntime } from '../core/runtime.js';
 import { SessionStore, firstUserText, sessionChoices } from '../core/session.js';
 import { SessionControl } from '../core/session-control.js';
 import { sweepShells } from '../core/shells.js';
+import { instructionFile } from '../core/context.js';
 import { estimateTokens, messageTokens } from '../core/context-meter.js';
 import { TOPIC_TITLE_SYSTEM, topicTitlePrompt } from '../core/prompts.js';
 import { defaultEffort, quickQuery } from '../providers/api.js';
@@ -742,9 +743,9 @@ export class SessionKernel {
   addMemory(text) {
     if (!text) return;
     const files = {
-      project: path.join(this.cwd, 'CLAUDE.md'),
-      local: path.join(this.cwd, 'CLAUDE.local.md'),
-      user: path.join(CONFIG_DIR, 'CLAUDE.md'),
+      project: instructionFile(this.cwd),
+      local: instructionFile(this.cwd, true),
+      user: instructionFile(CONFIG_DIR),
     };
     this.showDialog(new SelectDialog({
       title: 'Save memory',

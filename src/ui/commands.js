@@ -121,7 +121,7 @@ export function buildCommands(app) {
     name: 'cd',
     argHint: '<directory>',
     argRequired: true,
-    description: 'Change the working directory; the conversation goes on there (with that project\'s settings, CLAUDE.md and memory)',
+    description: 'Change the working directory; the conversation goes on there (with that project\'s settings, SEV.md and memory)',
     run(args) {
       const wanted = args.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
       if (!wanted) { out(`Working directory: ${app.cwd} ${c.dim('(/cd <directory> changes it)')}`); return; }
@@ -757,7 +757,7 @@ export function buildCommands(app) {
 
   add({
     name: 'init',
-    description: 'Initialize a CLAUDE.md file with codebase documentation',
+    description: 'Initialize a SEV.md file with codebase documentation',
     run() { return app.startTurn(INIT_PROMPT, { echo: false }); },
   });
 
@@ -772,10 +772,10 @@ export function buildCommands(app) {
 
   add({
     name: 'memory',
-    description: 'Show memory files (CLAUDE.md and auto memory); use # to add memories',
+    description: 'Show memory files (SEV.md and auto memory); use # to add memories',
     run() {
       const mem = memoryFiles(app.cwd);
-      const lines = mem.length ? mem.map((m) => `${m.file} ${c.dim(`(${m.scope}, ${m.text.split('\n').length} lines)`)}`) : [c.dim('No CLAUDE.md files. Start a message with # to save one, or run /init.')];
+      const lines = mem.length ? mem.map((m) => `${m.file} ${c.dim(`(${m.scope}, ${m.text.split('\n').length} lines)`)}`) : [c.dim('No instruction files. Start a message with # to save one, or run /init.')];
       if (app.runtime.config.autoMemoryEnabled) {
         const files = listAutoMemories(app.runtime.memoryDir);
         lines.push('', `Auto memory: ${app.runtime.memoryDir} ${c.dim(`(${files.length} memor${files.length === 1 ? 'y' : 'ies'}; the agent maintains these itself)`)}`);

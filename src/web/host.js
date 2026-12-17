@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { CONFIG_DIR, INSTALL_DIR, VERSION, APP_NAME } from '../config.js';
+import { CONFIG_DIR, INSTALL_DIR, VERSION, APP_NAME, checkoutCwd } from '../config.js';
 import { readJson, writeJson } from '../utils/jsonfile.js';
 import { runSelfCheck, watchSource, reloadTiming, RESTART_EXIT_CODE, MAX_RESTARTS, RESTART_WINDOW_MS } from '../restart.js';
 import { installedByNpm, installedVersion, isNewer } from '../updater.js';
@@ -154,7 +154,7 @@ export class SessionHost {
   async launch({ cwd, restart = null, resumeFile = null, resumeId = null, initialChoices = null }) {
     this.launching++;
     try {
-      return await this.startSession({ cwd, restart, resumeFile, resumeId, initialChoices });
+      return await this.startSession({ cwd: checkoutCwd(cwd), restart, resumeFile, resumeId, initialChoices });
     } finally {
       this.launching--;
       this.check();
