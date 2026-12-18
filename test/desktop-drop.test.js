@@ -159,6 +159,10 @@ test('HTTP gate: local auth, origin, JSON, body limits; even an authenticated tu
   const headers = { origin, cookie, 'content-type': 'application/json' }, empty = '{"files":[]}';
   const local = (h, b = empty) => request(state.port, route, h, b);
   assert.equal((await local({ origin })).status, 401);
+  const notify = '/api/notifications/test';
+  assert.equal((await request(state.port, notify, { origin }, '{}')).status, 401);
+  assert.equal((await request(state.port, notify, { ...headers, origin: 'https://other.invalid' }, '{}')).status, 403);
+  assert.equal((await request(state.port, notify, headers, '{"body":"unexpected"}')).status, 400);
   const run = '/api/fs/run';
   assert.equal((await request(state.port, run, { origin }, '{}')).status, 401);
   assert.equal((await request(state.port, run, { ...headers, origin: 'https://other.invalid' }, '{}')).status, 403);
@@ -175,6 +179,7 @@ test('HTTP gate: local auth, origin, JSON, body limits; even an authenticated tu
   const remote = { host, origin: `https://${host}`, cookie: remoteCookie, 'content-type': 'application/json' };
   await until(async () => (await request(state.port, '/api/remote', { cookie })).data.tunnel?.status === 'online');
   assert.equal((await request(relayPort, '/api/ping', remote)).data.remote, true); // not just a forged tunnel header / failed auth
+  assert.equal((await request(relayPort, notify, remote, '{}')).status, 403);
   assert.equal((await request(relayPort, run, remote, '{}')).status, 403);
   assert.equal((await request(relayPort, route, remote, empty)).status, 403);
   assert.equal((await request(relayPort, route, remote, '{')).status, 403); // refused BEFORE parsing the body

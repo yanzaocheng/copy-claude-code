@@ -26,7 +26,7 @@ export const EVENTS = {
   conversation: '{reason: "clear"|"resume"|"rewind", quiet} the conversation was replaced: the views show it again from the session (quiet: a restart, whose terminal still shows it)',
   draft: '{text, ifEmpty} text for the input box (a rewound prompt, to send again or edit); ifEmpty: not over what was typed meanwhile',
   restarted: '{state, text} the session was taken up after a restart: state is what the process before left (the terminal\'s parts in it too), text the line that says so (null after a /cd, which says where it is instead)',
-  'task-finished': '{id, at, sessionId, peerId, dir, project, status} final task outcome, never a tool step or an interruption',
+  'task-finished': '{id, sessionId, hosted, dir, project, status} final task outcome for the local desktop notifier',
   // ---- what the session says besides the conversation
   notice: '{text, kind} something to tell the user; kind "warn" or "error" for a warning',
   output: '{items} lines the session prints (a command\'s answer, the line under a turn), laid out for session.width',
@@ -37,7 +37,7 @@ export const EVENTS = {
 
 // What each view must handle.
 export const VIEW_REQUIRED = {
-  terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'conversation', 'draft', 'restarted', 'notice', 'output', 'change', 'suggestions', 'task-finished'],
+  terminal: ['user', 'start', 'delta', 'stop', 'tool-settled', 'conversation', 'draft', 'restarted', 'notice', 'output', 'change', 'suggestions'],
   page: ['user', 'start', 'delta', 'stop', 'tool', 'tool-progress', 'tool-sub', 'tool-done', 'tool-settled', 'image', 'conversation', 'restarted', 'notice', 'output'],
 };
 

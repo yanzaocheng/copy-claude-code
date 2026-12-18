@@ -33,8 +33,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 
 export class SessionHost {
   // `restartProcess()`: a new console process takes over (the hand-over file is written), and this one ends.
-  constructor({ restartProcess = () => {}, onTaskFinished = () => {} } = {}) {
-    this.onTaskFinished = onTaskFinished;
+  constructor({ restartProcess = () => {} } = {}) {
     this.sessions = new Set();
     this.restartProcess = restartProcess;
     this.requests = new Map(); // session -> the restart it asked for ({reason, then, continueTurn}), until all are idle
@@ -176,7 +175,6 @@ export class SessionHost {
     if (restart) flags.restart = restart;
     else if (resumeFile) Object.assign(flags, { resumeFile, resumeId });
     const session = new SessionKernel({ flags, cwd, holder: this });
-    session.on({ 'task-finished': this.onTaskFinished });
     this.sessions.add(session);
     (async () => {
       await session.start();

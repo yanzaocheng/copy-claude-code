@@ -281,12 +281,6 @@ export class App {
         const opts = e.rejected ? { width: this.width, cwd: this.cwd } : { verbose: this.verbose, width: this.width, cwd: this.cwd };
         log(toolHeader(e.tool, e.input, e.ctx, { status, width: this.width }), renderToolResult(e, opts), '');
       },
-      'task-finished': () => {
-        if (this.flags.print || this.driven || this.selfCheck || this.ended) return;
-        // Injected streams can claim to be TTYs. Send BEL directly, never through the replayable screen log.
-        if (this.stdin !== process.stdin || this.stdout !== process.stdout || !this.stdin.isTTY || !this.stdout.isTTY) return;
-        if (this.config.setting('terminalBell') === 'on') this.stdout.write('\x07');
-      },
       conversation: ({ reason, quiet }) => {
         if (reason === 'clear') { this.screen.clearScreen(); this.printWelcome(); } else if (reason === 'resume' && !quiet) this.printResumed();
       },

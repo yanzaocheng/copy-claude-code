@@ -136,7 +136,8 @@ async function serve() {
   // changed)
   const etags = Object.fromEntries([...VENDOR, ...new Set([...PUBLIC_ASSETS.values()].map(([file]) => file))].map((f) => [f, `"${crypto.createHash('sha1').update(pages[f]).digest('base64url').slice(0, 16)}"`]));
   const pty = await import('./pty.js');
-  const { routes, useHost, subscribeWorkspace, publishTaskFinish } = await import('./api.js');
+  const { routes, useHost, subscribeWorkspace } = await import('./api.js');
+  let lastDesktopTest = 0;
   const data = await import('./data.js');
   const ra = await import('./remote-access.js');
   const { SessionHost } = await import('./host.js');
@@ -333,6 +334,17 @@ async function serve() {
         // a change only from the console's own page
         if (!origins().has(String(req.headers.origin || '').toLowerCase())) return send(res, 403, { error: 'cross-site request refused' });
         if (req.headers['content-length'] && req.headers['content-length'] !== '0' && !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return send(res, 415, { error: 'JSON body required' });
+      }
+      if (url.pathname === '/api/notifications/test' && req.method === 'POST') {
+        if (remote) return send(res, 403, { error: '只能在本机测试桌面通知' });
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON body required' });
+        const body = await readBody(req, { limit: 128, timeoutMs: 3000 });
+        if (Object.keys(body || {}).length) return send(res, 400, { error: '测试通知不接受自定义内容' });
+        if (Date.now() - lastDesktopTest < 3000) return send(res, 429, { error: '请稍后再试' });
+        lastDesktopTest = Date.now();
+        const { sendDesktopNotification } = await import('../session/desktop-notifications.js');
+        await sendDesktopNotification({ id: crypto.randomUUID(), status: 'test' });
+        return send(res, 200, { ok: true });
       }
       if (url.pathname === '/api/fs/run' && req.method === 'POST') {
         if (remote) return send(res, 403, { error: '只能从本机控制台启动程序' });
@@ -531,7 +543,6 @@ async function serve() {
   // restart: once the sessions are idle a new server takes over, on the same port and with the same secret (an open
   // page keeps working, with the new page code, read from disk at every load), and takes the sessions up again.
   host = new SessionHost({
-    onTaskFinished: publishTaskFinish,
     restartProcess: () => {
       tunnel?.close();
       server.close();

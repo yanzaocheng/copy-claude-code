@@ -6,7 +6,6 @@ import { popMenu } from "./composer.js";
 import { setDockWorkspace, dockWorkspace, openFilesTab, openTerminal } from "./dock.js";
 import { modal } from "./dialogs.js";
 import { findWhenOpened } from "./find.js";
-import { taskFinished } from "./notifications.js";
 
 // how long ago, as short as the sidebar wants it: 刚刚, 5分, 3小时, 16天, 2个月, 1年
 function shortAgo(ms) {
@@ -80,9 +79,6 @@ export function watchWorkspace() {
     es.addEventListener("workspace", (e) => {
       workspaceLive = true;
       try { applyWorkspace(JSON.parse(e.data)); } catch { /* skip malformed */ }
-    });
-    es.addEventListener("task-finished", (e) => {
-      try { taskFinished(JSON.parse(e.data)); } catch { /* ignore malformed frames */ }
     });
     es.onopen = () => { workspaceLive = true; };
     es.onerror = () => {

@@ -1,6 +1,5 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +14,6 @@ globalThis.fetch = async () => { throw new Error('offline test'); };
 after(() => { globalThis.fetch = fetch; fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
 const { SessionKernel } = await import('../src/session/kernel.js');
 const { TaskRun, TaskLimit } = await import('../src/core/task-run.js');
-const { subscribeWorkspace, publishTaskFinish } = await import('../src/web/api.js');
 const { SessionHost } = await import('../src/web/host.js');
 const answer = () => ({ message: { role: 'assistant', content: [{ type: 'text', text: 'private answer' }] }, stopReason: 'end_turn' });
 
@@ -43,7 +41,7 @@ test('interactive task sends exactly one metadata-only completion, not one per t
   assert.equal(events[0].sessionId, k.store.id);
   assert.equal(events[0].id, k.agent.lastTask.id);
   assert.doesNotMatch(JSON.stringify(events), /private|\*\.txt|\*\.js/);
-  assert.deepEqual(k.liveStatus().recentFinishes, events);
+  assert.equal(k.liveStatus().recentFinishes, undefined);
   k.reportTaskEnd({ text: 'same answer' }, null, new AbortController().signal);
   assert.equal(events.length, 1);
 });
@@ -79,32 +77,18 @@ test('paused, failed, refused and unverified turns never claim success', async (
   assert.doesNotMatch(JSON.stringify(events), /private|diagnostic|budget/);
 });
 
-test('hosted task pushes over the shared SSE, never replays on subscription or duplicate delivery', async (t) => {
-  const open = () => {
-    const res = new EventEmitter();
-    res.frames = [];
-    res.writeHead = () => {};
-    res.write = (frame) => { if (frame.startsWith('event: task-finished')) res.frames.push(JSON.parse(frame.split('data: ')[1])); };
-    subscribeWorkspace(res);
-    t.after(() => res.emit('close'));
-    return res;
-  };
-  const first = open();
-  publishTaskFinish({ id: 'old', at: Date.now() - 60000 });
-  assert.equal(first.frames.length, 0);
-  const host = new SessionHost({ onTaskFinished: publishTaskFinish });
+test('hosted task emits once without a browser or SSE subscriber', async (t) => {
+  const events = [];
+  const host = new SessionHost();
   t.after(() => host.close());
   const session = await host.launch({ cwd, restart: { sessionId: 'test', cwd, restarts: [] } });
+  session.on({ 'task-finished': (event) => events.push(event) });
   session.agent.callModel = async () => answer();
   await session.runAgent('private question');
-  assert.equal(first.frames.length, 1);
-  const second = open();
-  publishTaskFinish(first.frames[0]);
-  assert.equal(second.frames.length, 0);
-  assert.equal(first.frames.length, 1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].hosted, true);
   assert.equal(session.liveStatus().recentFinishes, undefined);
   await session.runAgent('another task');
-  assert.equal(first.frames.length, 2);
-  assert.equal(second.frames.length, 1);
-  assert.equal(first.frames[1].id, second.frames[0].id);
+  assert.equal(events.length, 2);
+  assert.notEqual(events[1].id, events[0].id);
 });

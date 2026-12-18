@@ -470,8 +470,7 @@ export const remoteMethods = {
     const authRequests = this.dialogs.filter((d) => d.peerAuth).map((d) => ({
       id: (d.remoteId ??= ++this.remoteDialogs), ...d.peerAuth, options: d.options.map((o, index) => ({ index, value: o.value })),
     }));
-    return { ...status, busy: this.working() || this.runningShells() > 0, turn: this.isTurnRunning(), sessionId: this.store?.id, pid: process.pid, hidden: this.hidden, authRequests,
-      ...(this.recentFinishes?.length ? { recentFinishes: this.recentFinishes } : {}) };
+    return { ...status, busy: this.working() || this.runningShells() > 0, turn: this.isTurnRunning(), sessionId: this.store?.id, pid: process.pid, hidden: this.hidden, authRequests };
   },
 
   // A command of the local web console's live view: the same ones the gateway's page sends (see remote.js).
