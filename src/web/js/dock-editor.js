@@ -5,7 +5,7 @@
 // large ones are not opened.
 
 import { esc, api, toast, fail, fmtBytes, $ } from "./util.js";
-import { relativeTo, baseOf, copyText } from "./dock-util.js";
+import { relativeTo, baseOf, copyText, canRunExe, runExe, RUN_ICON } from "./dock-util.js";
 
 const POLL_MS = 3000;
 let cmLoad = null;
@@ -112,7 +112,11 @@ export function editorPane(ctx, filePath) {
       return;
     }
     if (r.binary || r.tooLarge) {
-      host.innerHTML = `<div class="ed-empty">${r.binary ? "这是二进制文件，不能在这里编辑" : `文件太大（${esc(fmtBytes(r.size))}），不在编辑器里打开`}<div><button type="button" class="button secondary small" data-copy>复制路径</button></div></div>`;
+      const runnable = r.executable && canRunExe(file, ctx.cwd);
+      const label = runnable ? `<strong>${esc(baseOf(file))}</strong><span>Windows 应用程序 · ${esc(fmtBytes(r.size))}</span>`
+        : r.binary ? "这是二进制文件，不能在这里编辑" : `文件太大（${esc(fmtBytes(r.size))}），不在编辑器里打开`;
+      host.innerHTML = `<div class="ed-empty">${label}<div class="ed-file-actions">${runnable ? `<button type="button" class="button small" data-run>${RUN_ICON}运行</button>` : ""}<button type="button" class="button secondary small" data-copy>复制路径</button></div></div>`;
+      $("[data-run]", host)?.addEventListener("click", () => runExe(r.path, ctx.cwd));
       $("[data-copy]", host).addEventListener("click", () => copyText(file));
       saveBtn.hidden = true;
       return;
@@ -219,7 +223,12 @@ export function editorPane(ctx, filePath) {
     deactivate() { shown = false; clearInterval(timer); },
     // (asked before the file is read: once it is)
     focus() { if (view) view.focus(); else wantFocus = true; },
-    setPath(p) { file = p; paintPath(); if (view && cm) language(baseOf(p)).then((l) => view && view.dispatch({ effects: langComp.reconfigure(l) })); },
+    setPath(p) {
+      file = p;
+      paintPath();
+      if (view && cm) language(baseOf(p)).then((l) => view && view.dispatch({ effects: langComp.reconfigure(l) }));
+      else if (info?.binary || info?.tooLarge) open();
+    },
     canClose: () => !dirty || confirm(`「${baseOf(file)}」有没保存的修改，关闭会丢掉它们。确定关闭？`),
     dispose() {
       disposed = true;

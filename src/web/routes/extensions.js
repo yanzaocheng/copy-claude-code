@@ -63,10 +63,8 @@ async function openPairing() {
 
 // ---------------------------------------------------------------- projects & directories
 
-async function openProject(body) {
-  const { cwd, target } = body || {};
+async function localWorkspace(cwd) {
   if (!isWin) throw httpError(409, '当前主机不支持这个操作');
-  if (target !== 'explorer' && target !== 'vscode') throw httpError(400, '不支持这个打开方式');
   if (!windowsDrivePath(cwd)) throw httpError(400, '项目必须是 Windows 本地目录');
   const known = (await knownProjects()).some((p) => same(p.cwd, cwd)) || (await runningSessions()).some((s) => {
     const dir = s.status?.cwd || s.cwd;
@@ -78,6 +76,13 @@ async function openProject(body) {
     dir = fs.realpathSync.native(cwd);
     if (!windowsDrivePath(dir) || !fs.statSync(dir).isDirectory()) throw new Error();
   } catch { throw httpError(404, '项目目录不存在或不是本地文件夹'); }
+  return dir;
+}
+
+async function openProject(body) {
+  const { cwd, target } = body || {};
+  if (target !== 'explorer' && target !== 'vscode') throw httpError(400, '不支持这个打开方式');
+  const dir = await localWorkspace(cwd);
   const label = target === 'explorer' ? '资源管理器' : 'VS Code';
   const exe = target === 'explorer' ? explorerPath() : vscodePath();
   if (!exe) throw httpError(409, '没有检测到已安装的 VS Code');
@@ -90,6 +95,38 @@ async function openProject(body) {
     child.once('spawn', () => { child.unref(); resolve(); });
   });
   return { opened: true };
+}
+
+// Only a local workspace file, never a shell command, arguments, a shortcut or an arbitrary working directory.
+async function runExecutable(body) {
+  const { cwd, path: file } = body || {};
+  if (!windowsDrivePath(file) || !windowsDrivePath(cwd) || path.extname(file).toLowerCase() !== '.exe' ||
+      [cwd, file].some((p) => /[:\x00-\x1f]/.test(p.slice(2)) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(p)) ||
+      Object.keys(body).some((key) => key !== 'cwd' && key !== 'path')) throw httpError(400, '请选择工作区里的 Windows .exe 文件');
+  if (!inside(file, cwd)) throw httpError(403, '只能运行工作区内的程序');
+  const root = await localWorkspace(cwd);
+  let exe, stat;
+  try {
+    stat = await fs.promises.lstat(file);
+    exe = await fs.promises.realpath(file);
+  } catch (e) {
+    throw httpError(e.code === 'ENOENT' ? 404 : 403, e.code === 'ENOENT' ? '程序已不存在，请刷新文件树' : '无法访问这个程序');
+  }
+  // Resolve the root too: the workspace itself may have been moved behind a junction.
+  if (!stat.isFile() || !windowsDrivePath(exe) || !inside(exe, root) || path.extname(exe).toLowerCase() !== '.exe' ||
+      !same(exe, path.join(root, path.relative(cwd, file)))) throw httpError(403, '只能运行工作区内的普通 .exe 文件，不支持链接');
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn(exe, [], { cwd: path.dirname(exe), env, shell: false, detached: true, stdio: 'ignore', windowsHide: false });
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve({ started: true, pid: child.pid }); });
+    });
+  } catch (e) {
+    if (e.code === 'ENOENT') throw httpError(404, '程序已不存在，请刷新文件树');
+    throw httpError(500, `无法启动 ${path.basename(exe)}（${e.code || 'Windows'}），请检查文件格式和运行权限`);
+  }
 }
 
 // The folder browser of 添加工作区 and 其他目录… (in the page, the same from a phone): without `cwd` the places to start
@@ -266,6 +303,7 @@ export const extensionRoutes = [
   ['GET', /^\/api\/fs\/read$/, (req, m, b, url) => readFile(url.searchParams.get('path'))],
   ['GET', /^\/api\/fs\/raw$/, (req, m, b, url) => rawFile(url.searchParams.get('path'), url.searchParams.get('cwd'))],
   ['PUT', /^\/api\/fs\/write$/, (req, m, body) => writeFile(body)],
+  ['POST', /^\/api\/fs\/run$/, (req, m, body) => runExecutable(body)],
   ['POST', /^\/api\/fs\/create$/, (req, m, body) => createEntry(body)],
   ['POST', /^\/api\/fs\/rename$/, (req, m, body) => renameEntry(body)],
   ['POST', /^\/api\/fs\/trash$/, (req, m, body) => trashEntry(body)],

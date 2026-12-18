@@ -1,10 +1,11 @@
 // What the parts of the panel (dock*.js) share: paths as the console's computer writes them, file icons, copying,
 // a menu where the pointer is.
 
-import { shortPath } from "./util.js";
+import { api, fail, shortPath, toast } from "./util.js";
 import { popMenu } from "./composer.js";
 
 const EXT_COLORS = {
+  exe: "var(--ok)",
   js: "#d4a017", mjs: "#d4a017", cjs: "#d4a017", jsx: "#2fa7c9", ts: "#3178c6", tsx: "#2fa7c9", json: "#7f9f3a", md: "#4a7fd6",
   py: "#3b77a8", html: "#e4572e", htm: "#e4572e", css: "#8e5bd6", scss: "#c6538c", vue: "#3fae7c", go: "#00a3c4", rs: "#c8673a",
   java: "#d9822b", kt: "#8e5bd6", c: "#5c7fb8", h: "#5c7fb8", cpp: "#5c7fb8", cs: "#6a8f3a", sh: "#4f9a46", bash: "#4f9a46",
@@ -47,6 +48,25 @@ export function relativeTo(root, p) {
 }
 
 export { copyText } from "./util.js";
+
+export const RUN_ICON = '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 2.9a1 1 0 0 1 1.52-.85l8.3 5.1a1 1 0 0 1 0 1.7l-8.3 5.1a1 1 0 0 1-1.52-.85Z"/></svg>';
+export function canRunExe(file, cwd) {
+  return /[^\\/]\.exe$/i.test(file) && /^[a-z]:[\\/]/i.test(cwd) &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) && workspaceKey(file).startsWith(`${workspaceKey(cwd)}/`);
+}
+
+// One explicit launch gesture, even when the button is double-clicked or the tree redraws.
+const launching = new Set();
+export async function runExe(path, cwd) {
+  const key = workspaceKey(path);
+  if (!canRunExe(path, cwd) || launching.has(key)) return;
+  launching.add(key);
+  try {
+    const r = await api("/api/fs/run", { method: "POST", body: { path, cwd } });
+    toast(`已启动 ${baseOf(path)}（PID ${r.pid}）`);
+  } catch (e) { fail(e); }
+  finally { setTimeout(() => launching.delete(key), 700); }
+}
 
 // A menu where the pointer is (popMenu places it by an element: one made there for it).
 export function menuAt(x, y, items, onPick) {

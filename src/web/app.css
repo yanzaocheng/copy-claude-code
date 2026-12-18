@@ -951,6 +951,8 @@ body.dock-dragging iframe, body.dock-dragging .xterm, body.dock-dragging .cm-edi
 .ft-row:hover, .ft-hit:hover { background: var(--hover); color: var(--text); }
 .ft-row.sel, .ft-hit.sel { background: var(--active); color: var(--text); }
 .ft-row.dim .ft-name { opacity: .6; }
+.ft-list .ft-run { width: 24px; height: 24px; margin-left: auto; color: var(--ok); border-radius: 6px; }
+.ft-list .ft-run:hover, .ft-list .ft-run:focus-visible { background: var(--ok-soft); color: var(--ok); }
 .ft-chev { display: inline-grid; place-items: center; width: 12px; flex: none; color: var(--faint); transition: transform .12s; }
 .ft-row.open .ft-chev { transform: rotate(90deg); }
 .ft-row .fo { color: var(--muted); flex: none; }
@@ -973,6 +975,7 @@ body.dock-dragging iframe, body.dock-dragging .xterm, body.dock-dragging .cm-edi
 .ed-bar { display: flex; align-items: center; gap: 8px; flex: none; min-height: 32px; padding: 2px 10px 2px 14px; border-bottom: 1px solid var(--line); }
 .ed-path { flex: 1; min-width: 0; color: var(--muted); font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .ed-bar .button.small { padding: 2px 10px; }
+.ed-bar .button[hidden] { display: none; }
 .ed-badges { display: flex; gap: 4px; }
 .ed-badge { padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
 .ed-notes:empty { display: none; }
@@ -986,6 +989,9 @@ body.dock-dragging iframe, body.dock-dragging .xterm, body.dock-dragging .cm-edi
 .ed-empty { display: grid; gap: 12px; justify-items: center; padding: 60px 24px; color: var(--muted); text-align: center; }
 .ed-image { display: grid; place-items: center; gap: 8px; height: 100%; padding: 20px; overflow: auto; background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--main-bg) 0 50%) 0 0 / 18px 18px; }
 .ed-image img { max-width: 100%; max-height: calc(100% - 30px); object-fit: contain; box-shadow: var(--shadow); }
+.ed-empty strong { color: var(--text); overflow-wrap: anywhere; }
+.ed-file-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.ed-file-actions [data-run] { display: inline-flex; align-items: center; gap: 5px; }
 .ed-meta { color: var(--muted); font-size: 12px; }
 
 /* terminals */

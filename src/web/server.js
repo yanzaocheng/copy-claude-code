@@ -334,6 +334,10 @@ async function serve() {
         if (!origins().has(String(req.headers.origin || '').toLowerCase())) return send(res, 403, { error: 'cross-site request refused' });
         if (req.headers['content-length'] && req.headers['content-length'] !== '0' && !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return send(res, 415, { error: 'JSON body required' });
       }
+      if (url.pathname === '/api/fs/run' && req.method === 'POST') {
+        if (remote) return send(res, 403, { error: '只能从本机控制台启动程序' });
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON body required' });
+      }
       if (url.pathname === '/api/desktop-drop' && req.method === 'POST') {
         if (remote) return send(res, 403, { error: '只能在本机控制台解析桌面文件' });
         if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON body required' });

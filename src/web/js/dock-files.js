@@ -4,7 +4,7 @@
 
 import { esc, api, toast, fail, shortPath, ICON, $ } from "./util.js";
 import { modal } from "./dialogs.js";
-import { fileIcon, joinPath, parentOf, baseOf, samePath, within, relativeTo, copyText, menuAt } from "./dock-util.js";
+import { fileIcon, joinPath, parentOf, baseOf, samePath, within, relativeTo, copyText, menuAt, canRunExe, runExe, RUN_ICON } from "./dock-util.js";
 
 const REFRESH_MS = 4000;
 const CHEV = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -40,7 +40,9 @@ export function explorer(ctx) {
   let timer = 0, shown = false;
 
   const saveExpanded = () => { try { localStorage.setItem(treeKey, JSON.stringify([...expanded].slice(0, 300))); } catch { /* full */ } };
-  const sigOf = (l) => (l?.entries ? l.entries.map((e) => (e.dir ? "d" : "f") + e.name).join("/") + (l.truncated ? "+" : "") : `!${l?.error}`);
+  const sigOf = (l) => (l?.entries ? l.entries.map((e) => (e.dir ? "d" : "f") + (e.link ? "l" : "-") + e.name).join("/") + (l.truncated ? "+" : "") : `!${l?.error}`);
+  const runButton = (p) => canRunExe(p, root)
+    ? `<button type="button" data-run class="icon-btn ft-run" title="运行 ${esc(baseOf(p))}" aria-label="运行 ${esc(baseOf(p))}">${RUN_ICON}</button>` : "";
 
   async function load(dir) {
     if (loading.has(dir)) return;
@@ -80,7 +82,7 @@ export function explorer(ctx) {
       }
       const sel = selected && samePath(p, selected);
       const cls = `ft-row${e.dir ? " dir" : ""}${open ? " open" : ""}${sel ? " sel" : ""}${e.name.startsWith(".") ? " dim" : ""}`;
-      out.push(`<div class="${cls}" style="--d:${depth}" data-p="${esc(p)}"${e.dir ? ' data-dir="1"' : ""} title="${esc(e.name)}"><span class="ft-chev">${e.dir ? CHEV : ""}</span>${e.dir ? (open ? FOLDER_OPEN : FOLDER) : fileIcon(e.name)}<span class="ft-name">${esc(e.name)}</span>${e.link ? '<span class="ft-link" title="链接">↗</span>' : ""}</div>`);
+      out.push(`<div class="${cls}" style="--d:${depth}" data-p="${esc(p)}"${e.dir ? ' data-dir="1"' : ""} title="${esc(e.name)}"><span class="ft-chev">${e.dir ? CHEV : ""}</span>${e.dir ? (open ? FOLDER_OPEN : FOLDER) : fileIcon(e.name)}<span class="ft-name">${esc(e.name)}</span>${e.link ? '<span class="ft-link" title="链接">↗</span>' : e.dir ? "" : runButton(p)}</div>`);
       if (open) rows(p, depth + 1, out);
     }
     if (l.truncated) out.push(`<div class="ft-note" style="--d:${depth}">只列出了前 5000 项</div>`);
@@ -119,7 +121,7 @@ export function explorer(ctx) {
     list.innerHTML = hits.length
       ? hits.map((h, i) => {
         const name = baseOf(h.rel), dir = h.rel.slice(0, Math.max(0, h.rel.length - name.length - 1));
-        return `<div class="ft-hit${i === hit ? " sel" : ""}" data-p="${esc(h.path)}" data-i="${i}">${fileIcon(name)}<span class="ft-name">${esc(name)}</span><span class="ft-dir">${esc(dir)}</span></div>`;
+        return `<div class="ft-hit${i === hit ? " sel" : ""}" data-p="${esc(h.path)}" data-i="${i}">${fileIcon(name)}<span class="ft-name">${esc(name)}</span><span class="ft-dir">${esc(dir)}</span>${runButton(h.path)}</div>`;
       }).join("") + (r?.truncated ? '<div class="ft-note">文件太多，只在一部分里找了</div>' : "")
       : `<div class="ft-note">${r ? "没有找到" : "正在查找…"}</div>`;
     $(".ft-hit.sel", list)?.scrollIntoView({ block: "nearest" });
@@ -163,6 +165,7 @@ export function explorer(ctx) {
   list.addEventListener("click", (e) => {
     const row = e.target.closest("[data-p]");
     if (!row || editing) return;
+    if (e.target.closest("[data-run]")) { runExe(row.dataset.p, root); return; }
     selected = row.dataset.p;
     selectedDir = Boolean(row.dataset.dir);
     if (selectedDir) toggle(selected);
@@ -175,6 +178,7 @@ export function explorer(ctx) {
     }
   });
   list.addEventListener("dblclick", (e) => {
+    if (e.target.closest("[data-run]")) return;
     const row = e.target.closest("[data-p]");
     if (row && !row.dataset.dir && !editing) ctx.openFile(row.dataset.p, { focus: true });
   });
@@ -252,6 +256,7 @@ export function explorer(ctx) {
     } finally { committing = false; }
   }
   list.addEventListener("keydown", (e) => {
+    if (e.target.closest("[data-run]")) return;
     if (e.target.classList?.contains("ft-input")) {
       if (e.key === "Enter") { e.preventDefault(); commit(); }
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endEdit(); }
@@ -317,12 +322,14 @@ export function explorer(ctx) {
     if (p) { selected = p; selectedDir = isDir; if (mode === "tree") draw(); }
     const items = [];
     if (p && !isDir) items.push({ label: "打开", value: "open" });
+    if (row?.querySelector("[data-run]")) items.push({ label: "运行", description: baseOf(p), value: "run" });
     items.push({ label: "新建文件", value: "newfile" }, { label: "新建文件夹", value: "newdir" }, { label: "在终端中打开", description: shortPath(here), value: "term" });
     if (p) items.push({ label: "重命名", description: "F2", value: "rename" }, { label: "复制路径", value: "copy" }, { label: "复制相对路径", value: "copyrel" });
     items.push({ label: "刷新", value: "refresh" });
     if (p) items.push({ label: "删除", description: "移到回收站 · Delete", value: "delete", danger: true });
     menuAt(e.clientX, e.clientY, items, (v) => {
       if (v === "open") ctx.openFile(p);
+      else if (v === "run") runExe(p, root);
       else if (v === "newfile" || v === "newdir") create(here, v === "newdir");
       else if (v === "term") ctx.openTerminal({ cwd: here });
       else if (v === "rename") rename(p, isDir);

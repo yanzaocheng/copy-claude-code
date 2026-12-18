@@ -78,6 +78,10 @@ export async function readFile(p) {
   try { st = await fs.promises.stat(file); } catch (e) { throw fsError(e, '文件'); }
   if (st.isDirectory()) throw httpError(400, '这是一个文件夹');
   const base = { path: file, name: path.basename(file), size: st.size, mtime: st.mtimeMs };
+  if (isWin && path.extname(file).toLowerCase() === '.exe') {
+    // Preview metadata only. Never decode the program as text, even for small executables.
+    return { ...base, binary: true, executable: (await fs.promises.lstat(file)).isFile() };
+  }
   if (IMAGES[path.extname(file).toLowerCase()]) return { ...base, image: true };
   if (st.size > EDIT_LIMIT) return { ...base, tooLarge: true };
   let buf;
