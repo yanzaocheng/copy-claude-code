@@ -672,6 +672,14 @@ export function rememberChoice(patch) {
   return true;
 }
 
+// A running session may have an older settings snapshot. Resolve the picker badge and
+// /model default as a fresh conversation here would, without changing any live settings.
+export function newConversationModel(cwd) {
+  const fresh = loadConfig({ cwd });
+  applyRememberedChoices(fresh);
+  return fresh.modelSpec;
+}
+
 export function applyRememberedChoices(config, flags = {}) {
   const remembered = rememberedChoices();
   if (!flags.model && typeof remembered.model === 'string' && remembered.model.trim()) config.modelOverride = remembered.model.trim();

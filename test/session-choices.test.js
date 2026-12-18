@@ -71,4 +71,41 @@ test('a model or effort picked in one conversation stays with it and never chang
   const old = path.join(root, 'old.jsonl');
   fs.writeFileSync(old, `${JSON.stringify({ type: 'meta', cwd })}\n${JSON.stringify({ type: 'message', message: { role: 'user', content: 'x' } })}\n`);
   assert.equal(SessionStore.load(old).choices, null);
+
+  await t.test('picking a named row never sends default, even with a conflicting legacy choice', async (t) => {
+    // The composer initializes its DOM listeners at import time; modelMenu itself is pure.
+    globalThis.document = { querySelector() {}, addEventListener() {} };
+    globalThis.matchMedia = () => ({ matches: false });
+    t.after(() => { delete globalThis.document; delete globalThis.matchMedia; });
+    const { modelMenu } = await import('../src/web/js/composer.js');
+    const { webModelChoices, modelChoices } = await import('../src/providers/choices.js');
+    const { rememberChoice, writeConfigSetting, settingsFiles, savePickedModels } = await import('../src/config.js');
+    const file = settingsFiles(cwd).user;
+    const configured = '7bit/model-a', remembered = '7bit/model-b';
+    writeConfigSetting(file, 'model', configured);
+    rememberChoice({ model: remembered });
+    savePickedModels([configured, remembered]);
+    const live = conversation();
+    live.store.message({ role: 'user', content: 'keep this conversation' });
+    const rows = async () => modelMenu(await webModelChoices(live.config)).sections.flatMap((s) => s.items);
+    const options = await rows();
+    assert.equal(options.find((o) => o.title === configured).value, configured);
+    assert.equal(options.find((o) => o.isDefault).value, remembered);
+    assert.equal(options.find((o) => o.current).value, remembered);
+    assert.match((await modelChoices(live.config, { cached: true }))[0].description, /7bit\/model-b/);
+    await live.commands.get('model').run(options.find((o) => o.title === configured).value);
+    assert.equal(live.config.modelSpec, configured);
+    assert.equal(SessionStore.load(live.store.file).choices.modelChoice, configured);
+    assert.equal(conversation().config.modelSpec, remembered);
+    assert.equal(rememberedChoices().model, remembered);
+    await live.commands.get('model').run('default');
+    assert.equal(live.config.modelSpec, remembered);
+    // A web settings change after the conversation opened should be reflected on the next menu open.
+    rememberChoice({ model: null });
+    writeConfigSetting(file, 'model', '7bit/model-c');
+    assert.equal((await rows()).find((o) => o.isDefault).value, '7bit/model-c');
+    await live.commands.get('model').run('default');
+    assert.equal(live.config.modelSpec, '7bit/model-c');
+    assert.equal(b.config.modelSpec, before);
+  });
 });

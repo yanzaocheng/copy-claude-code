@@ -5,7 +5,7 @@ import path from 'node:path';
 import { c, glyphs, padEnd, truncate } from './ansi.js';
 import { SelectDialog, TextInputDialog } from './dialogs.js';
 import { renderTodos, resultLines, formatTokens, formatDuration } from './render.js';
-import { loadConfig, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, rememberedChoices, applyRememberedChoices, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CLI_NAME, CONFIG_DIR } from '../config.js';
+import { loadConfig, newConversationModel, settingsFiles, configEntries, writeConfigSetting, unsetConfigSetting, rememberChoice, rememberedChoices, applyRememberedChoices, projectRisk, projectTrusted, trustProject, untrustProject, VERSION, APP_NAME, CLI_NAME, CONFIG_DIR } from '../config.js';
 import { loginWithKey, gatewayLogin, gatewayKeyPage, clearGatewayLogin, fetchGatewayAccount, fetchGatewayModels, loadGatewayModels, formatUsd } from '../providers/gateway.js';
 import { GATEWAY_PROVIDER, PRESETS, providerInfo, connectedProviders, readConnections, saveConnection, removeConnection, normalizeBaseUrl, validBaseUrl, cleanProviderId, reservedProviderId, listProviderModels, testProviderModel, modelsDevCatalogue, enrichModels } from '../providers/providers.js';
 import { modelChoices, webModelChoices, refreshModelLists, effortChoices } from '../providers/choices.js';
@@ -284,7 +284,8 @@ export function buildCommands(app) {
         if (!choice) return;
       }
       const forget = choice === '__default__' || choice === 'default';
-      const target = cfg.resolveModel(forget ? defaultChoice('model') || cfg.configuredModelSpec : choice);
+      const spec = forget ? newConversationModel(cfg.cwd) : choice;
+      const target = cfg.resolveModel(spec);
       const sameProvider = target.provider === cfg.model.provider;
       const changed = target.id !== cfg.model.id || !sameProvider;
       // (Not asked at a pause for a rate limit: the cache runs out while waiting for the limit as well. Another
@@ -295,7 +296,7 @@ export function buildCommands(app) {
         cfg.effortOverride = 'auto';
         out(c.dim('Persistent mode is specific to the selected model. Effort reset to auto.'));
       }
-      cfg.modelOverride = forget ? defaultChoice('model') : choice;
+      cfg.modelOverride = forget && spec === cfg.configuredModelSpec ? null : spec;
       if (changed) app.runtime.invalidateSystemPrompt(); // the prompt names the model; the new model starts a cache of its own anyway
       const kept = keep(forget);
       await loadGatewayModels(cfg); // the window shown may come from the gateway's model list (see Config.resolveModel)

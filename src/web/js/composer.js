@@ -489,8 +489,8 @@ export function popMenu(anchor, sections, onPick, { dropdown = false, filter = f
 }
 
 // The model menu: the models grouped by provider (7bit.fun, DeepSeek, …), each with its maker's logo, its own name
-// (Claude Opus 5.5) and under it the id it is sent as and its window. Clicking the tagged model follows the project
-// default rather than creating a model override.
+// (Claude Opus 5.5) and under it the id it is sent as and its window. The default badge is informational:
+// selecting a model always sends the displayed choice, even if the default changes while the menu is open.
 export function modelMenu(models = [], key = "model") {
   const groups = new Map();
   for (const m of models) {
@@ -500,7 +500,7 @@ export function modelMenu(models = [], key = "model") {
     const where = m.provider || (slash >= 0 ? m.value.slice(0, slash) : "");
     const ctx = m.window ? fmtTokens(m.window).replace(/\.0(?=[kM]$)/, "") : "";
     const item = {
-      value: m.isDefault ? "default" : m.value,
+      value: m.value,
       label: m.name || id,
       description: m.target ? `→ ${m.target}` : [m.name ? id : "", ctx && `${ctx} 上下文`].filter(Boolean).join(" · "),
       icon: vendorIcon(m.target || m.value, m.vendor),

@@ -1,6 +1,6 @@
 // Model and reasoning-effort choice lists shared by the REPL commands, hosted sessions, and the web console.
 
-import { pickedModels } from '../config.js';
+import { newConversationModel, pickedModels } from '../config.js';
 import { responsesRoute } from './model-routing.js';
 import { gatewayLogin, fetchGatewayModels, keptGatewayModels } from './gateway.js';
 import {
@@ -51,8 +51,8 @@ async function providerModelChoices({ cached = false } = {}) {
 // `picked` (the web console's menus, see pickedModels): a set of provider/model; when it has any, only those are
 // offered by their full names (not the aliases), with the default and the model in use.
 export async function modelChoices(cfg, { cached = false, picked = null } = {}) {
-  const configured = cfg.configuredModelSpec;
-  const opts = [{ value: 'default', label: 'Default', description: `${configured} → ${cfg.resolveModel(configured).label}` }];
+  const preferred = newConversationModel(cfg.cwd);
+  const opts = [{ value: 'default', label: 'Default', target: preferred, description: `${preferred} → ${cfg.resolveModel(preferred).label}` }];
   const tag = (m) => `${m.provider}/${m.id}`;
   const aliased = new Set();
   if (cfg.claudeProvider()) {
@@ -91,7 +91,7 @@ export async function modelChoices(cfg, { cached = false, picked = null } = {}) 
 
 // The web menu marks the default on its model's row instead of offering a separate Default entry.
 export async function webModelChoices(cfg) {
-  const models = (await modelChoices(cfg, { cached: true, picked: new Set(pickedModels()) })).filter((o) => o.value !== 'default');
+  const [defaultOption, ...models] = await modelChoices(cfg, { cached: true, picked: new Set(pickedModels()) });
   const find = (list, spec) => {
     const exact = list.find((o) => o.value === spec);
     if (exact) return exact;
@@ -103,11 +103,11 @@ export async function webModelChoices(cfg) {
       return m.provider === provider && m.id === id;
     });
   };
-  let preferred = find(models, cfg.configuredModelSpec);
+  let preferred = find(models, defaultOption.target);
   if (!preferred) {
     // The default is not among the ticked models: listed anyway, first, by its full name as the ticked ones are, so
     // that the menu can go back to it.
-    let ref = cfg.configuredModelSpec;
+    let ref = defaultOption.target;
     try { const m = cfg.resolveModel(ref); ref = `${m.provider}/${m.id}`; } catch { /* as written */ }
     const entry = (await modelChoices(cfg, { cached: true, picked: new Set([ref]) })).find((o) => o.value === ref);
     preferred = entry || { value: ref, label: ref, description: '' };
