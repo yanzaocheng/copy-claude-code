@@ -31,7 +31,7 @@ export class TaskRun {
 
   static start(config) {
     const persistent = config.effort === 'persistent';
-    return new TaskRun({ sessionId: config.sessionId, ...(persistent ? { deadline: Date.now() + DAY, limit: config.persistentBudgetUsd || 10 } : {}) });
+    return new TaskRun({ sessionId: config.sessionId, ...(persistent ? { deadline: Date.now() + DAY, limit: config.persistentBudgetUsd ?? 10 } : {}) });
   }
 
   snapshot() {

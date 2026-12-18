@@ -805,7 +805,10 @@ export class Agent {
       this.noteUserTurn(userContent);
       const guidance = this.task.verification?.begin(userContent);
       if (guidance) this.addReminder(guidance);
-      if (this.task.deadline) this.io.notice?.(`Persistent task · deadline ${new Date(this.task.deadline).toISOString()} · ~$${this.task.spent.toFixed(2)} of $${this.task.limit} (estimated, not a billing cap).`);
+      if (this.task.deadline) {
+        const budget = this.task.limit === 0 ? 'no spending limit' : `$${this.task.limit} soft budget`;
+        this.io.notice?.(`Persistent task · deadline ${new Date(this.task.deadline).toISOString()} · ~$${this.task.spent.toFixed(2)} spent · ${budget}.`);
+      }
     }
     this.clearAfterIdle();
     let content = toBlocks(userContent);

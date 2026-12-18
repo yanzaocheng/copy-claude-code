@@ -166,10 +166,11 @@ export async function effortChoices(cfg, { cached = false } = {}) {
   if (!levels.length) return { levels: [], options: [] };
   const configured = cfg.configuredEffort;
   const fallback = defaultEffort(model, cfg, info);
+  const budget = cfg.persistentBudgetUsd === 0 ? 'no spending limit' : `~$${cfg.persistentBudgetUsd} soft budget per turn`;
   return {
     levels,
     options: [
-      ...levels.map((e) => ({ value: e, label: e, description: e === 'persistent' ? `${responsesRoute(model) === 'openai' ? 'OpenAI hosted' : 'Sev local deadline + highest fixed effort'} · up to 24h · ~$${cfg.persistentBudgetUsd} step budget per turn` : '' })),
+      ...levels.map((e) => ({ value: e, label: e, description: e === 'persistent' ? `${responsesRoute(model) === 'openai' ? 'OpenAI hosted' : 'Sev local deadline + highest fixed effort'} · up to 24h · ${budget}` : '' })),
       { value: 'auto', label: 'auto', description: fallback ? `model default: ${fallback}` : 'use API default' },
       { value: 'default', label: 'default', description: `configured: ${configured}` },
     ],

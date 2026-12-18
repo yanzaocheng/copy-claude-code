@@ -128,7 +128,7 @@ sev config set toolSearch auto    # auto、on、off
 ```
 
 - `/delegate parallel` 鼓励同时交给不同子 Agent 的独立工作；是否拆分由模型判断。`off` 禁止启动新子 Agent，不中断已启动的任务；`auto` 按需委派。子任务会消耗用量。推理强度由 `/effort` 单独控制。旧 `ultra` 兼容为最高可用固定强度，未指定委派策略时沿用并行偏好。
-- `/effort persistent` 由用户在当前会话显式选择。OpenAI 官方直连 Astra 6.3 使用托管 `clock` 和 24 小时截止时间，不发送固定 effort；7bit 声明支持时使用 Sev **本地**截止时间和最高可用固定强度，不是官方托管模式。两者共享子任务预算（`persistentBudgetUsd` 默认 10 美元，按估算费用在下一步前暂停，不是账单硬上限），完成或阻塞就结束，不保证运行满 24 小时。
+- `/effort persistent` 由用户在当前会话显式选择。OpenAI 官方直连 Astra 6.3 使用托管 `clock` 和 24 小时截止时间，不发送固定 effort；7bit 声明支持时使用 Sev **本地**截止时间和最高可用固定强度，不是官方托管模式。两种模式下，主任务和子任务共享单轮软预算（`persistentBudgetUsd` 默认 10 美元，按估算费用在下一步前暂停，不是账单硬上限）。在网页控制台「设置 → 常用设置」填写 `0`，或运行 `sev config set persistentBudgetUsd 0`，可取消单轮费用限制，仍按用量计费，24 小时时限不变。完成或阻塞就结束，不保证运行满 24 小时。
 - `/fast on` 或 `--fast` 只给受支持的 OpenAI 官方直连模型的主请求启用额外收费的加速，不用于持续任务、子任务或摘要。`/fast off` 恢复自动档。用户级 `serviceTier` 默认 `auto`，可设为 `fast`；不支持的连接不会收到该参数，显式 `--fast` 则直接报错。实际档位看 `/status`。控制台在推理菜单中也可单独设置委派和加速。
 - `toolSearch` 默认 `auto`，当可用 MCP 工具至少 8 个时按需加载。`on` 另将部分低频工具纳入搜索，`off` 全量列出。支持的 OpenAI 直连使用托管 `tool_search`，其他端点由本地 `ToolSearch` 从当前 Agent 获准的工具中检索，下一步可调用。不会从其他会话获取工具。
 - 后台命令结束后通知原任务或空闲用户，不单独唤起模型。需要等待结果时 `BashOutput` 可传 `wait: true`（默认等待 120 秒，最多 600 秒）或指定毫秒数。重复的大段 Read、Grep、Glob 输出只在当前上下文中仍有完全相同原文时才引用；`force: true` 可重取。不会为了节省 token 提前压缩历史。

@@ -94,7 +94,7 @@ export const BASIC_SETTINGS = {
   subagentPromptCacheTtl: { default: '5m', legacy: 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL', description: 'Sub-agent, compaction and side-query prompt cache: 5m or 1h' },
   // `userOnly`: read from ~/.sev/settings.json only. It deletes the data of every project, so a project's
   // settings file (it comes with the repository) must not lower it.
-  persistentBudgetUsd: { default: 10, userOnly: true, description: 'Persistent only: pause before the next step at this estimated spend per user turn, in USD. Not a hard billing limit.' },
+  persistentBudgetUsd: { default: 10, userOnly: true, description: 'Persistent only: estimated spend per turn in USD before pausing (0 = unlimited). Not a hard billing limit.' },
   cleanupPeriodDays: { default: 30, userOnly: true, description: 'Days a conversation is kept after it was last used (then deleted with its traces, as in Claude Code; at least 1)' },
 };
 
@@ -119,9 +119,11 @@ const ENV_ONLY_KEYS = ['SEV_GATEWAY_URL', 'SEV_ONLINE', 'CLAUDE_CODE_MAX_OUTPUT_
 
 function basicValue(key, value) {
   if (key === 'persistentBudgetUsd') {
+    // Only explicit zero disables the budget: blank strings and underflow also coerce to 0.
+    if (value === 0 || (typeof value === 'string' && /^0+(?:\.0+)?$/.test(value.trim()))) return 0;
     const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
     if (Number.isFinite(n) && n > 0) return n;
-    throw new Error('persistentBudgetUsd must be a positive number in USD.');
+    throw new Error('persistentBudgetUsd must be a non-negative number in USD (0 = unlimited).');
   }
   if (key === 'cleanupPeriodDays') {
     const days = typeof value === 'number' ? value : /^\s*\d+\s*$/.test(String(value)) ? Number(value) : NaN;

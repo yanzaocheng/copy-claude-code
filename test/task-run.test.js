@@ -11,10 +11,39 @@ const { TaskRun, TaskLimit, activeRun, withRun } = await import('../src/core/tas
 const { BackgroundTasks } = await import('../src/core/tasks.js');
 const { AdmissionQueue, scheduleWorker } = await import('../src/core/scheduler.js');
 const { Agent } = await import('../src/core/agent.js');
-const { loadConfig } = await import('../src/config.js');
+const { loadConfig, settingsFiles, writeConfigSetting, unsetConfigSetting } = await import('../src/config.js');
 const config = loadConfig({ cwd, flags: { model: '7bit/gpt-6.3-astra', effort: 'persistent' } });
 const agent = (tools = []) => new Agent({ cwd, config, io: {}, systemPrompt: 'test', tools, model: () => config.model });
 const answer = () => ({ message: { role: 'assistant', content: [{ type: 'text', text: 'OK' }] }, stopReason: 'end_turn' });
+
+test('explicit zero removes only the persistent spend limit, including after handover', (t) => {
+  const key = 'persistentBudgetUsd';
+  const files = settingsFiles(cwd);
+  const start = () => TaskRun.start(loadConfig({ cwd, flags: { effort: 'persistent' } }));
+  assert.equal(start().limit, 10);
+  assert.throws(() => writeConfigSetting(files.project, key, 0), /only/);
+  for (const v of ['', '  ', false, null, -1, '1e-999', 'Infinity', 'bad']) {
+    assert.throws(() => writeConfigSetting(files.user, key, v), /non-negative/);
+  }
+  t.after(() => unsetConfigSetting(files.user, key));
+  for (const zero of [0, '0', '0.00']) {
+    writeConfigSetting(files.user, key, zero);
+    const task = start();
+    assert.equal(task.limit, 0);
+    assert.ok(task.deadline > Date.now());
+    task.charge(100);
+    const resumed = new TaskRun(task.snapshot());
+    assert.equal(resumed.spent, 100);
+    assert.equal(resumed.deadline, task.deadline);
+    assert.doesNotThrow(() => resumed.check());
+    assert.equal(resumed.canReserve(500), true);
+    assert.throws(() => new TaskRun({ ...task.snapshot(), deadline: Date.now() - 1 }).check(), /deadline/);
+  }
+  writeConfigSetting(files.user, key, '2.5');
+  const limited = start();
+  limited.charge(2.5);
+  assert.throws(() => limited.check(), /budget/);
+});
 
 test('a report uses the original ledger; another goal, report or restart cannot reset it', async () => {
   const a = agent();

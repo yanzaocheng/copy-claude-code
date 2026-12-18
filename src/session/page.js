@@ -368,12 +368,13 @@ export const remoteMethods = {
     const [models, efforts] = await Promise.all([webModelChoices(cfg), effortChoices(cfg, { cached: true })]);
     const effort = shownEffort(cfg);
     const caps = modelCapabilities(cfg.model, cfg);
+    const budget = cfg.persistentBudgetUsd === 0 ? '单轮预算不限' : `约 $${cfg.persistentBudgetUsd} 软预算`;
     return {
       model: cfg.model.id,
       models,
       effort,
       efforts: efforts.levels.map((e) => ({ value: e, label: e, ...(e === effort ? { current: true } : {}),
-        ...(e === 'persistent' ? { description: `${caps.persistentMode === 'hosted' ? 'OpenAI 托管' : 'Sev 本地限时，最高固定强度'} · 最长 24 小时 · 约 $${cfg.persistentBudgetUsd} 软预算` } : {}) })),
+        ...(e === 'persistent' ? { description: `${caps.persistentMode === 'hosted' ? 'OpenAI 托管' : 'Sev 本地限时，最高固定强度'} · 最长 24 小时 · ${budget}` } : {}) })),
       delegation: cfg.delegation,
       fast: caps.fast && effort !== 'persistent' ? cfg.serviceTier === 'fast' : null,
       prompt: this.runtime?.promptInfo?.() || { id: 'default', name: '默认提示词', mode: 'default', scope: 'default' },
