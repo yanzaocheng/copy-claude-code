@@ -89,6 +89,7 @@ export const BASIC_SETTINGS = {
   delegation: { default: 'auto', userOnly: true, description: 'Sub-agents: off, auto (judge each task), parallel (prefer concurrent independent work). Independent of reasoning effort.' },
   toolSearch: { default: 'auto', userOnly: true, description: 'Tool discovery: auto (large MCP catalogs), on (also defer specialist tools), or off (list everything).' },
   serviceTier: { default: 'auto', userOnly: true, description: 'Main requests to supported OpenAI models only: auto or fast (premium pricing). Other providers stay on auto.' },
+  terminalBell: { default: 'on', userOnly: true, description: 'Ring the interactive terminal bell when a task finishes: on or off.' },
   decisionModel: { default: '', description: 'Model for decisions and reviews, provider/model (e.g. 7bit/claude-fable-5-2): the Plan, architect and reviewer sub-agents run on it while the session works on its own model; empty or off: none (no architect and reviewer agents, Plan on the session model)' },
   promptCacheTtl: { default: '1h', legacy: 'CLAUDE_CODE_PROMPT_CACHE_TTL', description: 'Conversation prompt cache: 5m or 1h' },
   subagentPromptCacheTtl: { default: '5m', legacy: 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL', description: 'Sub-agent, compaction and side-query prompt cache: 5m or 1h' },
@@ -141,6 +142,7 @@ function basicValue(key, value) {
   if (key === 'delegation' && ['auto', 'off', 'parallel'].includes(normalized)) return normalized;
   if (key === 'toolSearch' && ['auto', 'off', 'on'].includes(normalized)) return normalized;
   if (key === 'serviceTier' && ['auto', 'fast'].includes(normalized)) return normalized;
+  if (key === 'terminalBell' && ['on', 'off'].includes(normalized)) return normalized;
   if (key === 'effort' && ['auto', 'default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(normalized)) return normalized;
   if ((key === 'promptCacheTtl' || key === 'subagentPromptCacheTtl') && normalizeTtl(normalized)) return normalized;
   throw new Error(`Invalid ${key}: ${text}. ${BASIC_SETTINGS[key].description}.`);
