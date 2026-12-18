@@ -348,6 +348,24 @@ table.list td.num, table.list th.num { text-align: right; font-variant-numeric: 
 .title-cell strong { display: block; font-weight: 600; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title-cell .path { color: var(--faint); font-family: var(--mono); font-size: 11.5px; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Task notifications stay separate from command feedback and never take keyboard focus. */
+.task-bell { position: relative; }
+.task-bell span:not(:empty) { position: absolute; top: -3px; right: -3px; min-width: 16px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: white; font: 600 11px/16px var(--sans, sans-serif); }
+.task-banner { position: fixed; z-index: 57; top: max(14px, env(safe-area-inset-top)); right: 16px; max-width: calc(100vw - 32px); display: flex; align-items: center; padding: 4px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow-lg); animation: toast-in .18s ease; }
+.task-banner [data-visit], .task-history button { display: flex; align-items: center; gap: 10px; padding: 9px 12px; min-width: 0; background: none; border: 0; border-radius: 9px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.task-banner [data-visit]:hover, .task-history button:hover { background: var(--hover); }
+:is(.task-banner, .task-history) strong { flex: none; color: var(--ok); }
+:is(.task-banner, .task-history button).attention strong { color: var(--warn); }
+:is(.task-banner, .task-history button).failed strong { color: var(--danger); }
+:is(.task-banner, .task-history) span { color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 30ch; }
+.task-banner b { flex: none; color: var(--accent-text); }
+.modal:has(.task-history) { width: min(450px, 100%); }
+.task-pref { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; }
+.task-pref input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.task-pref + [data-help], .task-history p { font-size: 13px; margin: 5px 0; }
+.task-history button { width: 100%; padding: 10px 6px; }
+.task-history small { margin-left: auto; color: var(--muted); }
+
 /* toast and modal */
 /* (at the top in the middle, where the notes of an update are: the user found the bottom right corner easy to miss) */
 .toast { position: fixed; top: 14px; left: 0; right: 0; z-index: 56; width: fit-content; max-width: min(600px, calc(100vw - 24px)); margin: 0 auto; padding: 10px 16px; border-radius: 12px; background: var(--text); color: var(--surface); font-size: 13.5px; line-height: 1.55; box-shadow: var(--shadow-lg); animation: toast-in .18s ease; }

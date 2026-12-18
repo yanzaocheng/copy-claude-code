@@ -922,7 +922,7 @@ export class Agent {
           this.io.notice?.(stopReason !== 'refusal' ? 'The model ended its turn without a reply.'
             : `The model declined this request (stop_reason: refusal) and gave no reply.${this.isSubagent ? '' : ' Press esc twice to go back and reword the message, or /compact or /clear to leave out the context that led to it.'}`, 'warn');
         }
-        return tracedReturn({ text: finalText, interrupted: false });
+        return tracedReturn({ text: finalText, interrupted: false, ...(!text || stopReason === 'refusal' ? { incomplete: true } : {}) });
       }
 
       commentaryEnds = 0;

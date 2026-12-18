@@ -209,22 +209,40 @@ export async function workspacePayload({ fresh = false } = {}) {
 
 // Global sidebar SSE hub (/api/workspace/events): replaces every open browser tab polling /api/sessions every 5s.
 // One shared async check broadcasts only when the serialized payload changes, and stops completely when no tab listens.
-const wsClients = new Set();
+const wsClients = new Map(); // res -> when this page subscribed
+const recentFinishIds = new Set();
 let wsLastJson = '';
 let wsPollTimer = null;
 let wsPingTimer = null;
 let wsNotifyTimer = null;
 let wsSending = false;
 
+// Hosted tasks push immediately. For CLI processes, pick up actual finish records
+// from the existing peer snapshot; never infer a finish from a disappearing peer.
+export function publishTaskFinish(event) {
+  if (!wsClients.size || !event?.id || recentFinishIds.has(event.id)) return;
+  recentFinishIds.add(event.id);
+  if (recentFinishIds.size > 256) recentFinishIds.delete(recentFinishIds.values().next().value);
+  const frame = `event: task-finished\ndata: ${JSON.stringify(event)}\n\n`;
+  for (const [res, since] of wsClients) {
+    if (event.at < since || res.destroyed || res.writableEnded) continue;
+    try { res.write(frame); } catch { wsClients.delete(res); }
+  }
+}
+
 async function broadcastWorkspace({ fresh = false, force = false } = {}) {
   if (!wsClients.size || wsSending) return;
   wsSending = true;
   try {
-    const json = JSON.stringify(await workspacePayload({ fresh }));
+    const payload = await workspacePayload({ fresh });
+    for (const { status } of payload.live) {
+      if (Array.isArray(status?.recentFinishes)) for (const event of status.recentFinishes) publishTaskFinish(event);
+    }
+    const json = JSON.stringify(payload);
     if (!force && json === wsLastJson) return;
     wsLastJson = json;
     const frame = `event: workspace\ndata: ${json}\n\n`;
-    for (const res of [...wsClients]) {
+    for (const res of wsClients.keys()) {
       try { if (!res.destroyed && !res.writableEnded) res.write(frame); } catch { wsClients.delete(res); }
     }
   } catch { /* next tick */ } finally { wsSending = false; }
@@ -244,7 +262,7 @@ export function notifyWorkspace({ invalidate = false } = {}) {
 export function subscribeWorkspace(res, { opened = () => {}, closed = () => {} } = {}) {
   res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.write('retry: 3000\n\n');
-  wsClients.add(res);
+  wsClients.set(res, Date.now());
   opened();
   if (!wsPollTimer) {
     wsPollTimer = setInterval(() => broadcastWorkspace(), 4000);
@@ -252,7 +270,7 @@ export function subscribeWorkspace(res, { opened = () => {}, closed = () => {} }
   }
   if (!wsPingTimer) {
     wsPingTimer = setInterval(() => {
-      for (const c of [...wsClients]) {
+      for (const c of wsClients.keys()) {
         try { if (!c.destroyed && !c.writableEnded) c.write(': ping\n\n'); } catch { wsClients.delete(c); }
       }
     }, 25_000);

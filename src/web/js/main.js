@@ -7,6 +7,7 @@ import { view, mobileLayout, app } from "./view.js";
 import { route } from "./router.js";
 import { loadWorkspace, watchWorkspace, workspaceLive, wireSidebar } from "./workspace.js";
 import { scheduleUpdateCheck, updateCardShowsReload } from "./update.js";
+import { initNotifications } from "./notifications.js";
 import "./dock.js";
 
 const theme = localStorage.getItem("cpTheme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -18,6 +19,7 @@ $("#themeToggle").addEventListener("click", () => {
 });
 window.addEventListener("hashchange", route);
 wireSidebar();
+initNotifications();
 // the account's menu: settings and the other pages
 export function showUserMenu(open) {
   $("#userMenu").classList.toggle("hidden", !open);

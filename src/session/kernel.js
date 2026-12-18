@@ -91,6 +91,8 @@ export class SessionKernel {
     this.driven = driven;
     this.selfCheck = selfCheck;
     this.views = []; // what is told about the session's events (see session/events.js)
+    this.recentFinishes = []; // small, in-memory bridge for terminal sessions monitored by the console
+    this.reportedTasks = new WeakSet();
     // the session's work: what runs, what stops it, what was queued, the questions open (see session-control.js)
     this.control = new SessionControl({ onChange: () => this.changed(), onIdle: () => this.sendWhatWaited() });
     this.active = []; // running tool entries, in call order
@@ -648,6 +650,25 @@ export class SessionKernel {
     this.notice(text, kind);
   }
 
+  // Completion is a task boundary, not a change to idle. A worker report or a restart
+  // may resume the same task. Never forward a prompt, answer or error to a lock screen.
+  reportTaskEnd(result, error, signal) {
+    const task = this.agent?.lastTask;
+    if (!task || this.reportedTasks.has(task) || this.exiting || this.selfCheck || signal.aborted || this.restartRequest?.continueTurn ||
+        result?.interrupted || result?.rejected || task.phase === 'waiting_agent' || task.phase === 'cancelled') return;
+    let status;
+    if (task.phase === 'paused') status = 'attention';
+    else if (error || task.phase === 'failed') status = 'failed';
+    else if (result && task.phase === 'completed') {
+      status = result.incomplete || ['pending', 'failed', 'blocked', 'unverified'].includes(task.verification?.status) ? 'attention' : 'completed';
+    } else return;
+    this.reportedTasks.add(task);
+    const event = { id: task.id, at: Date.now(), status, sessionId: this.store.id, peerId: this.peers?.id || null,
+      dir: path.basename(this.store.dir), project: path.basename(this.cwd) || 'Sev' };
+    if (!this.host) this.recentFinishes = [...this.recentFinishes, event].slice(-8);
+    this.emit('task-finished', event);
+  }
+
   // `claimed`: the turn startTurn claimed (see SessionControl.claim).
   async runAgent(content, { peers = [], claimed = false, task } = {}) {
     this.used = true; // (see inUse)
@@ -687,6 +708,7 @@ export class SessionKernel {
           this.markTurn(text);
         }
         this.answerPeers(result, error);
+        this.reportTaskEnd(result, error, signal);
       }
     }).catch((e) => this.logError(e)); // (refused: other work holds the session, which is a bug to show)
   }

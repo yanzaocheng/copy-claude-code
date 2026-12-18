@@ -136,7 +136,7 @@ async function serve() {
   // changed)
   const etags = Object.fromEntries([...VENDOR, ...new Set([...PUBLIC_ASSETS.values()].map(([file]) => file))].map((f) => [f, `"${crypto.createHash('sha1').update(pages[f]).digest('base64url').slice(0, 16)}"`]));
   const pty = await import('./pty.js');
-  const { routes, useHost, subscribeWorkspace } = await import('./api.js');
+  const { routes, useHost, subscribeWorkspace, publishTaskFinish } = await import('./api.js');
   const data = await import('./data.js');
   const ra = await import('./remote-access.js');
   const { SessionHost } = await import('./host.js');
@@ -531,6 +531,7 @@ async function serve() {
   // restart: once the sessions are idle a new server takes over, on the same port and with the same secret (an open
   // page keeps working, with the new page code, read from disk at every load), and takes the sessions up again.
   host = new SessionHost({
+    onTaskFinished: publishTaskFinish,
     restartProcess: () => {
       tunnel?.close();
       server.close();
