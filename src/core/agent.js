@@ -60,7 +60,7 @@ export function persistLargeOutput(root, id, text) {
 export const IDLE_CLEARING = { idleMs: 65 * 60_000, keep: 5, atLeast: 20_000 };
 export const CLEARED = '[Old tool result content cleared]';
 // (Browser: an old snapshot or screenshot shows a page as it no longer is; REPL and Processes print like a command.)
-const CLEARABLE_TOOLS = new Set(['Read', 'Bash', 'BashOutput', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Edit', 'MultiEdit', 'Write', 'Browser', 'REPL', 'Processes']);
+const CLEARABLE_TOOLS = new Set(['Read', 'Bash', 'BashOutput', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Edit', 'MultiEdit', 'Write', 'Browser', 'VisualCheck', 'REPL', 'Processes']);
 const MIN_CLEAR_TOKENS = 100; // a smaller result is left as it is: clearing it gains next to nothing
 // What the model itself wrote into old tool calls goes the same way: after the results were cleared it was the
 // larger half of a long conversation (traces 2026-10-31..11-10: files written, edits and inline scripts made up
@@ -440,6 +440,7 @@ export class Agent {
     const caps = modelCapabilities(this.model, this.config);
     const mode = this.config.effort === 'persistent';
     const allowed = this.tools.filter((tool) => (tool.name !== 'Task' || this.config.delegation !== 'off') &&
+      (!tool.available || tool.available(this.config, this.model)) &&
       (tool.name !== 'ApplyPatch' || caps.nativeResponses) &&
       (tool.name !== 'Effort' || (!mode && modelEffortLevels(this.model, this.config).length)));
     if (caps.hostedSearch) return allowed;
@@ -805,6 +806,13 @@ export class Agent {
       this.noteUserTurn(userContent);
       const guidance = this.task.verification?.begin(userContent);
       if (guidance) this.addReminder(guidance);
+      if (this.tools.some((t) => t.name === 'VisualCheck')) {
+        const plan = this.task.delivery?.begin(userContent, this.task, {
+          delegate: this.config.delegation !== 'off' && this.tools.some((t) => t.name === 'Task'),
+          images: this.tools.some((t) => t.name === 'ImageGen' && t.available?.(this.config, this.model)),
+        });
+        if (plan) this.addReminder(plan);
+      }
       if (this.task.deadline) {
         const budget = this.task.limit === 0 ? 'no spending limit' : `$${this.task.limit} soft budget`;
         this.io.notice?.(`Persistent task · deadline ${new Date(this.task.deadline).toISOString()} · ~$${this.task.spent.toFixed(2)} spent · ${budget}.`);
@@ -928,7 +936,7 @@ export class Agent {
       commentaryEnds = 0;
       this.task.check();
       this.transition(toolUses.every((t) => t.name === 'Task' || t.name === 'TaskOutput') ? 'waiting_agent'
-        : toolUses.some((t) => t.name === 'AskUserQuestion') ? 'waiting_user' : 'waiting_tools');
+        : toolUses.some((t) => t.name === 'AskUserQuestion' || t.name === 'ImageGen') ? 'waiting_user' : 'waiting_tools');
       const outcome = await this.runTools(toolUses, signal);
       const resultContent = [...outcome.results];
       // (stopped: what the user queued is not folded into the interrupted step, where no reply would follow; it stays
@@ -939,6 +947,8 @@ export class Agent {
       if (!this.isSubagent) resultContent.push(...this.drainNotifications());
       const check = !this.isSubagent && !outcome.interrupted && this.task.verification?.takeReminder();
       if (check) resultContent.push({ type: 'text', text: `<system-reminder>${check}</system-reminder>` });
+      const review = !this.isSubagent && !outcome.interrupted && this.task.delivery?.takeReminder(this.task);
+      if (review) resultContent.push({ type: 'text', text: `<system-reminder>${review}</system-reminder>` });
       const todoNote = outcome.interrupted ? null : this.todoRecall(toolUses);
       if (todoNote) resultContent.push({ type: 'text', text: todoNote });
       if (outcome.interrupted) {
@@ -962,6 +972,8 @@ export class Agent {
         const notice = v?.finalNotice();
         if (notice) this.io.notice?.(notice, ['passed', 'observed'].includes(v.status) ? 'info' : 'warn');
         if (v && v.status !== 'inactive') this.trace?.append?.('outcome', { task_id: this.task.id, turn_id: traceTurnId, status: v.status, checks: v.checks.length });
+        const review = this.task.delivery;
+        if (review?.gaps) this.io.notice?.(`VisualCheck: ${review.gaps}.`, 'warn');
       }
       if (!this.isSubagent && (phase === 'paused' || phase === 'cancelled')) this.task.cancel();
       this.trace?.turnEnd({
@@ -1123,7 +1135,7 @@ export class Agent {
     for (const tu of toolUses) {
       const tool = map.get(tu.name);
       const read = !!tool?.readOnly && tool.name !== 'AskUserQuestion';
-      const file = fileBatch && resources(tool, tu.input, this.makeCtx(signal)).length > 0;
+      const file = fileBatch && !tool?.interactive && resources(tool, tu.input, this.makeCtx(signal)).length > 0;
       const last = batches.at(-1);
       if (last && ((read && last.read) || (file && last.file))) {
         last.items.push(tu);
@@ -1234,7 +1246,7 @@ export class Agent {
         return fail(invalid, { validation_error: true, error_type: 'tool_validation' });
       }
 
-      // Nothing is ever asked: tools run right away (a PreToolUse hook can still block one).
+      // A hook can veto a tool before its own interaction (e.g. image billing).
       if (this.hooks?.has('PreToolUse')) {
         const h = await this.hooks.run('PreToolUse', { tool_name: tool.name, tool_input: input }, { cwd: this.cwd, signal });
         for (const w of h.warnings) this.io.notice?.(w, 'warn');
@@ -1253,6 +1265,8 @@ export class Agent {
       this.toolUseCount++;
       const handle = this.io.toolStart?.(tu, tool, input, this) || {};
       ctx.onProgress = (p, meta) => handle.progress?.(p, meta);
+      const review = this.task?.delivery;
+      const revision = review?.revision;
       let result;
       try {
         result = await tool.call(input, ctx);
@@ -1266,6 +1280,10 @@ export class Agent {
       if (!this.isSubagent) this.task?.verification?.observe(tu, result);
       // Images from any tool (MCP servers, say) fit what the API takes before they join the conversation.
       if (Array.isArray(result.content)) await fitImagesIn(result.content, { preserveOriginal: modelCapabilities(this.model, this.config).originalImages });
+      if (review && !this.isSubagent && tool.name === 'VisualCheck') review.capture(input, result, revision);
+      if (review && tool.editsFiles && !result.isError && this.tools.some((t) => t.name === 'VisualCheck')) {
+        review.edited(resources(tool, input, ctx));
+      }
       handle.done?.(result);
       let content = typeof result.content === 'string' ? (result.content || '(no output)') : result.content;
       if (content === undefined || content === null || (Array.isArray(content) && !content.length)) content = '(no output)';

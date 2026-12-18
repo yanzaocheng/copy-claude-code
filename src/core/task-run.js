@@ -3,6 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { Verification } from './verification.js';
+import { DeliveryReview } from './delivery.js';
 
 const execution = new AsyncLocalStorage();
 const DAY = 86_400_000;
@@ -14,7 +15,7 @@ export class TaskLimit extends Error {
 }
 
 export class TaskRun {
-  constructor({ id = randomUUID(), deadline = 0, limit = 0, spent = 0, sessionId = null, verification } = {}) {
+  constructor({ id = randomUUID(), deadline = 0, limit = 0, spent = 0, sessionId = null, verification, delivery } = {}) {
     this.id = id;
     this.sessionId = sessionId;
     this.deadline = deadline;
@@ -23,6 +24,7 @@ export class TaskRun {
     this.reserved = 0;
     this.phase = 'created';
     this.verification = new Verification(verification);
+    this.delivery = new DeliveryReview(delivery);
     this.controller = new AbortController();
     if (deadline && deadline > Date.now()) {
       this.signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(Math.max(0, Math.min(DAY, deadline - Date.now())))]);
@@ -37,7 +39,8 @@ export class TaskRun {
   snapshot() {
     const { id, deadline, limit, spent, sessionId } = this;
     const verification = this.verification.snapshot();
-    return { id, deadline, limit, spent, sessionId, ...(verification && { verification }) };
+    const delivery = this.delivery.snapshot();
+    return { id, deadline, limit, spent, sessionId, ...(verification && { verification }), ...(delivery && { delivery }) };
   }
 
   cancel() { this.controller.abort(); }

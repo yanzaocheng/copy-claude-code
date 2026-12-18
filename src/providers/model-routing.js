@@ -186,9 +186,9 @@ export function outputLimit(config, model, native = !!responsesRoute(model) && !
 }
 
 // Common request policy, before either protocol chooses its own wire fields.
-export function requestSettings(config, { model, maxTokens, effort }, native) {
+export function requestSettings(config, { model, maxTokens, effort = config.effort }, native) {
   const toCodex = providerOf(model) === GATEWAY_PROVIDER && /^gpt-/i.test(model.id);
-  const selected = (effort === undefined ? config.effort : effort) || (toCodex ? defaultEffort(model, config) : null);
+  const selected = effort || (toCodex ? defaultEffort(model, config) : null);
   let level = effortToSend(config, model, selected);
   if (selected === 'persistent' && (!native || level !== 'persistent')) {
     throw new APIError('Persistent reasoning requires a supported OpenAI Responses model. Select a fixed /effort for this route.', { status: 400, retryable: false });
@@ -197,5 +197,5 @@ export function requestSettings(config, { model, maxTokens, effort }, native) {
   // Keep fixed reasoning enabled there; never send a fictional 'disabled' effort.
   if (level === 'persistent' && responsesRoute(model) === GATEWAY_PROVIDER) level = effortToSend(config, model, 'max');
   const limit = maxTokens ? Math.min(maxTokens, outputCaps.get(modelKey(config, model)) || Infinity) : outputLimit(config, model, native);
-  return { maxTokens: limit, effort: level, toCodex };
+  return { maxTokens: limit, effort: level, selectedEffort: effort, toCodex };
 }

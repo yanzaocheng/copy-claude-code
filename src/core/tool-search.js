@@ -1,6 +1,6 @@
 // A projection of this agent's *already allowed* tools. Discovery never imports a
 // server, executes the selected tool, or looks in another agent's registry.
-const specialists = new Set(['NotebookEdit', 'Processes', 'ListPeers', 'MessagePeer', 'REPL', 'Browser']);
+const specialists = new Set(['NotebookEdit', 'Processes', 'ListPeers', 'MessagePeer', 'REPL', 'Browser', 'VisualCheck', 'ImageGen']);
 const isMcp = (name) => name.startsWith('mcp__');
 export function deferredNames(tools, mode = 'auto') {
   if (mode === 'off') return new Set();

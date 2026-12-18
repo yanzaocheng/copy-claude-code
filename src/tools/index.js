@@ -4,6 +4,8 @@ import { makeBashTool, BashOutputTool, KillShellTool } from './bash.js';
 import { GlobTool, GrepTool } from './search.js';
 import { makeWebFetchTool, WebSearchTool } from './web.js';
 import { makeBrowserTool, browserToolEnabled } from './browser.js';
+import { VisualCheckTool } from './visual-check.js';
+import { ImageGenTool } from './image-gen.js';
 import { makeReplTool } from './code.js';
 import { ProcessesTool } from './processes.js';
 import { TodoWriteTool, AskUserQuestionTool } from './interaction.js';
@@ -37,7 +39,8 @@ export function buildTools(config, { agents, skills, mcpTools = [], restart = fa
     NotebookEditTool,
     makeWebFetchTool(config),
     WebSearchTool,
-    ...(browserToolEnabled(config) ? [makeBrowserTool()] : []),
+    ...(browserToolEnabled(config) ? [makeBrowserTool(), VisualCheckTool] : []),
+    ImageGenTool,
     TodoWriteTool,
     VerifyTool,
     BashOutputTool,
@@ -51,7 +54,7 @@ export function buildTools(config, { agents, skills, mcpTools = [], restart = fa
 }
 
 // Effort: a sub-agent shares the main agent's settings, so it must not change them.
-const NEVER_FOR_SUBAGENTS = new Set(['TaskOutput', 'TaskStop', 'TodoWrite', 'Verify', 'AskUserQuestion', 'Restart', 'Effort', 'ListPeers', 'MessagePeer']);
+const NEVER_FOR_SUBAGENTS = new Set(['TaskOutput', 'TaskStop', 'TodoWrite', 'Verify', 'AskUserQuestion', 'Restart', 'Effort', 'ListPeers', 'MessagePeer', 'ImageGen']);
 
 // Tools for a sub-agent. `allowTask`: it is below the nesting limit, so it may start sub-agents of its own.
 export function toolsForSubagent(allTools, def, { allowTask = false } = {}) {

@@ -10,9 +10,11 @@ import { activeRun, TaskLimit } from '../core/task-run.js';
 import { models } from '../core/scheduler.js';
 import { isAbort } from './messages.js';
 import { createTransport } from './transports.js';
+import { observeEffort } from './effort-report.js';
 import { costOf, costAt, listedPrice } from './pricing.js';
 
 export { APIError, isAbort };
+export { lastEffortReport } from './effort-report.js';
 export { getClient, buildParams, cacheRefusals } from './messages.js';
 export { modelRoute, modelCapabilities, CLAUDE_EFFORTS, GENERIC_EFFORTS, defaultEffort, effortSupported,
   effortToSend, modelEffortLevels, outputLimit, parseMaxTokensLimit } from './model-routing.js';
@@ -81,6 +83,7 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
   const task = context?.task;
   task?.check();
   if (task) signal = signal ? AbortSignal.any([signal, task.signal]) : task.signal;
+  const effortReport = observeEffort(config, request, context);
   let transport = await createTransport(config, request, signal);
   const retryState = { attempt: 0, rateLimitHits: 0, waitedMs: 0, overloaded: 0, overloadedWaitMs: 0 };
   let paused = null; // the plan of the pause in progress (see planRetry)
@@ -96,18 +99,20 @@ export async function streamMessage(config, request, { signal, onEvent = () => {
     try {
       return await models.run({ signal, task, reserve, group: transport.ep.provider, priority: !context ? 2 : context.depth ? 1 : 0 }, async () => {
         const startedAt = Date.now();
-        const consume = await transport.open({ signal, onEvent: (ev) => { emitted = true; onEvent(ev); }, onCut: bill });
+        const consume = await transport.open({ signal, onEvent: (ev) => { emitted = true; onEvent(ev); }, onCut: bill, effortReport });
         if (paused) {
           const overloaded = paused.overloaded;
           paused = null;
           onEvent({ type: 'rate_limit_resume', waitedMs: overloaded ? retryState.overloadedWaitMs : retryState.waitedMs, ...(overloaded ? { overloaded } : {}), ...(woken ? { woken } : {}) });
         }
         const result = await consume();
+        effortReport?.settle(result);
         const model = result.model || requested.id;
         const cost = bill(model, result.usage, result.sentTier ? result.effectiveTier || result.sentTier : null);
         return { ...result, model, cost, cache: { ...result.cache, at: startedAt } };
       });
     } catch (raw) {
+      effortReport?.settle();
       if (raw instanceof TaskLimit) throw raw;
       if (signal?.aborted || isAbort(raw)) {
         throw Object.assign(new Error('aborted'), { name: 'AbortError', partial: raw?.partial || [] });

@@ -153,10 +153,12 @@ export async function runPrint({ prompt, flags, cwd, stdout = process.stdout, st
   const a = runtime.agent;
   const used = a.totalUsage(); // sub-agents and compactions are billed too
   if (format === 'json' || format === 'stream-json') {
+    const visualCheck = a.lastTask?.delivery?.summary();
     emit({
       type: 'result',
       is_error: false,
       result: result.text,
+      ...(visualCheck && { visualCheck }),
       ...(a.lastTask?.verification?.status && a.lastTask.verification.status !== 'inactive' ? {
         verification: { status: a.lastTask.verification.status, checks: a.lastTask.verification.checks.map(({ name, status }) => ({ name, status })) },
       } : {}),

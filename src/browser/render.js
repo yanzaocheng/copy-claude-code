@@ -180,6 +180,33 @@ export function closeRenderer() {
   killTree(b.child).finally(() => removeDir(b.dir));
 }
 
+// Borrow the pipe, not WebFetch's profile, tabs or network settings. Cancelling a check must not cancel a shared
+// browser startup. If we leave before it finishes, account for an unused browser just as after the last page.
+export async function withRenderContext({ signal, proxyServer, proxyBypassList }, run) {
+  if (signal?.aborted) throw abortError();
+  const b = await new Promise((resolve, reject) => {
+    const cancel = () => reject(abortError());
+    signal?.addEventListener('abort', cancel, { once: true });
+    ensureBrowser().then((b) => {
+      if (signal?.aborted) scheduleClose(b);
+      else resolve(b);
+    }, reject).finally(() => signal?.removeEventListener('abort', cancel));
+  });
+  b.busy++;
+  clearTimeout(b.idleTimer);
+  let browserContextId;
+  try {
+    // Don't lose the id on cancellation: dispose the entire context (including popups) even if attaching fails.
+    ({ browserContextId } = await b.cdp.send('Target.createBrowserContext', { disposeOnDetach: true, proxyServer, proxyBypassList }, { timeoutMs: 3000 }));
+    await b.cdp.send('Browser.setDownloadBehavior', { browserContextId, behavior: 'deny' }, { signal, timeoutMs: 3000 });
+    return await run({ cdp: b.cdp, browserContextId, ua: b.ua, meta: b.meta });
+  } finally {
+    if (browserContextId) await b.cdp.send('Target.disposeBrowserContext', { browserContextId }, { timeoutMs: 1500 }).catch(() => {});
+    b.busy--;
+    scheduleClose(b);
+  }
+}
+
 // `url` opened in the headless browser: {html, finalUrl, title, status, statusText, challenge}. `status` is the
 // main document's (a check page's 403 that went on to the page by itself is the page's 200 by then); `challenge`:
 // the page is still a check page, one that wants a person. Throws when the page cannot be opened at all (a network

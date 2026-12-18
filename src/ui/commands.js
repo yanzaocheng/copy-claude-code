@@ -17,6 +17,8 @@ import { listBackgroundShells } from '../tools/bash.js';
 import { estimateTokens } from '../core/agent.js';
 import { messageTokens } from '../core/context-meter.js';
 import { modelCapabilities, modelRoute, quickQuery, cacheRefusals, defaultEffort, effortToSend, modelEffortLevels, outputLimit } from '../providers/api.js';
+import { effortSelection, lastEffortReport } from '../providers/effort-report.js';
+import { responsesRoute } from '../providers/model-routing.js';
 import { hasRipgrep } from '../utils/shell.js';
 import { displayPath, normalizeDir, resolvePath } from '../utils/paths.js';
 import { cleanName, machineName } from '../remote/peers.js';
@@ -27,6 +29,26 @@ import { rewind, promptAt } from '../core/checkpoints.js';
 import { runSelfCheck } from '../restart.js';
 
 export { modelChoices, webModelChoices, refreshModelLists, effortChoices };
+
+function effortLines({ responses, compatibility }) {
+  const lines = [];
+  const state = (r) => [r.attempts > 1 && `${r.attempts} attempts`, r.status !== 'ok' && r.status,
+    r.fallback === 'upstream_effort' ? 'effort mismatch' : r.fallback]
+    .filter(Boolean).map((label) => ` · ${label}`).join('');
+  if (responses) {
+    const { selected, sent, reported, persistentMode } = responses;
+    const mode = persistentMode === 'client' ? ' (Sev deadline)' : persistentMode === 'hosted' ? ' (hosted)' : '';
+    lines.push(`Responses · selected ${selected}${mode}${state(responses)}`,
+      `HTTP reasoning.effort: ${sent ?? 'omitted'}${persistentMode === 'hosted' ? ' · reasoning.experimental.persistent' : ''}`,
+      `response.reasoning.effort: ${reported} (endpoint metadata, not verified upstream)`);
+  }
+  if (compatibility) {
+    const chat = compatibility.protocol === 'openai';
+    lines.push(`Responses unavailable → ${chat ? 'Chat Completions' : 'Messages'} · selected ${compatibility.selected}${state(compatibility)}`,
+      `HTTP ${chat ? 'reasoning_effort' : 'output_config.effort'}: ${compatibility.sent ?? 'omitted'}`);
+  }
+  return lines;
+}
 
 // The keys and prefixes of the input box, for /help and "?".
 export function shortcutsHelp() {
@@ -339,22 +361,28 @@ export function buildCommands(app) {
     get argHint() {
       const cfg = app.runtime.config;
       const levels = modelEffortLevels(cfg.model, cfg);
-      return levels.length ? `[${levels.join('|')}|auto|default]` : '';
+      return levels.length ? `[${levels.join('|')}|auto|default|status]` : 'status';
     },
-    description: 'Set reasoning effort for this conversation (/effort default: the one new conversations get)',
+    description: 'Set reasoning effort (/effort default: new conversations; /effort status: last Responses request)',
     async run(args) {
       const cfg = app.runtime.config;
       const model = cfg.model;
       const id = model.id;
+      let choice = args.trim().toLowerCase();
+      // Read-only, including on the gateway: don't refresh the picker's model list.
+      if (choice === 'status') {
+        const report = lastEffortReport(cfg, model);
+        return out([`Current selection: ${effortSelection(cfg.effort)}`,
+          ...(report ? effortLines(report) : ['No main Responses request recorded for this session and model.'])]);
+      }
       const { levels, options } = await effortChoices(cfg);
       if (!levels.length) { out(c.dim(`${id} does not support reasoning effort.`)); return; }
-      let choice = args.trim().toLowerCase();
       if (!choice) {
         const fallback = defaultEffort(model, cfg);
         // A level this model does not take goes out as the nearest one it does.
         const sent = effortToSend(cfg, model, cfg.effort);
         const current = !cfg.effort ? c.bold(`auto (${fallback ? `model default: ${fallback}` : 'not sent'})`)
-          : `${c.bold(cfg.effort)}${sent !== cfg.effort ? c.yellow(` (${id} does not take it: sent as ${sent})`) : ''}`;
+          : `${c.bold(cfg.effort)}${sent !== cfg.effort ? c.yellow(` (${id} does not take it: maps to ${sent})`) : ''}`;
         choice = await app.showDialog(new SelectDialog({
           title: `Reasoning effort · ${id}`,
           question: `Current: ${current}`,
@@ -653,8 +681,16 @@ export function buildCommands(app) {
       const mem = memoryFiles(app.cwd);
       const mcp = app.runtime.mcp.status();
       const last = app.runtime.agent.lastTransport;
+      const report = lastEffortReport(cfg);
+      const review = (app.runtime.agent.task || app.runtime.agent.lastTask)?.delivery?.summary();
       const caps = modelCapabilities(cfg.model, cfg);
-      const same = last && last.provider === cfg.model.provider && last.model === cfg.model.id;
+      // lastTransport alone survives /clear and cannot identify the session or
+      // the account that sent a Responses request (including a learned fallback).
+      const attempt = report?.compatibility || report?.responses;
+      const same = last && last.provider === cfg.model.provider && last.model === cfg.model.id &&
+        (attempt ? attempt.status === 'ok' && last.protocol === (attempt.protocol || 'responses')
+          : last.protocol !== 'responses' && !responsesRoute(cfg.model));
+      const reasoning = same && Number.isFinite(last.reasoning) ? ` · ${last.reasoning} reasoning tokens` : '';
       const customPrompt = loadCustomPrompt(app.cwd, { id: cfg.promptOverride });
       const row = (k, v) => `${c.dim(padEnd(k, 18))} ${v}`;
       log([
@@ -667,21 +703,23 @@ export function buildCommands(app) {
         row('Connected', [...(gatewayLogin(cfg.gatewayUrl) ? [`7bit.fun ${c.dim(`(${gatewayLogin(cfg.gatewayUrl).account?.email || 'key of this machine'}; /cost shows the balance)`)}`] : []), ...connectedProviders().map((p) => p.name)].join(', ') || c.red('no provider (/connect)')),
         row('Model', `${cfg.model.label} ${c.dim(`(sent as "${cfg.model.id}", ${formatTokens(cfg.model.contextWindow)} context)`)}`),
         row('Protocol', modelRoute(cfg, cfg.model)?.protocol || 'not connected'),
-        row('Effort', cfg.effort === 'persistent' ? `persistent (${caps.persistentMode || 'unsupported'})` : cfg.effort || 'auto'),
+        row('Effort', cfg.effort === 'persistent' ? `persistent (${caps.persistentMode || 'unsupported'})` : effortSelection(cfg.effort)),
         row('Delegation', cfg.delegation),
         row('Outcome checks', (app.runtime.agent.task || app.runtime.agent.lastTask)?.verification?.status || 'inactive'),
+        ...(review ? [row('VisualCheck', [review.profile, ...review.views, review.interacted && 'interaction', review.gaps].filter(Boolean).join(' · '))] : []),
         row('Tool search', `${cfg.toolSearch} · ${caps.hostedSearch ? 'hosted' : 'local'}`),
         row('Fast', caps.fast ? cfg.effort === 'persistent' ? 'inactive during persistent' : cfg.serviceTier : 'unavailable on this route'),
         ...(same && (last.sentTier || last.effectiveTier) ? [row('Last tier', `sent ${last.sentTier || 'auto'} · reported ${last.effectiveTier || 'unknown'}`)] : []),
         row('Audio / video', caps.audioInput ? 'direct · sev -p --audio / --video' : 'not available on this route'),
-        ...(same ? [row('Last request', `${last.protocol} · sent ${last.sent || '–'} · reported ${last.effective || 'unknown'}${last.reasoning != null ? ` · ${last.reasoning} reasoning tokens` : ''}${last.fallback ? ` · ${last.fallback}` : ''}`)] : []),
+        ...(report ? effortLines(report).map((line, i) => row(i ? '' : 'Last request', line + (i ? '' : reasoning)))
+          : same ? [row('Last request', `${last.protocol} · sent ${last.sent || '–'} · reported ${last.effective || 'unknown'}${reasoning}${last.fallback ? ` · ${last.fallback}` : ''}`)] : []),
         row('System prompt', app.flags.systemPrompt !== undefined ? 'command line override'
           : customPrompt ? `${customPrompt.name} (${customPrompt.mode === 'append' ? 'append' : 'replace'} · ${customPrompt.file})`
           : 'built-in default'),
         row('Max output', cfg.model.provider === '7bit' && /^gpt-/.test(cfg.model.id) ? `gateway estimate ${formatTokens(cfg.maxOutputTokens)} (not a generation cap)` : formatTokens(outputLimit(cfg, cfg.model))),
         row('Prompt cache', cfg.promptCachingDisabled() ? 'off (DISABLE_PROMPT_CACHING)' : `on · TTL ${cfg.cacheTtl('main')} for the conversation, ${cfg.cacheTtl('other')} for sub-agents and compaction${cacheRefusals(cfg, cfg.model).length ? c.yellow(` · the endpoint refused: ${cacheRefusals(cfg, cfg.model).join(', ')}`) : ''}${app.runtime.systemPromptStale ? c.dim(' · memory/config changes reach the system prompt at /clear or /compact') : ''}`),
         row('Auto-compact', `at ${formatTokens(cfg.compactWindow())} tokens (the window, less room for the summary)`),
-        row('Access', 'full (no permission prompts)'),
+        row('Access', 'full (ImageGen requires separate approval)'),
         row('Checkpoints', `${app.runtime.checkpoints.list().length} (/rewind)`),
         row('Shell', `${app.runtime.shell.name} ${c.dim(app.runtime.shell.path)}`),
         row('ripgrep', hasRipgrep(cfg) ? 'yes' : 'no (using JS fallback)'),

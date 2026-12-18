@@ -4,6 +4,37 @@
 
 import { taskResultText } from '../core/tasks.js';
 import { EFFORTS } from '../core/agents.js';
+import { resolvePath } from '../utils/paths.js';
+import { isAstra63, modelEffortLevels } from '../providers/model-routing.js';
+
+const specialties = {
+  gameplay: 'Own the simulation and rules. Keep rendering separate; check the important state transitions and a complete run with reproducible inputs.',
+  scene: 'Own the environment. Use layered depth, material variation and consistent lighting. Keep play areas readable and cache static detail.',
+  actors: 'Own characters and motion. Make silhouettes and poses readable at actual size, animate state changes and impacts, and share the agreed style.',
+  interface: 'Own layout and interaction. Check responsive hierarchy, touch targets, feedback and edge states at actual display sizes.',
+  service: 'Own the service contract and behavior. Test real success and failure paths without using production data or irreversible actions.',
+};
+
+// Coordinate declared write sets across both foreground and background jobs.
+// These are scheduling claims, not a sandbox or a substitute for file locks.
+const claims = new WeakMap();
+function assign(input, ctx) {
+  const { role, files } = input.assignment;
+  if (input.subagent_type !== 'general-purpose' || !Object.hasOwn(specialties, role) || !Array.isArray(files) ||
+      !files.length || files.length > 32 || files.some((f) => typeof f !== 'string' || !f.trim() || /[\x00-\x1f*?]/.test(f))) {
+    throw new Error('An assignment needs general-purpose, a supported role and 1–32 literal file paths.');
+  }
+  const group = ctx.task || ctx.agent;
+  const active = claims.get(group) || new Set();
+  const paths = files.map((file) => resolvePath(file, ctx.cwd)).map((p) => process.platform === 'win32' ? p.toLowerCase() : p);
+  if (paths.some((p) => active.has(p))) throw new Error('Another active assignment already owns a listed file. Split the work or wait for its report.');
+  for (const p of paths) active.add(p);
+  claims.set(group, active);
+  return {
+    prompt: `${specialties[role]} Only edit these files: ${JSON.stringify(files)}. Respect the shared contract. Report what you checked and integration risks; leave paid services and shared wiring to the parent.\n\n${input.prompt}`,
+    release() { for (const p of paths) active.delete(p); },
+  };
+}
 
 // Wait for `promise`, at most `ms`, or until `signal` aborts. The timer is always cleared so a
 // finished wait never keeps the process alive.
@@ -74,6 +105,9 @@ Usage notes:
         subagent_type: { type: 'string', description: 'The type of specialized agent to use for this task' },
         run_in_background: { type: 'boolean', description: 'Run the agent in the background and return immediately with a task id' },
         effort: { type: 'string', enum: EFFORTS, description: 'Optional effort level for this agent (default: the agent definition\'s, else the session\'s). Low suits quick lookups, high or above hard reasoning.' },
+        assignment: { type: 'object', description: 'Optional specialty and disjoint write set for independent general-purpose workers. Include shared interfaces and constraints in prompt.',
+          properties: { role: { type: 'string', enum: Object.keys(specialties) }, files: { type: 'array', minItems: 1, maxItems: 32, items: { type: 'string' } } },
+          required: ['role', 'files'] },
       },
       required: ['description', 'prompt', 'subagent_type'],
     },
@@ -89,24 +123,42 @@ Usage notes:
       }
       const effort = input.effort ? String(input.effort).toLowerCase() : undefined;
       if (effort && !EFFORTS.includes(effort)) return { isError: true, content: `Unknown effort '${input.effort}'. Use one of: ${EFFORTS.join(', ')}.` };
-      const choice = { effort };
+      // Keep extra specialists one step below the Astra coordinator. Explicit
+      // worker choices always win; never raise effort for a small assignment.
+      let workerEffort = effort;
+      if (input.assignment && !effort && !def.effort && ['max', 'ultra'].includes(config?.effort)) {
+        const model = config.resolveModel(config.agentModelSpec(def));
+        if (isAstra63(model.id) && modelEffortLevels(model, config).includes('xhigh')) workerEffort = 'xhigh';
+      }
+      const assignment = input.assignment && assign(input, ctx);
+      const choice = { def, prompt: assignment?.prompt || input.prompt, description: input.description, effort: workerEffort };
       if (input.run_in_background) {
-        if (!ctx.tasks) return { isError: true, content: 'Background agents are not available here; run the task in the foreground.' };
+        if (!ctx.tasks) {
+          assignment?.release();
+          return { isError: true, content: 'Background agents are not available here; run the task in the foreground.' };
+        }
         // Keep the goal but not the parent agent or its live display.
         const base = { task: ctx.task, cwd: ctx.cwd, projectRoot: ctx.projectRoot, config: ctx.config, checkpoints: ctx.checkpoints, io: ctx.io, depth: ctx.agent?.depth ?? 0 };
-        const task = ctx.tasks.start({
-          owner: ctx.task,
-          description: input.description || def.name,
-          subagentType: def.name,
-          run: (signal) => ctx.spawnSubagent({ def, prompt: input.prompt, description: input.description, ctx: { ...base, signal }, ...choice }),
-        });
+        let task;
+        try {
+          task = ctx.tasks.start({
+            owner: ctx.task,
+            description: input.description || def.name,
+            subagentType: def.name,
+            run: (signal) => ctx.spawnSubagent({ ...choice, ctx: { ...base, signal } }),
+          });
+          if (assignment) task.promise.then(assignment.release, assignment.release);
+        } catch (err) { assignment?.release(); throw err; }
         return {
           content: `Started background agent ${task.id} (${def.name}): ${input.description}. Its final report will arrive in a <task-notification> when it finishes. Continue with other work; use TaskOutput with task_id "${task.id}" only if you need to wait for it.`,
           display: { summary: `Running in background (${task.id})` },
         };
       }
       const started = Date.now();
-      const { text, toolUses, tokens, model, cost } = await ctx.spawnSubagent({ def, prompt: input.prompt, description: input.description, ctx, ...choice });
+      let result;
+      try { result = await ctx.spawnSubagent({ ...choice, ctx }); }
+      finally { assignment?.release(); }
+      const { text, toolUses, tokens, model, cost } = result;
       const secs = Math.round((Date.now() - started) / 100) / 10;
       const kTok = tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
       // An agent of another model than the session's (the decision model): which one, and what the run cost.

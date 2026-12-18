@@ -78,10 +78,10 @@ const readListFile = ({ fresh = false } = {}) => {
   diskListMemo = { file, at: Date.now(), data };
   return data;
 };
-function keepListOnDisk(login, list) {
+function keepListOnDisk(login, list, images) {
   try {
     const all = readListFile({ fresh: true });
-    all[diskKey(login)] = { at: Date.now(), list };
+    all[diskKey(login)] = { at: Date.now(), list, images };
     diskListMemo = null;
     writeJson(listFile(), all);
   } catch { /* kept in memory still */ }
@@ -95,7 +95,7 @@ export function keptGatewayList(login) {
   if (modelLists.has(key)) return modelLists.get(key);
   const kept = readListFile()[diskKey(login)];
   if (!Array.isArray(kept?.list)) return null;
-  const entry = { list: kept.list, at: kept.at || 0 };
+  const entry = { list: kept.list, at: kept.at || 0, images: Array.isArray(kept.images) ? kept.images : undefined };
   modelLists.set(key, entry);
   return entry;
 }
@@ -109,6 +109,8 @@ function requestModels(key, { url, apiKey }, { fetchImpl, timeoutMs }) {
   const pending = gatewayJson(`${base}/v1/models`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) }, fetchImpl)
     .then((body) => {
       // (an image model, which only the gateway's Images API serves, is no model to chat with: left out)
+      const images = (body.data || []).filter((m) => typeof m?.id === 'string' && m.capabilities?.image_output?.supported)
+        .map(({ id, pricing }) => ({ id, pricing }));
       const list = (body.data || []).filter((m) => typeof m?.id === 'string' && !m.capabilities?.image_output?.supported).map((m) => {
         const eff = parseEffortInfo(m);
         return {
@@ -118,10 +120,10 @@ function requestModels(key, { url, apiKey }, { fetchImpl, timeoutMs }) {
           ...(!eff.supported ? { effortSupported: false } : {}),
         };
       });
-      modelLists.set(key, { list, at: Date.now() });
+      modelLists.set(key, { list, at: Date.now(), images });
       modelListFailures.delete(key);
       noteServedModels(base, list);
-      keepListOnDisk({ url, apiKey }, list);
+      keepListOnDisk({ url, apiKey }, list, images);
       return list;
     }, (e) => {
       modelListFailures.set(key, { at: Date.now(), error: e });

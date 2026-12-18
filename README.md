@@ -128,11 +128,21 @@ sev config set toolSearch auto    # auto、on、off
 ```
 
 - `/delegate parallel` 鼓励同时交给不同子 Agent 的独立工作；是否拆分由模型判断。`off` 禁止启动新子 Agent，不中断已启动的任务；`auto` 按需委派。子任务会消耗用量。推理强度由 `/effort` 单独控制。旧 `ultra` 兼容为最高可用固定强度，未指定委派策略时沿用并行偏好。
+- `/effort status` 查看本会话、当前模型最近一次主请求的选择值、HTTP 实际发送值及端点公开返回值，也会标出重试和兼容降级。`omitted` 是未发送字段，`none` 是实际档位，`unknown` 是没有可靠回显。它只看本地记录，不发探测请求；回显不等于对网关后端执行方式的证明。
 - `/effort persistent` 由用户在当前会话显式选择。OpenAI 官方直连 Astra 6.3 使用托管 `clock` 和 24 小时截止时间，不发送固定 effort；7bit 声明支持时使用 Sev **本地**截止时间和最高可用固定强度，不是官方托管模式。两种模式下，主任务和子任务共享单轮软预算（`persistentBudgetUsd` 默认 10 美元，按估算费用在下一步前暂停，不是账单硬上限）。在网页控制台「设置 → 常用设置」填写 `0`，或运行 `sev config set persistentBudgetUsd 0`，可取消单轮费用限制，仍按用量计费，24 小时时限不变。完成或阻塞就结束，不保证运行满 24 小时。
 - `/fast on` 或 `--fast` 只给受支持的 OpenAI 官方直连模型的主请求启用额外收费的加速，不用于持续任务、子任务或摘要。`/fast off` 恢复自动档。用户级 `serviceTier` 默认 `auto`，可设为 `fast`；不支持的连接不会收到该参数，显式 `--fast` 则直接报错。实际档位看 `/status`。控制台在推理菜单中也可单独设置委派和加速。
 - `toolSearch` 默认 `auto`，当可用 MCP 工具至少 8 个时按需加载。`on` 另将部分低频工具纳入搜索，`off` 全量列出。支持的 OpenAI 直连使用托管 `tool_search`，其他端点由本地 `ToolSearch` 从当前 Agent 获准的工具中检索，下一步可调用。不会从其他会话获取工具。
 - 后台命令结束后通知原任务或空闲用户，不单独唤起模型。需要等待结果时 `BashOutput` 可传 `wait: true`（默认等待 120 秒，最多 600 秒）或指定毫秒数。重复的大段 Read、Grep、Glob 输出只在当前上下文中仍有完全相同原文时才引用；`force: true` 可重取。不会为了节省 token 提前压缩历史。
 - `Verify` 记录目标和检查条件，不执行命令。`passed` 要求预先声明并匹配后续独立前台命令的精确结果；`observed` 表示模型记录的观察；未核实、待检查、失败、阻塞分别是 `unverified`、`pending`、`failed`、`blocked`。`/status` 和非交互 JSON 可查看状态。只做提醒，不会为验证重复执行发布、部署或安装。
+
+## 游戏和网站的视觉验收
+
+开发完整游戏或网站时，Sev 会按任务给出美术、分工和可玩性/交互验收建议。小改动、快速原型或预算快用完时优先验证关键状态，不固定截图次数，也不强制启动子任务。`Task` 可选 `assignment` 指定玩法、场景、角色、界面或服务模块和独立文件；同一任务的并行分工不能重复认领同一路径。这是调度检查，并非文件沙箱。Astra 主任务为 `max` 或旧 `ultra` 时，支持 `xhigh` 的这类专业子任务默认用 `xhigh`；显式子任务档位优先。
+
+- `VisualCheck` 打开工作目录内的 HTML 或本机回环 HTTP(S) 页面，默认检查桌面 1366×900 和触屏 390×844。需要本机安装 Chrome、Edge 或 Chromium。每个视口使用独立的临时浏览上下文，不接管用户标签页；页面资源限制在工作目录或本地同源，外部 CDN 和跨端口后端需本地化或同源代理。`SEV_BROWSER=off` 时不提供此工具。
+- 默认不点击；模型可传入安全的点击、触摸、按键、短等待和可见性/文本断言，每个视口各跑一遍。工具返回截图、溢出、可见坏图、运行异常和断言结果。**截图会进入对话并传给当前模型**，请使用不含隐私数据的本地测试页面。隔离浏览器不等于隔离后端，勿对有真实副作用的操作做重复测试。
+- 文件工具修改界面源码后会提示重新检查。`/status` 和非交互 JSON 的 `visualCheck` 显示本任务的视口、交互和证据缺口，不把截图数量当成视觉合格，也不会为了补证据擅自重放操作。手动或通过 shell 修改的文件不一定能自动追踪。
+- `ImageGen` 是 Sev 内置的单张 PNG 工具，使用当前已连接的 7bit.fun 或 OpenAI 官方 Images API，不向任意代理转发，也不向主对话无条件开放服务端付费生图。默认 `imageGeneration=ask`，逐张显示提示词、目标文件、服务和估算费用，**确认后才发送**。费用按服务商实际用量结算，预估不是硬上限。子 Agent、无人值守或未确认时不会代扣；超时不自动重试。不覆盖已有文件。用 `/config set imageGeneration off` 关闭内置工具，`/config set imageGeneration ask` 恢复。
 
 ## 音视频（OpenAI 官方直连 Astra 6.3）
 
@@ -148,13 +158,14 @@ sev -p --model openai/gpt-6.3-astra --video-id file-abc123 "逐段检查已上�
 
 各家的 key 只来自 `/connect`（7bit.fun 的在 `~/.sev/gateway.json`，其他厂商的在 `~/.sev/providers.json`），没有环境变量或 `.env` 文件可以设置它们。
 
-一般只需要 `/connect`、`/model`、`/effort` 和 settings。六个普通设置直接写在 `settings.json` 顶层（下面也是默认值；`model` 不写时跟随已连接的厂商，见上面的 `/connect`）：
+一般只需要 `/connect`、`/model`、`/effort` 和 settings。普通设置直接写在 `settings.json` 顶层（下面也是默认值；`model` 不写时跟随已连接的厂商，见上面的 `/connect`）：
 
 ```json
 {
   "model": "opus",
   "effort": "auto",
   "decisionModel": "",
+  "imageGeneration": "ask",
   "promptCacheTtl": "1h",
   "subagentPromptCacheTtl": "5m",
   "cleanupPeriodDays": 30
@@ -173,7 +184,7 @@ sev config list --advanced            # 另外显示高级配置
 sev config set SEV_MACHINE_NAME 公司
 ```
 
-会话中 `/config` 默认只显示这五项，`/config advanced` 查看高级项；`/config set model sonnet` 等同于 CLI 的 `config set`。普通设置写顶层，高级设置写 `env`。`/config set/unset` 保留 `--project`、`--local`，分别修改项目共享设置或本地设置。`/model`、`/effort` 仍会记住选择；`--model`、`--effort` 可覆盖本次启动。
+会话中 `/config` 默认显示普通设置，`/config advanced` 查看高级项；`/config set model sonnet` 等同于 CLI 的 `config set`。普通设置写顶层，高级设置写 `env`。`/config set/unset` 保留 `--project`、`--local`，分别修改项目共享设置或本地设置。`/model`、`/effort` 仍会记住选择；`--model`、`--effort` 可覆盖本次启动。
 
 设置文件从低到高：`~/.sev/settings.json`、项目 `.sev/settings.json`、`.sev/settings.local.json`。高级项仍兼容进程环境变量（高于设置文件）；普通设置不从进程环境读取。旧 `settings.json.env` 中的 `CLAUDE_PRO_GATEWAY_MODEL`、`CLAUDE_CODE_EFFORT_LEVEL`、`CLAUDE_CODE_PROMPT_CACHE_TTL`、`CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 只作为兼容别名读取，同文件顶层新字段优先；用 `config set` 或 `/config set` 设置旧别名，会改写顶层新字段并移除同文件旧别名。没有 `--provider` 或 `SEV_PROVIDER` 配置：用哪家由模型名决定（`/model`、`--model deepseek/deepseek-v4-pro`、设置 `model`）。
 

@@ -3,7 +3,7 @@
 import { esc, api, toast, fail, shortPath, $, $$ } from "./util.js";
 import { page } from "./view.js";
 
-const CHOICES = { desktopNotifications: ["on", "off"], delegation: ["auto", "off", "parallel"], toolSearch: ["auto", "on", "off"], serviceTier: ["auto", "fast"], effort: ["auto", "low", "medium", "high", "xhigh", "max"], promptCacheTtl: ["5m", "1h"], subagentPromptCacheTtl: ["5m", "1h"] };
+const CHOICES = { desktopNotifications: ["on", "off"], delegation: ["auto", "off", "parallel"], toolSearch: ["auto", "on", "off"], imageGeneration: ["ask", "off"], serviceTier: ["auto", "fast"], effort: ["auto", "low", "medium", "high", "xhigh", "max"], promptCacheTtl: ["5m", "1h"], subagentPromptCacheTtl: ["5m", "1h"] };
 // The settings' descriptions in Chinese (the terminal's /config has them in English, in config.js)
 const ZH = {
   model: "默认模型，写成 供应商/模型（如 deepseek/deepseek-v4-pro）或 opus、sonnet。没设置时：连了 Claude 就用 opus，否则用第一个连接的供应商的模型。会话里的 /model 和 --model 会覆盖它",
@@ -11,6 +11,7 @@ const ZH = {
   desktopNotifications: "任务结束时，在运行 Sev 的电脑上发送系统桌面通知。on 开启，off 关闭；立即生效，不需要打开网页。",
   delegation: "任务委派：auto 按需拆分，off 不启动子 Agent，parallel 优先并发处理相互独立的工作。子 Agent 会额外消耗用量。",
   toolSearch: "工具搜索：auto 按需加载大型 MCP 工具集；on 同时按需加载低频工具；off 展开全部工具。",
+  imageGeneration: "内置生图工具：ask 每张收费图片发送前单独确认，off 关闭。无人值守不会自动付费。仅在当前连接支持时可用。",
   serviceTier: "仅限支持的 OpenAI 官方直连模型的主请求。fast 是额外收费的加速模式，默认 auto；7bit 和其他端点不发送该参数。",
   decisionModel: "决策模型，写成 供应商/模型（如 7bit/claude-fable-5-2）：会话照常用自己的模型干活，Plan、architect（关键架构决策）、reviewer（完成后审查）这三个子 agent 用它。留空或 off：不启用（没有 architect 和 reviewer，Plan 用会话模型）。改动在新会话或重启后生效",
   promptCacheTtl: "主对话的提示词缓存时长：5m 或 1h",

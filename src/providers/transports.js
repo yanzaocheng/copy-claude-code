@@ -36,6 +36,7 @@ export async function createTransport(config, request, signal) {
   checkAbort();
   const route = resolveRoute(config, request.model);
   const capabilities = modelCapabilities(request.model, config, route);
+  let legacyEffort;
   const prepare = (native) => {
     if (config.sources?.serviceTier === '--fast flag' && config.serviceTier === 'fast' && request.cacheBucket !== 'other' &&
         (!native || !capabilities.fast || (request.effort ?? config.effort) === 'persistent')) {
@@ -44,6 +45,7 @@ export async function createTransport(config, request, signal) {
     const messages = ownImages(request.messages, native && capabilities.originalImages);
     if (native) return responsesTransport(config, { ...request, messages }, route, capabilities);
     rejectLegacyMedia(messages);
+    if (route.fallbackReason) legacyEffort = request.effort === undefined ? config.effort : request.effort;
     const create = route.ep.protocol === 'openai' ? chatTransport : messagesTransport;
     return create(config, { ...request, messages }, route);
   };
@@ -57,6 +59,7 @@ export async function createTransport(config, request, signal) {
         await fitImagesIn(adapter.messages, { onlyOriginal: true });
         fitOriginals = false;
       }
+      if (route.fallbackReason) options.effortReport?.legacy(route.key, legacyEffort, route.ep.protocol);
       return adapter.open(options);
     },
     async recover(err, emitted) {

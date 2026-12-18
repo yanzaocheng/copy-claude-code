@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { upstreamToolName } from './openai-chat.js';
 import { GATEWAY_PROVIDER } from './providers.js';
 import { isAstra63, refuseFreeform, requestSettings } from './model-routing.js';
+import { knownEffort, sentLevel } from './effort-report.js';
 import { wellFormed } from '../utils/text.js';
 import { fingerprint } from '../core/cache.js';
 import { deferredNames } from '../core/tool-search.js';
@@ -63,7 +64,7 @@ function inputItems(messages, scope, persistent, omitReasoning, provider, hosted
       continue;
     }
     const saved = m.responses;
-    if (saved?.scope === scope && Array.isArray(saved.output) && !!saved.persistent === persistent) {
+    if (saved && saved.scope === scope && Array.isArray(saved.output) && !!saved.persistent === persistent) {
       // A repaired duplicate call ID (or an edited transcript) must take precedence over stale wire data.
       const ids = content.filter((b) => b.type === 'tool_use').map((b) => b.id);
       const calls = saved.output.filter(isCall);
@@ -169,11 +170,12 @@ function usageOf(u = {}) {
 
 // Stream UI deltas immediately, but only commit tool calls once the whole response is complete. An
 // output_item.done may be the only copy of an item; some servers send only response.completed.output.
-async function consume(response, { onEvent, names, scope, persistent, signal }) {
+async function consume(response, { onEvent, onReported, names, scope, persistent, signal }) {
   const done = new Map();
   const live = new Map();
   const partial = [];
   let startResponse;
+  let effectiveEffort = null;
   function start(i, block) {
     if (!live.has(i)) {
       live.set(i, { block, value: '', closed: false });
@@ -213,6 +215,13 @@ async function consume(response, { onEvent, names, scope, persistent, signal }) 
   try {
     for await (const ev of events(response)) {
       const i = ev.output_index ?? 0;
+      // Only response metadata counts. Some streams include it before the
+      // terminal event; a later explicit value supersedes an earlier one.
+      const level = ev.response && knownEffort(ev.response.reasoning?.effort);
+      if (level) {
+        effectiveEffort = level;
+        onReported?.(level);
+      }
       if (ev.type === 'response.created') startResponse = ev.response;
       else if (ev.type === 'response.output_item.added' && ev.item && isCall(ev.item)) start(i, toolBlock(ev.item));
       else if (ev.type === 'response.function_call_arguments.delta' || ev.type === 'response.custom_tool_call_input.delta') delta(i, 'tool_input', ev.delta);
@@ -270,8 +279,7 @@ async function consume(response, { onEvent, names, scope, persistent, signal }) 
         if (incomplete || refusal) message.content = content.filter((b) => b.type !== 'tool_use');
         if (output.length && !(hasTools && refusal) && !incomplete) message.responses = { scope, persistent, output };
         return { message, stopReason, incompleteReason: reason, usage: usageOf(r.usage || {}), model: r.model || startResponse?.model,
-          effectiveTier: r.service_tier ?? startResponse?.service_tier ?? null,
-          effectiveEffort: r.reasoning?.effort ?? startResponse?.reasoning?.effort ?? null };
+          effectiveTier: r.service_tier ?? startResponse?.service_tier ?? null, effectiveEffort };
       }
     }
     throw failure('Responses stream ended without a terminal event');
@@ -288,7 +296,7 @@ export async function openResponses(ep, params, options) {
   return openNative(ep, fromParams(params), options);
 }
 
-async function openNative(ep, request, { signal, sessionId, timeout, onEvent, gateway, omitReasoning, functionPatch }) {
+async function openNative(ep, request, { signal, sessionId, timeout, onEvent, gateway, omitReasoning, functionPatch, onSend, onReported }) {
   const scope = digest(`${ep.provider}|${ep.baseURL}|${request.model}|${ep.key}`);
   const payload = payloadFor(request, { scope, gateway, sessionId, omitReasoning, functionPatch, provider: ep.provider });
   const media = applyResponseMedia(payload, request.messages, ep);
@@ -296,7 +304,11 @@ async function openNative(ep, request, { signal, sessionId, timeout, onEvent, ga
   const headers = { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${ep.key}` };
   if (gateway && sessionId) headers['X-Claude-Code-Session-Id'] = sessionId;
   const timer = AbortSignal.timeout(timeout || 600_000);
-  const res = await fetch(url, { method: 'POST', headers, ...(media ? { redirect: 'error' } : {}), body: JSON.stringify(payload), signal: signal ? AbortSignal.any([timer, signal]) : timer });
+  // Observe the final payload on each attempt, not the setting used to build it.
+  const body = JSON.stringify(payload);
+  const sentEffort = sentLevel(payload.reasoning?.effort);
+  onSend?.(sentEffort, !!payload.reasoning?.experimental?.persistent);
+  const res = await fetch(url, { method: 'POST', headers, ...(media ? { redirect: 'error' } : {}), body, signal: signal ? AbortSignal.any([timer, signal]) : timer });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let message;
@@ -305,10 +317,11 @@ async function openNative(ep, request, { signal, sessionId, timeout, onEvent, ga
   }
   const names = new Map((request.tools || []).map((t) => [upstreamToolName(t.name), t.name]));
   return async () => {
-    const result = await consume(res, { names, scope, persistent: request.effort === 'persistent', signal, onEvent });
+    const result = await consume(res, { names, scope, persistent: request.effort === 'persistent', signal, onEvent, onReported });
     // A hosted video response can include file IDs and raw tool outputs. Never
     // retain its replay envelope; only the answer is part of the transcript.
     if (media) delete result.message.responses;
+    result.sentEffort = sentEffort;
     return result;
   };
 }
@@ -323,12 +336,12 @@ function cacheInfo(config, request, { model, instructions, effort, tools, messag
 }
 
 export function responsesTransport(config, request, { ep, key, native }, capabilities) {
-  const { maxTokens, effort } = requestSettings(config, request, true);
+  const { maxTokens, effort, selectedEffort } = requestSettings(config, request, true);
   const input = { model: request.model.id, effort, maxTokens,
     instructions: typeof request.system === 'string' && request.system.trim() ? wellFormed(request.system) : '',
     messages: wellFormed(request.messages), tools: wellFormed(request.tools) };
   const gateway = native === GATEWAY_PROVIDER;
-  const persistent = (request.effort === undefined ? config.effort : request.effort) === 'persistent';
+  const persistent = selectedEffort === 'persistent';
   input.fast = capabilities.fast && config.serviceTier === 'fast' && !persistent && request.cacheBucket !== 'other';
   if (capabilities.hostedSearch) input.deferred = deferredNames(input.tools || [], config.toolSearch);
   let functionPatch = !capabilities.freeformPatch;
@@ -338,16 +351,18 @@ export function responsesTransport(config, request, { ep, key, native }, capabil
     messages: input.messages,
     get maxTokens() { return input.maxTokens; },
     limit(n) { input.maxTokens = n; },
-    async open({ signal, onEvent }) {
+    async open({ signal, onEvent, effortReport }) {
       const read = await openNative(ep, input, { signal, onEvent, gateway, functionPatch, omitReasoning,
+        onSend: (sent, hosted) => effortReport?.sent(key, selectedEffort, sent, hosted, fallbackReason),
+        onReported: effortReport?.reported,
         sessionId: config.sessionId, timeout: persistent && !config.env?.API_TIMEOUT_MS ? 86_400_000 : config.apiTimeout });
       return async () => {
         const result = await read();
         if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-        const sentEffort = effort === 'persistent' ? null : effort || null;
-        if (sentEffort && result.effectiveEffort && sentEffort !== result.effectiveEffort) fallbackReason = 'upstream_effort';
+        const { sentEffort } = result;
+        if (knownEffort(sentEffort) && result.effectiveEffort && sentEffort !== result.effectiveEffort) fallbackReason = 'upstream_effort';
         if (input.fast && result.effectiveTier && !['fast', 'priority'].includes(result.effectiveTier)) fallbackReason ||= 'tier_downgrade';
-        return { ...result, sentEffort, sentTier: input.fast ? 'fast' : null, protocol: 'responses', fallbackReason, cache: cacheInfo(config, request, input) };
+        return { ...result, sentTier: input.fast ? 'fast' : null, protocol: 'responses', fallbackReason, cache: cacheInfo(config, request, input) };
       };
     },
     recover({ status, message }, emitted) {

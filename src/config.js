@@ -88,6 +88,7 @@ export const BASIC_SETTINGS = {
   effort: { default: 'auto', legacy: 'CLAUDE_CODE_EFFORT_LEVEL', description: 'Reasoning effort; /effort and --effort override it' },
   delegation: { default: 'auto', userOnly: true, description: 'Sub-agents: off, auto (judge each task), parallel (prefer concurrent independent work). Independent of reasoning effort.' },
   toolSearch: { default: 'auto', userOnly: true, description: 'Tool discovery: auto (large MCP catalogs), on (also defer specialist tools), or off (list everything).' },
+  imageGeneration: { default: 'ask', userOnly: true, description: 'Built-in ImageGen: ask before each billable image on supported connections, or off. No unattended approvals.' },
   serviceTier: { default: 'auto', userOnly: true, description: 'Main requests to supported OpenAI models only: auto or fast (premium pricing). Other providers stay on auto.' },
   desktopNotifications: { default: 'off', userOnly: true, description: 'Native desktop notifications on the computer running Sev when a task finishes: on or off.' },
   decisionModel: { default: '', description: 'Model for decisions and reviews, provider/model (e.g. 7bit/claude-fable-5-2): the Plan, architect and reviewer sub-agents run on it while the session works on its own model; empty or off: none (no architect and reviewer agents, Plan on the session model)' },
@@ -141,6 +142,7 @@ function basicValue(key, value) {
   const normalized = text.toLowerCase();
   if (key === 'delegation' && ['auto', 'off', 'parallel'].includes(normalized)) return normalized;
   if (key === 'toolSearch' && ['auto', 'off', 'on'].includes(normalized)) return normalized;
+  if (key === 'imageGeneration' && ['ask', 'off'].includes(normalized)) return normalized;
   if (key === 'serviceTier' && ['auto', 'fast'].includes(normalized)) return normalized;
   if (key === 'desktopNotifications' && ['on', 'off'].includes(normalized)) return normalized;
   if (key === 'effort' && ['auto', 'default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(normalized)) return normalized;
